@@ -520,21 +520,61 @@ public class IntTimeSeriesTest
 
         var h = series.toHistogram(10);
         assertEquals(10, h.size());
-        
-        // ok, because we size the buckets based on values width and not based on the
-        // actual buckets, we might get more data points than expected
-        assertEquals(16, h.stream().mapToLong(b -> b.count()).sum());
 
-        assertEquals("0, 99, 2", h.get(0).toString()); // 0 >> 3 = 0, 99 >> 3 = 12
-        assertEquals("100, 199, 1", h.get(1).toString()); // 100 >> 3 = 12, 199 >> 3 = 24
-        assertEquals("200, 299, 2", h.get(2).toString()); // 200 >> 3 = 24, 299 >> 3 = 36
-        assertEquals("300, 399, 1", h.get(3).toString()); // 300 >> 3 = 36, 399 >> 3 = 49
-        assertEquals("400, 499, 2", h.get(4).toString()); // 400 >> 3 = 49, 499 >> 3 = 61
-        assertEquals("500, 599, 1", h.get(5).toString()); // 500 >> 3 = 62, 599 >> 3 = 74
-        assertEquals("600, 699, 2", h.get(6).toString()); // 600 >> 3 = 75, 699 >> 3 = 87
-        assertEquals("700, 799, 1", h.get(7).toString()); // 700 >> 3 = 87, 799 >> 3 = 99
-        assertEquals("800, 899, 2", h.get(8).toString()); // 800 >> 3 = 100, 899 >> 3 = 112
-        assertEquals("900, 1000, 2", h.get(9).toString()); // 900 >> 3 = 112, 1000 >> 3 = 125
+        // Slot-aligned disjoint buckets conserve exact total observation count (no double counting across boundaries)
+        assertEquals(11, h.stream().mapToLong(b -> b.count()).sum());
+
+        assertEquals("0, 95, 1", h.get(0).toString());
+        assertEquals("96, 199, 1", h.get(1).toString());
+        assertEquals("200, 295, 1", h.get(2).toString());
+        assertEquals("296, 399, 1", h.get(3).toString());
+        assertEquals("400, 503, 2", h.get(4).toString());
+        assertEquals("504, 599, 0", h.get(5).toString());
+        assertEquals("600, 703, 2", h.get(6).toString());
+        assertEquals("704, 799, 0", h.get(7).toString());
+        assertEquals("800, 903, 2", h.get(8).toString());
+        assertEquals("904, 1007, 1", h.get(9).toString());
+    }
+
+    @Test
+    public void testHistogramLowSpreadAndCountConservation()
+    {
+        // 1. Constant-value series must produce 1 bucket conserving exact count (no repeated boundary queries)
+        final IntTimeSeries constant = new IntTimeSeries(64, 64);
+        constant.addValue(msec(0), 100, false);
+        constant.addValue(msec(1), 100, false);
+
+        final var constHist = constant.toHistogram(10);
+        assertEquals(1, constHist.size());
+        assertEquals(2L, constHist.stream().mapToLong(b -> b.count()).sum());
+
+        final var constHSeries = constant.toHistogramSeries("hs", 10);
+        assertEquals(1, constHSeries.getItemCount());
+        assertTrue("Horizontal histogram bar interval width must be strictly positive",
+                   constHSeries.getYHighValue(0) > constHSeries.getYLowValue(0));
+        assertEquals(constHist.get(0).endValue() + 1.0 - constHist.get(0).startValue(),
+                     constHSeries.getYHighValue(0) - constHSeries.getYLowValue(0), 0.0001);
+
+        final var constVSeries = constant.toVerticalHistogramSeries("vhs", 10);
+        assertEquals(1, constVSeries.getItemCount());
+        assertTrue("Vertical histogram bar interval width must be strictly positive",
+                   constVSeries.getXHighValue(0) > constVSeries.getXLowValue(0));
+        assertEquals(constHist.get(0).endValue() + 1.0 - constHist.get(0).startValue(),
+                     constVSeries.getXHighValue(0) - constVSeries.getXLowValue(0), 0.0001);
+
+        // 2. Low-spread values (< 10ms apart) requested across 10 buckets must remain non-overlapping & conserve count
+        final IntTimeSeries lowSpread = new IntTimeSeries(64, 64);
+        lowSpread.addValue(msec(0), 100, false);
+        lowSpread.addValue(msec(1), 102, false);
+        lowSpread.addValue(msec(2), 108, false);
+
+        final var lowHist = lowSpread.toHistogram(10);
+        assertEquals(3L, lowHist.stream().mapToLong(b -> b.count()).sum());
+        for (int i = 1; i < lowHist.size(); i++)
+        {
+            assertTrue("Adjacent histogram buckets must not overlap: prev=" + lowHist.get(i - 1) + ", curr=" + lowHist.get(i),
+                       lowHist.get(i - 1).endValue() < lowHist.get(i).startValue());
+        }
     }
 
     /**
@@ -1965,7 +2005,7 @@ public class IntTimeSeriesTest
         assertEquals(96, constant.getMedianValue());
         assertEquals(2, constant.getHistogram().getValueCount());
         final var constHist = constant.toHistogram(4);
-        assertEquals(4, constHist.size());
+        assertEquals(1, constHist.size());
 
         // Bimodal series (0 and 500) across 10 buckets leaves middle buckets empty (count == 0), testing count > 0 filter
         final IntTimeSeries bimodal = new IntTimeSeries(64, 64);

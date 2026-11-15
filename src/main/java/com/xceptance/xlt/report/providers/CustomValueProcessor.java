@@ -16,14 +16,12 @@
 package com.xceptance.xlt.report.providers;
 
 import java.io.File;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
 
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.math3.stat.descriptive.rank.PSquarePercentile;
+import org.apache.datasketches.kll.KllDoublesSketch;
+import org.apache.datasketches.quantilescommon.QuantileSearchCriteria;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.DateAxis;
 import org.jfree.chart.axis.NumberAxis;
@@ -58,11 +56,11 @@ public class CustomValueProcessor extends AbstractDataProcessor
 
     private final DoubleSummaryStatistics stats = new DoubleSummaryStatistics();
 
-    private final PSquarePercentile median = new PSquarePercentile(50);
-
     private final FixedSizeHistogramDoubleValueSet histogram;
 
-    private final Map<Double, PSquarePercentile> percentiles = new LinkedHashMap<>();
+    private final double[] configuredPercentiles;
+
+    private final KllDoublesSketch valueSketch = KllDoublesSketch.newHeapInstance(200);
 
     /**
      * Constructor.
@@ -80,12 +78,7 @@ public class CustomValueProcessor extends AbstractDataProcessor
         histogram = new FixedSizeHistogramDoubleValueSet(getChartHeight());
 
         // percentiles
-        final double[] p = ((ReportGeneratorConfiguration) getConfiguration()).getRuntimePercentiles();
-
-        for (final double d : p)
-        {
-            percentiles.put(d, new PSquarePercentile(d));
-        }
+        configuredPercentiles = ((ReportGeneratorConfiguration) getConfiguration()).getRuntimePercentiles();
     }
 
     /**
@@ -100,13 +93,8 @@ public class CustomValueProcessor extends AbstractDataProcessor
 
         vSet.addOrUpdateValue(sample.getTime(), value);
         stats.addValue(value);
-        median.increment(value);
         histogram.addValue(value);
-
-        for (final PSquarePercentile percentile : percentiles.values())
-        {
-            percentile.increment(value);
-        }
+        valueSketch.update(value);
     }
 
     /**
@@ -136,18 +124,17 @@ public class CustomValueProcessor extends AbstractDataProcessor
 
         vSet.merge(other.vSet);
         stats.merge(other.stats);
-        if (other.stats.getCount() > 0)
+        histogram.merge(other.histogram);
+        valueSketch.merge(other.valueSketch);
+    }
+
+    private double getQuantileOrNaN(final double normalizedRank)
+    {
+        if (valueSketch.isEmpty())
         {
-            median.increment(other.median.getResult());
-            for (final Map.Entry<Double, PSquarePercentile> entry : percentiles.entrySet())
-            {
-                final PSquarePercentile otherPercentile = other.percentiles.get(entry.getKey());
-                if (otherPercentile != null)
-                {
-                    entry.getValue().increment(otherPercentile.getResult());
-                }
-            }
+            return Double.NaN;
         }
+        return valueSketch.getQuantile(Math.clamp(normalizedRank, 0.0, 1.0), QuantileSearchCriteria.INCLUSIVE);
     }
 
     /**
@@ -240,13 +227,14 @@ public class CustomValueProcessor extends AbstractDataProcessor
                 }
             });
 
+            final double medianValue = getQuantileOrNaN(0.5);
             taskManager.addTask(new Runnable()
             {
                 @Override
                 public void run()
                 {
                     createCustomValueAverageChart(samplerName, chartTitle, yAxisTitle, chartFileName, valueSeries, averageValueSeries,
-                                                  median.getResult(), stats.getMean());
+                                                  medianValue, stats.getMean());
                 }
             });
         }
@@ -272,10 +260,9 @@ public class CustomValueProcessor extends AbstractDataProcessor
         reportFragment.countPerDay = ReportUtils.convertToBigDecimal(count * 86400 / duration);
 
         // set the percentiles
-        for (final Entry<Double, PSquarePercentile> percentileEntry : percentiles.entrySet())
+        for (final double p : configuredPercentiles)
         {
-            final double p = percentileEntry.getKey();
-            final double res = percentileEntry.getValue().getResult();
+            final double res = getQuantileOrNaN(p / 100.0);
 
             reportFragment.percentiles.put("p" + ReportUtils.formatValue(p), ReportUtils.convertToBigDecimal(res));
         }

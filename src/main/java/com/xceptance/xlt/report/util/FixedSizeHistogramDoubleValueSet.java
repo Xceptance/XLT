@@ -101,6 +101,59 @@ public class FixedSizeHistogramDoubleValueSet extends AbstractFixedSizeDoubleVal
     }
 
     /**
+     * {@inheritDoc}
+     */
+    @Override
+    protected void storeValues(final int index, final double value, final int count)
+    {
+        countPerBucket[index] += count;
+        totalCount += count;
+    }
+
+    /**
+     * Merges another {@link FixedSizeHistogramDoubleValueSet} into this instance while preserving total observation counts.
+     *
+     * @param other
+     *            the other histogram value set to merge, may be {@code null}
+     */
+    public void merge(final FixedSizeHistogramDoubleValueSet other)
+    {
+        if (other == null || other.totalCount == 0)
+        {
+            return;
+        }
+
+        if (this.getNumberOfBuckets() != other.getNumberOfBuckets())
+        {
+            throw new IllegalArgumentException("Cannot merge FixedSizeHistogramDoubleValueSet with bucket count "
+                                               + this.getNumberOfBuckets() + " and " + other.getNumberOfBuckets());
+        }
+
+        if (this.totalCount == 0)
+        {
+            copyRangeFrom(other);
+            System.arraycopy(other.countPerBucket, 0, this.countPerBucket, 0, this.countPerBucket.length);
+            this.totalCount = other.totalCount;
+            return;
+        }
+
+        final double otherMin = other.getMinimum();
+        final double otherWidth = other.getBucketWidth();
+        final int[] otherCounts = (other == this) ? other.countPerBucket.clone() : other.countPerBucket;
+
+        ensureBucketWidthAtLeast(otherWidth);
+
+        for (int i = 0; i < otherCounts.length; i++)
+        {
+            final int count = otherCounts[i];
+            if (count > 0)
+            {
+                addValues(otherMin + (i + 0.5) * otherWidth, count);
+            }
+        }
+    }
+
+    /**
      * Returns the number of values added to each bucket.
      *
      * @return the count per bucket

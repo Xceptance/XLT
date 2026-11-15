@@ -18,7 +18,8 @@ package com.xceptance.xlt.report.providers;
 import java.math.BigDecimal;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.math3.stat.descriptive.rank.PSquarePercentile;
+import org.apache.datasketches.kll.KllDoublesSketch;
+import org.apache.datasketches.quantilescommon.QuantileSearchCriteria;
 
 import com.xceptance.xlt.api.engine.Data;
 import com.xceptance.xlt.api.engine.WebVitalData;
@@ -182,9 +183,9 @@ public class WebVitalsDataProcessor extends AbstractDataProcessor
         private final double threshold2;
 
         /**
-         * Estimates the P75 for a stream of input values.
+         * Estimates the P75 for a stream of input values using a mergeable KLL quantile sketch.
          */
-        private PSquarePercentile p75Estimator = new PSquarePercentile(75.0);
+        private final KllDoublesSketch p75Sketch = KllDoublesSketch.newHeapInstance(200);
 
         /**
          * The number of observations that were rated "good".
@@ -223,19 +224,10 @@ public class WebVitalsDataProcessor extends AbstractDataProcessor
                 return;
             }
 
-            if (this.goodCount + this.improveCount + this.poorCount == 0)
-            {
-                this.p75Estimator = (PSquarePercentile) other.p75Estimator.copy();
-                this.goodCount = other.goodCount;
-                this.improveCount = other.improveCount;
-                this.poorCount = other.poorCount;
-                return;
-            }
-
             this.goodCount += other.goodCount;
             this.improveCount += other.improveCount;
             this.poorCount += other.poorCount;
-            this.p75Estimator.increment(other.p75Estimator.getResult());
+            this.p75Sketch.merge(other.p75Sketch);
         }
 
         /**
@@ -246,7 +238,7 @@ public class WebVitalsDataProcessor extends AbstractDataProcessor
          */
         public void update(double value)
         {
-            p75Estimator.increment(value);
+            p75Sketch.update(value);
 
             if (value <= threshold1)
             {
@@ -275,7 +267,7 @@ public class WebVitalsDataProcessor extends AbstractDataProcessor
                 return null;
             }
 
-            final double p75 = p75Estimator.getResult();
+            final double p75 = p75Sketch.isEmpty() ? Double.NaN : p75Sketch.getQuantile(0.75, QuantileSearchCriteria.INCLUSIVE);
             final BigDecimal score = calculateScore(p75);
             final Rating rating;
 

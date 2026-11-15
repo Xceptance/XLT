@@ -438,6 +438,8 @@ public final class QueryModels
      *            total matching observations across all groups
      * @param rows
      *            aggregated rows sorted by count descending
+     * @param overall
+     *            overall aggregate row computed across all matching observations (or {@code null} when no rows match)
      */
     public record SummaryTableResponse(
         String groupBy,
@@ -447,9 +449,26 @@ public final class QueryModels
         long queryTimeMs,
         int chunksScanned,
         long totalRowsMatched,
-        List<SummaryRow> rows
+        List<SummaryRow> rows,
+        SummaryRow overall
     )
     {
+        /**
+         * Backwards-compatible 8-argument constructor without a precomputed {@code overall} aggregate row.
+         */
+        public SummaryTableResponse(
+            final String groupBy,
+            final String recordType,
+            final long fromTime,
+            final long toTime,
+            final long queryTimeMs,
+            final int chunksScanned,
+            final long totalRowsMatched,
+            final List<SummaryRow> rows
+        )
+        {
+            this(groupBy, recordType, fromTime, toTime, queryTimeMs, chunksScanned, totalRowsMatched, rows, null);
+        }
     }
 
     /**
@@ -607,6 +626,23 @@ public final class QueryModels
         String dumpUrl
     )
     {
+        /**
+         * Returns a copy of this record with {@code dumpUrl} updated.
+         *
+         * @param newDumpUrl
+         *            resolved Result Browser dump URL, or {@code null}
+         * @return updated forensic record
+         */
+        public ForensicRecord withDumpUrl(final String newDumpUrl)
+        {
+            return new ForensicRecord(
+                time, recordType, timerName, rawName, agent, scenario, userNumber, runTime,
+                statusCode, failed, httpMethod, contentType, usedIp, bytesSent, bytesReceived,
+                dnsTime, connectTime, sendTime, serverBusyTime, receiveTime, ttfb, ttlb, url,
+                forensicExact, requestId, responseId, formData, failedActionName, stackTrace,
+                directoryName, newDumpUrl
+            );
+        }
     }
 
     /**

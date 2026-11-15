@@ -26,6 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.roaringbitmap.RoaringBitmap;
 
+import com.xceptance.xlt.agent.CustomSamplersRunner;
+import com.xceptance.xlt.agent.JvmResourceUsageDataGenerator;
 import com.xceptance.xlt.report.storage.StorageIoUtils;
 
 /**
@@ -823,8 +825,11 @@ public class GlobalDictionaries
             {
                 continue;
             }
+            final String tcName = pair.testCaseName();
+            final boolean isSpecialDir = CustomSamplersRunner.RESULT_DIRECTORY_NAME.equals(tcName)
+                                         || JvmResourceUsageDataGenerator.RESULT_DIRECTORY_NAME.equals(tcName);
             final boolean agentOk = agentFilter == null || agentFilter.isAccepted(pair.agentName());
-            final boolean testCaseOk = testCaseFilter == null || testCaseFilter.isAccepted(pair.testCaseName());
+            final boolean testCaseOk = isSpecialDir || testCaseFilter == null || testCaseFilter.isAccepted(tcName);
             if (agentOk && testCaseOk)
             {
                 bitmap.add(i);

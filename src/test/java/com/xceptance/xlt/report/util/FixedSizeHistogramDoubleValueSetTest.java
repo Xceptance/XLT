@@ -192,6 +192,52 @@ public class FixedSizeHistogramDoubleValueSetTest
         }
     }
 
+    // --- merge ---
+
+    @Test
+    public void merge_emptyAndPopulatedAndScaled()
+    {
+        final FixedSizeHistogramDoubleValueSet target = new FixedSizeHistogramDoubleValueSet(10);
+        final FixedSizeHistogramDoubleValueSet emptySource = new FixedSizeHistogramDoubleValueSet(10);
+        target.merge(null);
+        target.merge(emptySource);
+        Assert.assertEquals(0, target.getTotalCount());
+
+        // Merging into empty target copies source directly
+        final FixedSizeHistogramDoubleValueSet sourceA = new FixedSizeHistogramDoubleValueSet(10);
+        sourceA.addValue(1.0);
+        sourceA.addValue(2.0);
+        target.merge(sourceA);
+        Assert.assertEquals(2, target.getTotalCount());
+
+        // Merging wide shifted/scaled source preserves all counts
+        final FixedSizeHistogramDoubleValueSet sourceB = new FixedSizeHistogramDoubleValueSet(10);
+        for (int i = 0; i < 50; i++)
+        {
+            sourceB.addValue(100.0 + i);
+        }
+        sourceB.addValue(-25.0);
+        target.merge(sourceB);
+        Assert.assertEquals(53, target.getTotalCount());
+
+        int sumBuckets = 0;
+        for (final int c : target.getCountPerBucket())
+        {
+            sumBuckets += c;
+        }
+        Assert.assertEquals(53, sumBuckets);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void merge_mismatchedBucketCountThrows()
+    {
+        final FixedSizeHistogramDoubleValueSet a = new FixedSizeHistogramDoubleValueSet(10);
+        final FixedSizeHistogramDoubleValueSet b = new FixedSizeHistogramDoubleValueSet(20);
+        a.addValue(1.0);
+        b.addValue(2.0);
+        a.merge(b);
+    }
+
     // --- helper methods ---
 
     private void checkCounts(final int expectedCountPerBucket, final FixedSizeHistogramDoubleValueSet valueSet)

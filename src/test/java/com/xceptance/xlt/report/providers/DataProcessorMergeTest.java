@@ -38,12 +38,15 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.xceptance.xlt.api.engine.ActionData;
+import com.xceptance.xlt.api.engine.CustomValue;
 import com.xceptance.xlt.api.engine.Data;
 import com.xceptance.xlt.api.engine.RequestData;
 import com.xceptance.xlt.api.engine.TransactionData;
+import com.xceptance.xlt.api.engine.WebVitalData;
 import com.xceptance.xlt.api.report.AbstractReportProvider;
 import com.xceptance.xlt.api.report.PostProcessedDataContainer;
 import com.xceptance.xlt.report.labelingrules.LabelingRule;
+import com.xceptance.xlt.report.util.FixedSizeHistogramDoubleValueSet;
 import com.xceptance.xlt.report.util.TaskManager;
 
 /**
@@ -1249,5 +1252,89 @@ public class DataProcessorMergeTest
         failedTxn.setFailureStackTrace("java.lang.AssertionError: boom\n\tat Test.run(Test.java:10)");
         failedTxnContainer.add(failedTxn);
         Assert.assertTrue(failedTxnContainer.hasFailedRecords);
+    }
+
+    /**
+     * Proves multi-worker CustomValueProcessor.merge() must preserve histogram counts and weight
+     * percentiles by actual worker sample counts rather than collapsing each worker to one sample.
+     */
+    @Test
+    public void testCustomValueProcessorMultiWorkerMerge() throws Exception
+    {
+        final CustomValuesReportProvider provider = new CustomValuesReportProvider();
+        provider.setConfiguration(config);
+
+        final CustomValueProcessor p1 = new CustomValueProcessor("CustomMetric", provider);
+        final CustomValueProcessor p2 = new CustomValueProcessor("CustomMetric", provider);
+
+        // Worker 1 has 2 tiny samples; Worker 2 has 1,000 samples at 100.0
+        for (int i = 0; i < 2; i++)
+        {
+            final CustomValue v = new CustomValue("CustomMetric");
+            v.setTime(1_000L + i * 10L);
+            v.setValue(1.0);
+            p1.processDataRecord(v);
+        }
+        for (int i = 0; i < 1_000; i++)
+        {
+            final CustomValue v = new CustomValue("CustomMetric");
+            v.setTime(2_000L + i);
+            v.setValue(100.0);
+            p2.processDataRecord(v);
+        }
+
+        p1.merge(p2);
+
+        final CustomValueReport report = p1.createReportFragment();
+        TaskManager.getInstance().waitForAllTasksToComplete();
+
+        Assert.assertEquals(1_002, report.count);
+        Assert.assertEquals("Merged p50 must reflect 1000 vs 2 weighting", 100.0, report.percentiles.get("p50").doubleValue(), 1.0);
+        Assert.assertEquals("Merged p95 must reflect 1000 vs 2 weighting", 100.0, report.percentiles.get("p95").doubleValue(), 1.0);
+
+        final java.lang.reflect.Field histField = CustomValueProcessor.class.getDeclaredField("histogram");
+        histField.setAccessible(true);
+        final FixedSizeHistogramDoubleValueSet mergedHist = (FixedSizeHistogramDoubleValueSet) histField.get(p1);
+        Assert.assertEquals("Merged histogram must retain all 1,002 observations", 1_002, mergedHist.getTotalCount());
+    }
+
+    /**
+     * Proves multi-worker WebVitalsDataProcessor.merge() must combine underlying sample distributions
+     * for p75 estimation instead of folding an entire worker's p75 into one observation.
+     */
+    @Test
+    public void testWebVitalsDataProcessorMultiWorkerMerge()
+    {
+        final WebVitalsReportProvider provider = new WebVitalsReportProvider();
+        provider.setConfiguration(config);
+
+        final WebVitalsDataProcessor w1 = new WebVitalsDataProcessor("OpenPage", provider);
+        final WebVitalsDataProcessor w2 = new WebVitalsDataProcessor("OpenPage", provider);
+
+        // Worker 1 has 2 fast LCP observations (good); Worker 2 has 200 slower LCP observations (needs improvement)
+        for (int i = 0; i < 2; i++)
+        {
+            final WebVitalData data = new WebVitalData("OpenPage [LCP]");
+            data.setTime(1_000L + i * 10L);
+            data.setValue(500.0);
+            w1.processDataRecord(data);
+        }
+        for (int i = 0; i < 200; i++)
+        {
+            final WebVitalData data = new WebVitalData("OpenPage [LCP]");
+            data.setTime(2_000L + i * 10L);
+            data.setValue(3_500.0);
+            w2.processDataRecord(data);
+        }
+
+        w1.merge(w2);
+
+        final WebVitalsReport report = w1.createWebVitalsReport();
+        Assert.assertNotNull(report.lcp);
+        Assert.assertEquals(2, report.lcp.goodCount);
+        Assert.assertEquals(200, report.lcp.improveCount);
+        Assert.assertEquals(0, report.lcp.poorCount);
+        Assert.assertEquals("Weighted merged LCP p75 must be ~3500 ms", 3_500, report.lcp.score.intValue());
+        Assert.assertEquals(WebVitalReport.Rating.improve, report.lcp.rating);
     }
 }

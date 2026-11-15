@@ -17,6 +17,7 @@ package com.xceptance.xlt.report.util;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.jfree.data.time.Second;
@@ -1719,31 +1720,31 @@ public class IntTimeSeries
     }
 
     /**
-     * Returns a histogram representation of the values added.
+     * Returns a slot-aligned, non-overlapping histogram representation of the values added.
      */
     public List<HistogramBucket> toHistogram(final int bucketCount)
     {
-        final int numBuckets = Math.max(1, bucketCount);
-        final List<HistogramBucket> histogramBuckets = new ArrayList<>(numBuckets);
-
-        if (this.histogram.getValueCount() == 0)
+        if (bucketCount <= 0 || this.histogram.isEmpty())
         {
-            return histogramBuckets;
+            return Collections.emptyList();
         }
 
-        final Statistics stat = getStatistics();
-        final double min = stat.minValue;
-        final double max = stat.maxValue;
-        final double bucketWidth = (max > min) ? (max - min) / numBuckets : 1.0;
+        final int precisionWidth = this.histogram.getPrecision();
+        final int firstSlot = this.histogram.getFirstIndexValue();
+        final int lastSlot = this.histogram.getLastIndexValue();
+        final int totalSlots = lastSlot - firstSlot + 1;
+        final int effectiveBuckets = Math.min(bucketCount, totalSlots);
+        final List<HistogramBucket> histogramBuckets = new ArrayList<>(effectiveBuckets);
 
-        for (int i = 0; i < numBuckets; i++)
+        for (int i = 0; i < effectiveBuckets; i++)
         {
-            final double start = (i == 0) ? 0 : min + i * bucketWidth;
-            final double rawEnd = (i == numBuckets - 1) ? min + (i + 1) * bucketWidth : (min + (i + 1) * bucketWidth) - 1;
-            final double end = Math.max(start, rawEnd);
+            final int slotStart = firstSlot + (int) (((long) i * totalSlots) / effectiveBuckets);
+            final int slotEnd = firstSlot + (int) (((long) (i + 1) * totalSlots) / effectiveBuckets) - 1;
+            final int startVal = (int) Math.max(0L, (long) slotStart * precisionWidth);
+            final int endVal = (int) Math.min((long) Integer.MAX_VALUE, (long) (slotEnd + 1) * precisionWidth - 1L);
 
-            final long count = this.histogram.getCountForValue((int) start, (int) end);
-            histogramBuckets.add(new HistogramBucket((int) start, (int) end, count));
+            final long count = this.histogram.getCountForValue(startVal, endVal);
+            histogramBuckets.add(new HistogramBucket(startVal, endVal, count));
         }
 
         return histogramBuckets;
@@ -1760,7 +1761,8 @@ public class IntTimeSeries
         {
             if (bucket.count() > 0)
             {
-                series.add(bucket.count(), 0, bucket.count(), bucket.endValue(), bucket.startValue(), bucket.endValue());
+                final double upper = (double) bucket.endValue() + 1.0;
+                series.add(bucket.count(), 0, bucket.count(), upper, bucket.startValue(), upper);
             }
         }
         return series;
@@ -1893,7 +1895,8 @@ public class IntTimeSeries
         {
             if (bucket.count() > 0)
             {
-                series.add(bucket.endValue(), bucket.startValue(), bucket.endValue(), bucket.count(), 0, bucket.count());
+                final double upper = (double) bucket.endValue() + 1.0;
+                series.add(upper, bucket.startValue(), upper, bucket.count(), 0, bucket.count());
             }
         }
         return series;

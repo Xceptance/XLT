@@ -18,6 +18,7 @@ package com.xceptance.xlt.report.query;
 import java.io.File;
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -303,9 +304,9 @@ public class ColumnarQueryEngine
         final int singleTimerId;
         final int singleAgentId;
 
-        // Learned zone-map / single-value hints populated lazily on first column read
-        volatile short minStatusCode = -1;
-        volatile short maxStatusCode = -1;
+        // Learned zone-map / single-value hints populated lazily on first column read.
+        // Status bounds are packed atomically into one volatile int: ((min & 0xFFFF) << 16) | (max & 0xFFFF), or -1 if unknown.
+        volatile int statusCodeBounds = -1;
         volatile int singleMethodId = -2;      // -2 = unknown, -1 = multiple, >= 0 = constant
         volatile int singleContentTypeId = -2; // -2 = unknown, -1 = multiple, >= 0 = constant
         volatile int singleUsedIpId = -2;      // -2 = unknown, -1 = multiple, >= 0 = constant
@@ -346,30 +347,56 @@ public class ColumnarQueryEngine
         {
             final long baseFileOffset = dc.getFileOffset();
             final int vecLen = dc.getVectorPayloadLength();
-            final int initialRead = Math.min(vecLen, 65_536);
-            final ByteBuffer buf = acquireThreadBuffer(initialRead);
-            storage.readChunkBuffer(baseFileOffset, buf);
-            buf.flip();
+            int readSize = Math.min(vecLen, 65_536);
 
-            // Skip 29-byte header: rowCount(4) + minTime(8) + maxTime(8) + maxRunTime(4) + hasFailures(1) + vectorPayloadLen(4)
-            buf.position(29);
-
+            ByteBuffer buf = null;
             RoaringBitmap failedRows = null;
-            for (int b = 0; b < 3; b++)
+            int headerEndPos = 0;
+            int validBufLimit = 0;
+
+            while (true)
             {
-                final RoaringBitmap bm = new RoaringBitmap();
-                bm.deserialize(buf);
-                buf.position(buf.position() + bm.serializedSizeInBytes());
-                if (b == 2)
+                buf = acquireThreadBuffer(readSize);
+                storage.readChunkBuffer(baseFileOffset, buf);
+                buf.flip();
+                validBufLimit = buf.limit();
+
+                try
                 {
-                    failedRows = bm;
+                    // Skip 29-byte header: rowCount(4) + minTime(8) + maxTime(8) + maxRunTime(4) + hasFailures(1) + vectorPayloadLen(4)
+                    buf.position(29);
+
+                    for (int b = 0; b < 3; b++)
+                    {
+                        final RoaringBitmap bm = new RoaringBitmap();
+                        bm.deserialize(buf);
+                        final long nextPos = (long) buf.position() + bm.serializedSizeInBytes();
+                        if (nextPos > validBufLimit)
+                        {
+                            throw new BufferUnderflowException();
+                        }
+                        buf.position((int) nextPos);
+                        if (b == 2)
+                        {
+                            failedRows = bm;
+                        }
+                    }
+                    headerEndPos = buf.position();
+                    break;
+                }
+                catch (final BufferUnderflowException | IndexOutOfBoundsException | IllegalArgumentException | IOException e)
+                {
+                    if (readSize >= vecLen)
+                    {
+                        throw new RuntimeException("Failed to deserialize bitmap header for DiskChunk: " + dc, e);
+                    }
+                    readSize = (int) Math.min((long) vecLen, (long) readSize << 1);
                 }
             }
 
             final int[] colRelOffset = new int[REQUEST_COLUMN_COUNT];
             final int[] colIntLen = new int[REQUEST_COLUMN_COUNT];
-            int relPos = buf.position();
-            int validBufLimit = initialRead;
+            int relPos = headerEndPos;
 
             for (int c = 0; c < REQUEST_COLUMN_COUNT; c++)
             {
@@ -449,12 +476,45 @@ public class ColumnarQueryEngine
         }
     }
 
+    private static int packStatusBounds(final int min, final int max)
+    {
+        return ((min & 0xFFFF) << 16) | (max & 0xFFFF);
+    }
+
+    private static int unpackMinStatus(final int bounds)
+    {
+        return (bounds >>> 16) & 0xFFFF;
+    }
+
+    private static int unpackMaxStatus(final int bounds)
+    {
+        return bounds & 0xFFFF;
+    }
+
+    private static boolean canPruneByStatusBounds(final int statusBounds, final boolean hasFailedRows, final ResolvedFilter filter)
+    {
+        if (statusBounds < 0)
+        {
+            return false;
+        }
+        final int minStatus = unpackMinStatus(statusBounds);
+        final int maxStatus = unpackMaxStatus(statusBounds);
+        if (filter.minStatusCode != null && maxStatus < filter.minStatusCode)
+        {
+            return true;
+        }
+        if (filter.maxStatusCode != null && minStatus > filter.maxStatusCode)
+        {
+            return true;
+        }
+        return filter.failedOnly && !hasFailedRows && maxStatus < 400 && minStatus > 0;
+    }
+
     private static void learnConstantColumnHint(final RequestChunkIndex idx, final int colIdx, final int constVal)
     {
-        if (colIdx == IDX_RESPONSE_CODES && idx.minStatusCode < 0 && constVal >= 0 && constVal <= Short.MAX_VALUE)
+        if (colIdx == IDX_RESPONSE_CODES && idx.statusCodeBounds < 0 && constVal >= 0 && constVal <= Short.MAX_VALUE)
         {
-            idx.minStatusCode = (short) constVal;
-            idx.maxStatusCode = (short) constVal;
+            idx.statusCodeBounds = packStatusBounds(constVal, constVal);
         }
         else if (colIdx == IDX_HTTP_METHODS && idx.singleMethodId == -2)
         {
@@ -477,7 +537,7 @@ public class ColumnarQueryEngine
         {
             return;
         }
-        if (colIdx == IDX_RESPONSE_CODES && idx.minStatusCode < 0)
+        if (colIdx == IDX_RESPONSE_CODES && idx.statusCodeBounds < 0)
         {
             int min = Integer.MAX_VALUE;
             int max = Integer.MIN_VALUE;
@@ -489,8 +549,7 @@ public class ColumnarQueryEngine
             }
             if (min >= 0 && max <= Short.MAX_VALUE)
             {
-                idx.minStatusCode = (short) min;
-                idx.maxStatusCode = (short) max;
+                idx.statusCodeBounds = packStatusBounds(min, max);
             }
         }
         else if (colIdx == IDX_HTTP_METHODS && idx.singleMethodId == -2)
@@ -1072,17 +1131,19 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
-            if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+            int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
-                constStatus = idx.minStatusCode;
+                constStatus = unpackMinStatus(bounds);
                 statusCodes = null;
             }
             else
             {
                 final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+                bounds = idx.statusCodeBounds;
+                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
                 {
-                    constStatus = idx.minStatusCode;
+                    constStatus = unpackMinStatus(bounds);
                     statusCodes = null;
                 }
                 else
@@ -1093,20 +1154,9 @@ public class ColumnarQueryEngine
             }
 
             // Early exit if learned status code bounds prove no row in this chunk can match
-            if (idx.minStatusCode >= 0)
+            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
             {
-                if (filter.minStatusCode != null && idx.maxStatusCode < filter.minStatusCode)
-                {
-                    return;
-                }
-                if (filter.maxStatusCode != null && idx.minStatusCode > filter.maxStatusCode)
-                {
-                    return;
-                }
-                if (filter.failedOnly && !hasFailedRows && idx.maxStatusCode < 400 && idx.minStatusCode > 0)
-                {
-                    return;
-                }
+                return;
             }
 
             constTimerId = idx.singleTimerId;
@@ -1597,12 +1647,14 @@ public class ColumnarQueryEngine
     {
         final double windowSeconds = Math.max(0.001, (filter.toTime - filter.fromTime) / 1000.0);
         final List<SummaryRow> rows = new ArrayList<>(mergedGroups.size());
+        final SummaryGroupAccumulator overallAcc = new SummaryGroupAccumulator(false);
         long totalRowsMatched = 0;
 
         for (final Map.Entry<String, SummaryGroupAccumulator> entry : mergedGroups.entrySet())
         {
             final SummaryGroupAccumulator g = entry.getValue();
             totalRowsMatched += g.count;
+            overallAcc.merge(g);
 
             String sampleUrl = null;
             int fallbackDistinctUrls = 0;
@@ -1621,6 +1673,7 @@ public class ColumnarQueryEngine
         }
 
         rows.sort((a, b) -> Long.compare(b.count(), a.count()));
+        final SummaryRow overall = totalRowsMatched > 0 ? overallAcc.toSummaryRow("OVERALL", windowSeconds, 0, null) : null;
 
         return new SummaryTableResponse(
             groupBy,
@@ -1630,7 +1683,8 @@ public class ColumnarQueryEngine
             queryTimeMs,
             chunksScanned,
             totalRowsMatched,
-            rows
+            rows,
+            overall
         );
     }
 
@@ -1869,17 +1923,19 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
-            if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+            int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
-                constStatus = idx.minStatusCode;
+                constStatus = unpackMinStatus(bounds);
                 statusCodes = null;
             }
             else
             {
                 final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+                bounds = idx.statusCodeBounds;
+                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
                 {
-                    constStatus = idx.minStatusCode;
+                    constStatus = unpackMinStatus(bounds);
                     statusCodes = null;
                 }
                 else
@@ -1889,11 +1945,9 @@ public class ColumnarQueryEngine
                 }
             }
 
-            if (idx.minStatusCode >= 0)
+            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
             {
-                if (filter.minStatusCode != null && idx.maxStatusCode < filter.minStatusCode) return;
-                if (filter.maxStatusCode != null && idx.minStatusCode > filter.maxStatusCode) return;
-                if (filter.failedOnly && !hasFailedRows && idx.maxStatusCode < 400 && idx.minStatusCode > 0) return;
+                return;
             }
 
             constTimerId = idx.singleTimerId;
@@ -2246,17 +2300,19 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
-            if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+            int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
-                constStatus = idx.minStatusCode;
+                constStatus = unpackMinStatus(bounds);
                 statusCodes = null;
             }
             else
             {
                 final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+                bounds = idx.statusCodeBounds;
+                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
                 {
-                    constStatus = idx.minStatusCode;
+                    constStatus = unpackMinStatus(bounds);
                     statusCodes = null;
                 }
                 else
@@ -2267,20 +2323,9 @@ public class ColumnarQueryEngine
             }
 
             // Early exit if learned status code bounds prove no row in this chunk can match
-            if (idx.minStatusCode >= 0)
+            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
             {
-                if (filter.minStatusCode != null && idx.maxStatusCode < filter.minStatusCode)
-                {
-                    return;
-                }
-                if (filter.maxStatusCode != null && idx.minStatusCode > filter.maxStatusCode)
-                {
-                    return;
-                }
-                if (filter.failedOnly && !hasFailedRows && idx.maxStatusCode < 400 && idx.minStatusCode > 0)
-                {
-                    return;
-                }
+                return;
             }
 
             constTimerId = idx.singleTimerId;
@@ -2631,10 +2676,7 @@ public class ColumnarQueryEngine
         final GlobalDictionaries dicts = storage.getDictionaries();
 
         final boolean bySlowest = mode.startsWith("SLOWEST_");
-        if (bySlowest)
-        {
-            candidateChunks.sort((a, b) -> Integer.compare(b.getMaxRunTime(), a.getMaxRunTime()));
-        }
+        candidateChunks.sort((a, b) -> Integer.compare(b.getMaxRunTime(), a.getMaxRunTime()));
 
         final String[] timerNames = dicts.getTimerNamesArray();
         final GlobalDictionaries.AgentTestCase[] agentPairs = dicts.getAgentTestCasesArray();
@@ -2642,8 +2684,7 @@ public class ColumnarQueryEngine
 
         final Comparator<ForensicRecord> heapComparator =
             Comparator.comparingInt(ForensicRecord::runTime).thenComparingLong(r -> -r.time());
-        final PriorityQueue<ForensicRecord> topKHeap = bySlowest ? new PriorityQueue<>(limit + 1, heapComparator) : null;
-        final List<ForensicRecord> records = bySlowest ? null : new ArrayList<>();
+        final PriorityQueue<ForensicRecord> topKHeap = new PriorityQueue<>(limit + 1, heapComparator);
 
         final AtomicInteger totalMatching = new AtomicInteger(0);
         final AtomicInteger chunksScanned = new AtomicInteger(0);
@@ -2652,51 +2693,41 @@ public class ColumnarQueryEngine
         final int chunkCount = candidateChunks.size();
         if (chunkCount > 0)
         {
-            // Seed the first (slowest) chunk synchronously when bySlowest is active so topKHeap immediately
-            // establishes a high k-th runtime threshold before parallel workers inspect remaining chunks.
-            final int startIdx;
-            if (bySlowest || chunkCount <= 2)
-            {
-                scanSingleTimerChunkForInspect(
-                    typeCode, candidateChunks.get(0), bySlowest, filter, limit, dicts,
-                    timerNames, agentPairs, strings, topKHeap, records, totalMatching, chunksScanned, globalThreshold
-                );
-                startIdx = 1;
-            }
-            else
-            {
-                startIdx = 0;
-            }
+            // Seed the first (highest-maxRunTime) chunk synchronously so topKHeap immediately
+            // establishes a k-th runtime threshold before parallel workers inspect remaining chunks.
+            scanSingleTimerChunkForInspect(
+                typeCode, candidateChunks.get(0), bySlowest, filter, limit, dicts,
+                timerNames, agentPairs, strings, topKHeap, totalMatching, chunksScanned, globalThreshold
+            );
 
-            final int remaining = chunkCount - startIdx;
+            final int remaining = chunkCount - 1;
             if (remaining == 1)
             {
                 scanSingleTimerChunkForInspect(
-                    typeCode, candidateChunks.get(startIdx), bySlowest, filter, limit, dicts,
-                    timerNames, agentPairs, strings, topKHeap, records, totalMatching, chunksScanned, globalThreshold
+                    typeCode, candidateChunks.get(1), bySlowest, filter, limit, dicts,
+                    timerNames, agentPairs, strings, topKHeap, totalMatching, chunksScanned, globalThreshold
                 );
             }
             else if (remaining > 1)
             {
                 final int workers = Math.min(remaining, Math.max(1, ForkJoinPool.getCommonPoolParallelism()));
                 final List<TimerInspectStripe> stripes = IntStream.range(0, workers).parallel().mapToObj(w -> {
-                    final int s = startIdx + (int) ((long) w * remaining / workers);
-                    final int e = startIdx + (int) ((long) (w + 1) * remaining / workers);
-                    final PriorityQueue<ForensicRecord> localHeap = bySlowest ? new PriorityQueue<>(limit + 1, heapComparator) : null;
-                    final List<ForensicRecord> localRecords = bySlowest ? null : new ArrayList<>();
+                    final int s = 1 + (int) ((long) w * remaining / workers);
+                    final int e = 1 + (int) ((long) (w + 1) * remaining / workers);
+                    final PriorityQueue<ForensicRecord> localHeap = new PriorityQueue<>(limit + 1, heapComparator);
                     for (int i = s; i < e; i++)
                     {
                         scanSingleTimerChunkForInspect(
                             typeCode, candidateChunks.get(i), bySlowest, filter, limit, dicts,
-                            timerNames, agentPairs, strings, localHeap, localRecords, totalMatching, chunksScanned, globalThreshold
+                            timerNames, agentPairs, strings, localHeap, totalMatching, chunksScanned, globalThreshold
                         );
                     }
-                    return new TimerInspectStripe(localHeap, localRecords);
+                    return new TimerInspectStripe(localHeap);
                 }).toList();
 
                 for (final TimerInspectStripe stripe : stripes)
                 {
-                    if (bySlowest && stripe.heap != null)
+                    if (stripe.heap != null)
                     {
                         for (final ForensicRecord rec : stripe.heap)
                         {
@@ -2707,37 +2738,37 @@ public class ColumnarQueryEngine
                             }
                         }
                     }
-                    else if (!bySlowest && stripe.records != null)
-                    {
-                        records.addAll(stripe.records);
-                    }
                 }
             }
         }
 
-        final List<ForensicRecord> resultList;
-        if (bySlowest)
+        final List<ForensicRecord> resultList = new ArrayList<>(topKHeap.size());
+        while (!topKHeap.isEmpty())
         {
-            resultList = new ArrayList<>(topKHeap.size());
-            while (!topKHeap.isEmpty())
-            {
-                resultList.add(topKHeap.poll());
-            }
-            resultList.sort(Comparator.comparingInt(ForensicRecord::runTime).reversed()
-                                      .thenComparingLong(ForensicRecord::time));
+            resultList.add(topKHeap.poll());
         }
-        else
+        resultList.sort(Comparator.comparingInt(ForensicRecord::runTime).reversed()
+                                  .thenComparingLong(ForensicRecord::time));
+
+        // Lazily resolve Result Browser dump paths only for the <= limit winning records
+        for (int i = 0; i < resultList.size(); i++)
         {
-            records.sort(Comparator.comparingInt(ForensicRecord::runTime).reversed()
-                                   .thenComparingLong(ForensicRecord::time));
-            resultList = records.size() > limit ? new ArrayList<>(records.subList(0, limit)) : records;
+            final ForensicRecord rec = resultList.get(i);
+            if (rec.directoryName() != null && !rec.directoryName().isEmpty())
+            {
+                final String dumpUrl = buildDumpUrl(rec.agent(), rec.scenario(), rec.userNumber(), rec.directoryName());
+                if (dumpUrl != null)
+                {
+                    resultList.set(i, rec.withDumpUrl(dumpUrl));
+                }
+            }
         }
 
         final long queryTimeMs = System.currentTimeMillis() - queryStart;
         return new InspectResponse(mode, queryTimeMs, chunksScanned.get(), totalMatching.get(), resultList);
     }
 
-    private record TimerInspectStripe(PriorityQueue<ForensicRecord> heap, List<ForensicRecord> records)
+    private record TimerInspectStripe(PriorityQueue<ForensicRecord> heap)
     {
     }
 
@@ -2751,15 +2782,12 @@ public class ColumnarQueryEngine
                                                 final GlobalDictionaries.AgentTestCase[] agentPairs,
                                                 final String[] strings,
                                                 final PriorityQueue<ForensicRecord> localHeap,
-                                                final List<ForensicRecord> localRecords,
                                                 final AtomicInteger totalMatching,
                                                 final AtomicInteger chunksScanned,
                                                 final AtomicInteger globalThreshold)
     {
-        final int currentThreshold = bySlowest
-            ? Math.max(globalThreshold.get(), (localHeap.size() >= limit ? localHeap.peek().runTime() : 0))
-            : 0;
-        if (bySlowest && currentThreshold > 0 && chunk.getMaxRunTime() > 0 && chunk.getMaxRunTime() < currentThreshold)
+        final int currentThreshold = Math.max(globalThreshold.get(), (localHeap.size() >= limit ? localHeap.peek().runTime() : 0));
+        if (currentThreshold > 0 && chunk.getMaxRunTime() > 0 && chunk.getMaxRunTime() < currentThreshold)
         {
             totalMatching.addAndGet(countMatchingTimerRows(typeCode, chunk, filter, dicts));
             return;
@@ -2821,6 +2849,7 @@ public class ColumnarQueryEngine
         }
 
         int localMatched = 0;
+        int minTopK = Math.max(globalThreshold.get(), (localHeap.size() >= limit ? localHeap.peek().runTime() : 0));
         if (!bySlowest)
         {
             for (final int rowIdx : failedRows)
@@ -2835,39 +2864,19 @@ public class ColumnarQueryEngine
                 }
 
                 localMatched++;
-                final String timerName = safeLookup(timerNames, timerId);
-                final GlobalDictionaries.AgentTestCase pair = safeLookup(agentPairs, agentId);
-                final String agent = pair != null ? pair.agentName() : "";
-                final String scenario = pair != null ? pair.testCaseName() : "";
-                final String userNumber = (userNumbers != null && rowIdx < userNumbers.length)
-                    ? safeLookup(strings, userNumbers[rowIdx]) : "";
+                if (minTopK > 0 && rt < minTopK && localHeap.size() >= limit)
+                {
+                    continue;
+                }
 
-                final TransactionChunk.TransactionError err = errorDetails != null ? errorDetails.get(rowIdx) : null;
-                final String failedAction = err != null ? err.failedActionName() : null;
-                final String stackTrace = err != null ? err.stackTrace() : null;
-                final String dirName = err != null ? err.directoryName() : null;
-                final String dumpUrl = buildDumpUrl(agent, scenario, userNumber, dirName);
-
-                localRecords.add(new ForensicRecord(
-                    time,
-                    String.valueOf(typeCode),
-                    timerName,
-                    timerName,
-                    agent,
-                    scenario,
-                    userNumber,
-                    rt,
-                    0,
-                    true,
-                    null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    null, true, null, null, null,
-                    failedAction, stackTrace, dirName, dumpUrl
-                ));
+                minTopK = offerTimerInspectCandidate(
+                    typeCode, rowIdx, time, rt, true, timerId, agentId, userNumbers,
+                    timerNames, agentPairs, strings, errorDetails, limit, localHeap, minTopK
+                );
             }
         }
         else
         {
-            int minTopK = Math.max(globalThreshold.get(), (localHeap.size() >= limit ? localHeap.peek().runTime() : 0));
             for (int rowIdx = 0; rowIdx < rowCount; rowIdx++)
             {
                 final int rt = runTimes[rowIdx];
@@ -2882,58 +2891,79 @@ public class ColumnarQueryEngine
                 }
 
                 localMatched++;
-
-                if (minTopK > 0 && rt <= minTopK && localHeap.size() >= limit)
+                if (minTopK > 0 && rt < minTopK && localHeap.size() >= limit)
                 {
                     continue;
                 }
 
-                final String timerName = safeLookup(timerNames, timerId);
-                final GlobalDictionaries.AgentTestCase pair = safeLookup(agentPairs, agentId);
-                final String agent = pair != null ? pair.agentName() : "";
-                final String scenario = pair != null ? pair.testCaseName() : "";
-                final String userNumber = (userNumbers != null && rowIdx < userNumbers.length)
-                    ? safeLookup(strings, userNumbers[rowIdx]) : "";
-
-                final TransactionChunk.TransactionError err = errorDetails != null ? errorDetails.get(rowIdx) : null;
-                final String failedAction = err != null ? err.failedActionName() : null;
-                final String stackTrace = err != null ? err.stackTrace() : null;
-                final String dirName = err != null ? err.directoryName() : null;
-                final String dumpUrl = buildDumpUrl(agent, scenario, userNumber, dirName);
-
-                final ForensicRecord rec = new ForensicRecord(
-                    time,
-                    String.valueOf(typeCode),
-                    timerName,
-                    timerName,
-                    agent,
-                    scenario,
-                    userNumber,
-                    rt,
-                    0,
-                    isFailed,
-                    null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    null, true, null, null, null,
-                    failedAction, stackTrace, dirName, dumpUrl
+                minTopK = offerTimerInspectCandidate(
+                    typeCode, rowIdx, time, rt, isFailed, timerId, agentId, userNumbers,
+                    timerNames, agentPairs, strings, errorDetails, limit, localHeap, minTopK
                 );
-
-                localHeap.offer(rec);
-                if (localHeap.size() > limit)
-                {
-                    localHeap.poll();
-                }
-                if (localHeap.size() >= limit)
-                {
-                    minTopK = Math.max(minTopK, localHeap.peek().runTime());
-                }
-            }
-            if (localHeap.size() >= limit)
-            {
-                final int newFloor = localHeap.peek().runTime();
-                globalThreshold.accumulateAndGet(newFloor, Math::max);
             }
         }
+        if (localHeap.size() >= limit)
+        {
+            final int newFloor = localHeap.peek().runTime();
+            globalThreshold.accumulateAndGet(newFloor, Math::max);
+        }
         totalMatching.addAndGet(localMatched);
+    }
+
+    private static int offerTimerInspectCandidate(final char typeCode,
+                                                  final int rowIdx,
+                                                  final long time,
+                                                  final int rt,
+                                                  final boolean isFailed,
+                                                  final int timerId,
+                                                  final int agentId,
+                                                  final int[] userNumbers,
+                                                  final String[] timerNames,
+                                                  final GlobalDictionaries.AgentTestCase[] agentPairs,
+                                                  final String[] strings,
+                                                  final Map<Integer, TransactionChunk.TransactionError> errorDetails,
+                                                  final int limit,
+                                                  final PriorityQueue<ForensicRecord> localHeap,
+                                                  int minTopK)
+    {
+        final String timerName = safeLookup(timerNames, timerId);
+        final GlobalDictionaries.AgentTestCase pair = safeLookup(agentPairs, agentId);
+        final String agent = pair != null ? pair.agentName() : "";
+        final String scenario = pair != null ? pair.testCaseName() : "";
+        final String userNumber = (userNumbers != null && rowIdx < userNumbers.length)
+            ? safeLookup(strings, userNumbers[rowIdx]) : "";
+
+        final TransactionChunk.TransactionError err = errorDetails != null ? errorDetails.get(rowIdx) : null;
+        final String failedAction = err != null ? err.failedActionName() : null;
+        final String stackTrace = err != null ? err.stackTrace() : null;
+        final String dirName = err != null ? err.directoryName() : null;
+
+        final ForensicRecord rec = new ForensicRecord(
+            time,
+            String.valueOf(typeCode),
+            timerName,
+            timerName,
+            agent,
+            scenario,
+            userNumber,
+            rt,
+            0,
+            isFailed,
+            null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            null, true, null, null, null,
+            failedAction, stackTrace, dirName, null
+        );
+
+        localHeap.offer(rec);
+        if (localHeap.size() > limit)
+        {
+            localHeap.poll();
+        }
+        if (localHeap.size() >= limit)
+        {
+            minTopK = Math.max(minTopK, localHeap.peek().runTime());
+        }
+        return minTopK;
     }
 
     private int countMatchingTimerRows(final char typeCode,
@@ -3248,17 +3278,19 @@ public class ColumnarQueryEngine
 
         final int constStatus;
         final int[] statusCodes;
-        if (idx != null && idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+        int bounds = idx != null ? idx.statusCodeBounds : -1;
+        if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
         {
-            constStatus = idx.minStatusCode;
+            constStatus = unpackMinStatus(bounds);
             statusCodes = null;
         }
         else if (idx != null)
         {
             final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-            if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+            bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
-                constStatus = idx.minStatusCode;
+                constStatus = unpackMinStatus(bounds);
                 statusCodes = null;
             }
             else
@@ -3465,11 +3497,9 @@ public class ColumnarQueryEngine
         }
 
         final RequestChunkIndex idx = getOrBuildRequestIndex(chunk);
-        if (idx != null && idx.minStatusCode >= 0)
+        if (idx != null && canPruneByStatusBounds(idx.statusCodeBounds, idx.hasFailedRows, filter))
         {
-            if (filter.minStatusCode != null && idx.maxStatusCode < filter.minStatusCode) return 0;
-            if (filter.maxStatusCode != null && idx.minStatusCode > filter.maxStatusCode) return 0;
-            if (filter.failedOnly && !idx.hasFailedRows && idx.maxStatusCode < 400 && idx.minStatusCode > 0) return 0;
+            return 0;
         }
 
         final boolean allTimeMatch = chunk.getMinTime() >= filter.fromTime && chunk.getMaxTime() <= filter.toTime;
@@ -3513,20 +3543,31 @@ public class ColumnarQueryEngine
         {
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
+            int bounds = idx.statusCodeBounds;
             if (noStatusFilter)
             {
                 constStatus = 200;
                 statusCodes = null;
             }
-            else if (idx.minStatusCode >= 0 && idx.minStatusCode == idx.maxStatusCode)
+            else if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
-                constStatus = idx.minStatusCode;
+                constStatus = unpackMinStatus(bounds);
                 statusCodes = null;
             }
             else
             {
-                constStatus = -1;
-                statusCodes = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                bounds = idx.statusCodeBounds;
+                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
+                {
+                    constStatus = unpackMinStatus(bounds);
+                    statusCodes = null;
+                }
+                else
+                {
+                    constStatus = -1;
+                    statusCodes = sc;
+                }
             }
             timeOffsets = allTimeMatch ? null : readDecompressedColumn(idx, IDX_TIME_OFFSETS);
             runTimes = noMinRunTime ? null : readDecompressedColumn(idx, IDX_RUN_TIMES);
@@ -4232,20 +4273,9 @@ public class ColumnarQueryEngine
                 final RequestChunkIndex idx = requestIndexMap.get(c);
                 if (idx != null)
                 {
-                    if (idx.minStatusCode >= 0)
+                    if (canPruneByStatusBounds(idx.statusCodeBounds, idx.hasFailedRows, filter))
                     {
-                        if (filter.minStatusCode != null && idx.maxStatusCode < filter.minStatusCode)
-                        {
-                            continue;
-                        }
-                        if (filter.maxStatusCode != null && idx.minStatusCode > filter.maxStatusCode)
-                        {
-                            continue;
-                        }
-                        if (filter.failedOnly && !idx.hasFailedRows && idx.maxStatusCode < 400 && idx.minStatusCode > 0)
-                        {
-                            continue;
-                        }
+                        continue;
                     }
                     if (filter.httpMethodIds != null && idx.singleMethodId >= 0 && !filter.httpMethodIds.contains(idx.singleMethodId))
                     {

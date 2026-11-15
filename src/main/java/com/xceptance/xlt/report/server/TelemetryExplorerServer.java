@@ -300,24 +300,78 @@ public class TelemetryExplorerServer implements AutoCloseable
                 return;
             }
 
-            final Path base = resultsDir.toPath().toAbsolutePath().normalize();
+            final Path base;
+            try
+            {
+                base = resultsDir.toPath().toRealPath();
+            }
+            catch (final IOException e)
+            {
+                resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+
             final String relPath = decodedPathInfo.startsWith("/") ? decodedPathInfo.substring(1) : decodedPathInfo;
-            final Path target = base.resolve(relPath).normalize();
-            if (!target.startsWith(base))
+            final Path lexicalTarget = base.resolve(relPath).normalize();
+            if (!lexicalTarget.startsWith(base))
             {
                 resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Path traversal forbidden");
                 return;
             }
-            if (!Files.isRegularFile(target))
+            if (Files.isSymbolicLink(lexicalTarget) && !Files.exists(lexicalTarget))
+            {
+                resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Symlink target forbidden");
+                return;
+            }
+            if (!Files.exists(lexicalTarget))
+            {
+                resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+
+            final Path realTarget;
+            try
+            {
+                realTarget = lexicalTarget.toRealPath();
+            }
+            catch (final IOException e)
+            {
+                resp.sendError(Files.isSymbolicLink(lexicalTarget) ? HttpServletResponse.SC_FORBIDDEN : HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+            if (!realTarget.startsWith(base))
+            {
+                resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Path traversal forbidden");
+                return;
+            }
+            if (!Files.isRegularFile(realTarget))
             {
                 resp.sendError(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }
 
             resp.setStatus(HttpServletResponse.SC_OK);
-            resp.setContentType(guessContentType(target.getFileName().toString()));
-            resp.setContentLengthLong(Files.size(target));
-            Files.copy(target, resp.getOutputStream());
+            resp.setContentType(guessContentType(realTarget.getFileName().toString()));
+            resp.setHeader("X-Content-Type-Options", "nosniff");
+            resp.setHeader("Content-Security-Policy", resolveDumpCsp(base.relativize(realTarget)));
+            resp.setContentLengthLong(Files.size(realTarget));
+            Files.copy(realTarget, resp.getOutputStream());
+        }
+
+        private static String resolveDumpCsp(final Path relPath)
+        {
+            for (int i = 0; i < relPath.getNameCount(); i++)
+            {
+                if ("output".equals(relPath.getName(i).toString()) && i + 2 < relPath.getNameCount())
+                {
+                    final String subdir = relPath.getName(i + 2).toString();
+                    if ("pages".equals(subdir) || "responses".equals(subdir) || "cache".equals(subdir))
+                    {
+                        return "sandbox";
+                    }
+                }
+            }
+            return "sandbox allow-scripts";
         }
     }
 

@@ -664,6 +664,28 @@ public class MergeRule
     }
 
     /**
+     * Returns a deterministic canonical signature capturing every property of this rule that affects
+     * request merging during telemetry ingestion (including rule ID, stripped {@code newName}, resolved
+     * placeholders, separate include/exclude conditions, control-flow flags, and regex engine).
+     *
+     * @return canonical signature string for cache fingerprinting
+     */
+    public String getCacheSignature()
+    {
+        return "MergeRule[id=" + id
+               + ", newName=" + newName
+               + ", placeholders=" + Arrays.toString(newNamePlaceholders)
+               + ", include=" + Arrays.toString(includeConditions)
+               + ", exclude=" + Arrays.toString(excludeConditions)
+               + ", stopOnMatch=" + stopOnMatch
+               + ", dropOnMatch=" + dropOnMatch
+               + ", continueOnMatchAtId=" + continueOnMatchAtId
+               + ", continueOnNoMatchAtId=" + continueOnNoMatchAtId
+               + ", fastRegex=" + useFastRegex
+               + "]";
+    }
+
+    /**
      * Returns whether this rule is configured to use FastRegex.
      *
      * @return true if FastRegex is used, false if standard JDK regex is used

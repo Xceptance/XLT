@@ -710,11 +710,12 @@
 
         state.lastTimeSeries = tsData;
         state.summaryRows = (bottomData && bottomData.rows) || [];
+        state.summaryOverall = (bottomData && bottomData.overall) || null;
 
         if (tsData) {
           el.bucketBadge.textContent = `Bucket: ${fmtDuration(tsData.bucketWidthMs)}`;
         }
-        renderKpiScorecard(tsData, state.summaryRows);
+        renderKpiScorecard(tsData, state.summaryRows, state.summaryOverall);
         renderGuidedFindings(tsData, state.summaryRows);
         scheduleAllSignalsRender();
         renderSummaryTable();
@@ -760,7 +761,7 @@
   }
 
   // Stage 1A: Render 6-Card Executive KPI Scorecard
-  function renderKpiScorecard(tsData, rows) {
+  function renderKpiScorecard(tsData, rows, overallRow) {
     if (!tsData || !tsData.timestamps || tsData.rowsMatched === 0) {
       el.kpiVolumeVal.textContent = "0";
       el.kpiVolumeSub.textContent = "No matching records in window";
@@ -802,31 +803,45 @@
       if (m > maxObs) maxObs = m;
     }
 
-    // Compute volume-weighted percentiles and network phases across summary rows (or buckets fallback)
+    // Use exact server-computed overall percentiles and network phases when present; fall back to weighted rows
     let wMean = 0, wP50 = 0, wP95 = 0, wP99 = 0;
     let wConn = 0, wSend = 0, wBusy = 0, wRecv = 0;
-    let rowSumCount = 0;
-    for (const r of rows) {
-      const c = r.count || 0;
-      rowSumCount += c;
-      wMean += (r.mean || 0) * c;
-      wP50 += (r.p50 || 0) * c;
-      wP95 += (r.p95 || 0) * c;
-      wP99 += (r.p99 || 0) * c;
-      wConn += (r.avgConnect || 0) * c;
-      wSend += (r.avgSend || 0) * c;
-      wBusy += (r.avgServerBusy || 0) * c;
-      wRecv += (r.avgReceive || 0) * c;
+    if (overallRow && overallRow.count > 0) {
+      wMean = overallRow.mean || 0;
+      wP50 = overallRow.p50 || 0;
+      wP95 = overallRow.p95 || 0;
+      wP99 = overallRow.p99 || 0;
+      wConn = overallRow.avgConnect || 0;
+      wSend = overallRow.avgSend || 0;
+      wBusy = overallRow.avgServerBusy || 0;
+      wRecv = overallRow.avgReceive || 0;
+      if ((overallRow.max || 0) > maxObs) {
+        maxObs = overallRow.max;
+      }
+    } else {
+      let rowSumCount = 0;
+      for (const r of rows) {
+        const c = r.count || 0;
+        rowSumCount += c;
+        wMean += (r.mean || 0) * c;
+        wP50 += (r.p50 || 0) * c;
+        wP95 += (r.p95 || 0) * c;
+        wP99 += (r.p99 || 0) * c;
+        wConn += (r.avgConnect || 0) * c;
+        wSend += (r.avgSend || 0) * c;
+        wBusy += (r.avgServerBusy || 0) * c;
+        wRecv += (r.avgReceive || 0) * c;
+      }
+      const denom = Math.max(1, rowSumCount);
+      wMean /= denom;
+      wP50 /= denom;
+      wP95 /= denom;
+      wP99 /= denom;
+      wConn /= denom;
+      wSend /= denom;
+      wBusy /= denom;
+      wRecv /= denom;
     }
-    const denom = Math.max(1, rowSumCount);
-    wMean /= denom;
-    wP50 /= denom;
-    wP95 /= denom;
-    wP99 /= denom;
-    wConn /= denom;
-    wSend /= denom;
-    wBusy /= denom;
-    wRecv /= denom;
 
     const errPct = totalCount > 0 ? (totalErrors / totalCount) * 100.0 : 0;
 

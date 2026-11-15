@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
+import com.xceptance.xlt.report.mergerules.MergeRule;
 import com.xceptance.xlt.report.storage.StorageIoUtils;
 import com.xceptance.xlt.report.storage.catalog.ChunkCatalog;
 
@@ -57,11 +58,12 @@ import com.xceptance.xlt.report.storage.catalog.ChunkCatalog;
  *       appended lines, or deleted log files alters this total.</li>
  *   <li><b>Max Last-Modified Timestamp:</b> The latest {@code mtime} (milliseconds since epoch) across all discovered
  *       timer CSV files, ensuring that in-place edits preserving exact byte length still invalidate the cache.</li>
- *   <li><b>Merge, Labeling &amp; Forensic Retention Rules Hash:</b> SHA-256 digest of request merging rules,
- *       labeling rules, index stripping ({@code com.xceptance.xlt.reportgenerator.removeIndexesFromRequestNames}),
+ *   <li><b>Merge &amp; Forensic Retention Rules Hash:</b> SHA-256 digest of request merging rules,
+ *       index stripping ({@code com.xceptance.xlt.reportgenerator.removeIndexesFromRequestNames}),
  *       and request forensic retention mode ({@code sparse} vs {@code full} via {@code --preserve-all-details}).
- *       Modifying any merge pattern or toggling full forensic retention invalidates the cache because request names
- *       and Cold Forensic Tail Blocks are constructed at ingestion time.</li>
+ *       Modifying any merge rule or toggling full forensic retention invalidates the cache because request names
+ *       and Cold Forensic Tail Blocks are constructed at ingestion time. Report-time labeling rules do not alter
+ *       stored chunks and are excluded.</li>
  *   <li><b>XLT Version:</b> The version string of the XLT framework to protect against release upgrades.</li>
  * </ol>
  *
@@ -323,8 +325,8 @@ public record CacheFingerprint(int formatVersion, int fileCount, long totalBytes
     }
 
     /**
-     * Calculates a deterministic SHA-256 hex digest representing all configured name transformation,
-     * merging, and labeling rules.
+     * Calculates a deterministic SHA-256 hex digest representing all configured ingestion-time request
+     * name transformation, merging, and forensic retention settings. Report-time labeling rules are excluded.
      *
      * @param config
      *            report generator configuration
@@ -343,25 +345,18 @@ public record CacheFingerprint(int formatVersion, int fileCount, long totalBytes
             // 1. Index removal flag
             md.update(Boolean.toString(config.getRemoveIndexesFromRequestNames()).getBytes(StandardCharsets.UTF_8));
 
-            // 2. Request merging rules
+            // 2. Request merging rules (canonical cache signature preserves placeholders, include/exclude, and flags)
             if (config.getMergeRules() != null)
             {
                 for (final Object rule : config.getMergeRules())
                 {
-                    md.update(rule.toString().getBytes(StandardCharsets.UTF_8));
+                    final String sig = (rule instanceof MergeRule mr) ? mr.getCacheSignature() : rule.toString();
+                    md.update(sig.getBytes(StandardCharsets.UTF_8));
+                    md.update((byte) '\n');
                 }
             }
 
-            // 3. Request labeling rules
-            if (config.getLabelingRules() != null)
-            {
-                for (final Object rule : config.getLabelingRules())
-                {
-                    md.update(rule.toString().getBytes(StandardCharsets.UTF_8));
-                }
-            }
-
-            // 4. Request forensic details retention mode ("sparse" vs "full") and URL hash schema version
+            // 3. Request forensic details retention mode ("sparse" vs "full") and URL hash schema version
             final String detailsMode = config.getRequestDetailsMode();
             final String normalizedMode = detailsMode != null ? detailsMode.toLowerCase() : "sparse";
             md.update(normalizedMode.getBytes(StandardCharsets.UTF_8));

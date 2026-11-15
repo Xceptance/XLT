@@ -448,6 +448,26 @@ public class RuntimeHistogram
     }
 
     /**
+     * Returns the lowest slot index observed in this histogram (only meaningful when {@code !isEmpty()}).
+     *
+     * @return minimum bucket slot index
+     */
+    int getFirstIndexValue()
+    {
+        return firstIndexValue;
+    }
+
+    /**
+     * Returns the highest slot index observed in this histogram (only meaningful when {@code !isEmpty()}).
+     *
+     * @return maximum bucket slot index
+     */
+    int getLastIndexValue()
+    {
+        return lastIndexValue;
+    }
+
+    /**
      * Returns the number of non-null 64-bucket pages physically allocated in this histogram.
      * Package-private for memory-sparsity verification in unit tests.
      *

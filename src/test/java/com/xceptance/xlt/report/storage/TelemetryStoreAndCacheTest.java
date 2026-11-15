@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,6 +50,8 @@ import com.xceptance.xlt.api.engine.RequestData;
 import com.xceptance.xlt.api.engine.TransactionData;
 import com.xceptance.xlt.api.engine.WebVitalData;
 import com.xceptance.common.util.CsvByteColumns;
+import com.xceptance.xlt.agent.CustomSamplersRunner;
+import com.xceptance.xlt.agent.JvmResourceUsageDataGenerator;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
 import com.xceptance.xlt.report.storage.cache.CacheFingerprint;
 import com.xceptance.xlt.report.storage.cache.CacheManager;
@@ -3070,6 +3073,158 @@ public class TelemetryStoreAndCacheTest
         final List<Data> scanned = new ArrayList<>();
         untrustedReader.scan(deserialized, new ScanPredicate(0, Long.MAX_VALUE, null, null), scanned::add, dicts);
         Assert.assertTrue("Non-Data class must not be instantiated during scan", scanned.isEmpty());
+    }
+
+    @Test
+    public void testFilterAgentTestCaseIdsPreservesSpecialDirectories()
+    {
+        final GlobalDictionaries dicts = new GlobalDictionaries();
+        final int ac1Browse = dicts.getOrCreateAgentTestCaseId("ac001", "TBrowse");
+        final int ac1Order = dicts.getOrCreateAgentTestCaseId("ac001", "TOrder");
+        final int ac1Samplers = dicts.getOrCreateAgentTestCaseId("ac001", CustomSamplersRunner.RESULT_DIRECTORY_NAME);
+        final int ac1Jvm = dicts.getOrCreateAgentTestCaseId("ac001", JvmResourceUsageDataGenerator.RESULT_DIRECTORY_NAME);
+        final int ac2Browse = dicts.getOrCreateAgentTestCaseId("ac002", "TBrowse");
+        final int ac2Samplers = dicts.getOrCreateAgentTestCaseId("ac002", CustomSamplersRunner.RESULT_DIRECTORY_NAME);
+        final int ac2Jvm = dicts.getOrCreateAgentTestCaseId("ac002", JvmResourceUsageDataGenerator.RESULT_DIRECTORY_NAME);
+
+        // Agent filter matches ac001; testCase filter includes only TBrowse.
+        // Special directories under accepted agents must be preserved, matching DataProcessor#isSpecialDirectory.
+        final RoaringBitmap matching = dicts.filterAgentTestCaseIds(
+            new StringMatcher("ac001", null),
+            new StringMatcher("TBrowse", null)
+        );
+        Assert.assertNotNull(matching);
+        Assert.assertTrue("Accepted test case under accepted agent must match", matching.contains(ac1Browse));
+        Assert.assertFalse("Excluded test case under accepted agent must not match", matching.contains(ac1Order));
+        Assert.assertTrue("CustomSampler directory under accepted agent must be preserved", matching.contains(ac1Samplers));
+        Assert.assertTrue("Agent-JVM-Monitor directory under accepted agent must be preserved", matching.contains(ac1Jvm));
+        Assert.assertFalse("Accepted test case under excluded agent must not match", matching.contains(ac2Browse));
+        Assert.assertFalse("CustomSampler directory under excluded agent must still obey agentFilter",
+                           matching.contains(ac2Samplers));
+        Assert.assertFalse("Agent-JVM-Monitor directory under excluded agent must still obey agentFilter",
+                           matching.contains(ac2Jvm));
+
+        // Even an explicit testCase exclusion must not drop special directories when agentFilter allows them.
+        final RoaringBitmap excludeSpecialTest = dicts.filterAgentTestCaseIds(
+            null,
+            new StringMatcher(null, CustomSamplersRunner.RESULT_DIRECTORY_NAME)
+        );
+        if (excludeSpecialTest != null)
+        {
+            Assert.assertTrue("Special directories must survive testCase exclude patterns",
+                              excludeSpecialTest.contains(ac1Samplers));
+            Assert.assertTrue(excludeSpecialTest.contains(ac2Samplers));
+        }
+    }
+
+    @Test
+    public void testCacheFingerprintMergeRuleFlagsPlaceholdersAndLabelingInvariance() throws Exception
+    {
+        final File resultsDir = new File(tempDir, "fp-results");
+        Assert.assertTrue(resultsDir.mkdirs());
+
+        final String mrPrefix = "com.xceptance.xlt.reportgenerator.requestMergeRules.";
+        final String lrPrefix = "com.xceptance.xlt.reportgenerator.labelingRules.";
+
+        // 1. Placeholder index change
+        final Properties placeholderProps1 = new Properties();
+        placeholderProps1.setProperty(mrPrefix + "1.newName", "Catalog-{u:1}");
+        placeholderProps1.setProperty(mrPrefix + "1.urlPattern", "/cat/([^/]+)/([^/]+)");
+        final Properties placeholderProps2 = new Properties();
+        placeholderProps2.setProperty(mrPrefix + "1.newName", "Catalog-{u:2}");
+        placeholderProps2.setProperty(mrPrefix + "1.urlPattern", "/cat/([^/]+)/([^/]+)");
+        final CacheFingerprint fpPh1 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, placeholderProps1));
+        final CacheFingerprint fpPh2 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, placeholderProps2));
+        Assert.assertNotEquals("Placeholder changes must alter mergeRulesHash",
+                               fpPh1.mergeRulesHash(), fpPh2.mergeRulesHash());
+
+        // 2. stopOnMatch flag (omitted by MergeRule.toString())
+        final Properties stopTrue = new Properties();
+        stopTrue.setProperty(mrPrefix + "1.newName", "Rule1");
+        stopTrue.setProperty(mrPrefix + "1.urlPattern", "/shop/.*");
+        stopTrue.setProperty(mrPrefix + "1.stopOnMatch", "true");
+        final Properties stopFalse = new Properties();
+        stopFalse.setProperty(mrPrefix + "1.newName", "Rule1");
+        stopFalse.setProperty(mrPrefix + "1.urlPattern", "/shop/.*");
+        stopFalse.setProperty(mrPrefix + "1.stopOnMatch", "false");
+        final CacheFingerprint fpStopTrue = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, stopTrue));
+        final CacheFingerprint fpStopFalse = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, stopFalse));
+        Assert.assertNotEquals("stopOnMatch must alter mergeRulesHash",
+                               fpStopTrue.mergeRulesHash(), fpStopFalse.mergeRulesHash());
+
+        // 3. Include vs exclude condition placement (identical in MergeRule.toString())
+        final Properties incProps = new Properties();
+        incProps.setProperty(mrPrefix + "1.newName", "Rule1");
+        incProps.setProperty(mrPrefix + "1.urlPattern", "/shop/.*");
+        final Properties excProps = new Properties();
+        excProps.setProperty(mrPrefix + "1.newName", "Rule1");
+        excProps.setProperty(mrPrefix + "1.urlPattern.exclude", "/shop/.*");
+        final CacheFingerprint fpInc = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, incProps));
+        final CacheFingerprint fpExc = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, excProps));
+        Assert.assertNotEquals("Moving pattern from include to exclude must alter mergeRulesHash",
+                               fpInc.mergeRulesHash(), fpExc.mergeRulesHash());
+
+        // 4. dropOnMatch vs renamed rule & continueOnMatchAtId / continueOnNoMatchAtId jumps
+        final Properties dropProps = new Properties();
+        dropProps.setProperty(mrPrefix + "1.dropOnMatch", "true");
+        dropProps.setProperty(mrPrefix + "1.urlPattern", "/static/.*");
+        final Properties renameProps = new Properties();
+        renameProps.setProperty(mrPrefix + "1.newName", "StaticAsset");
+        renameProps.setProperty(mrPrefix + "1.urlPattern", "/static/.*");
+        final CacheFingerprint fpDrop = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, dropProps));
+        final CacheFingerprint fpRename = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, renameProps));
+        Assert.assertNotEquals("dropOnMatch vs rename must alter mergeRulesHash",
+                               fpDrop.mergeRulesHash(), fpRename.mergeRulesHash());
+
+        final Properties contMatch1 = new Properties();
+        contMatch1.setProperty(mrPrefix + "1.newName", "R1");
+        contMatch1.setProperty(mrPrefix + "1.urlPattern", "/a");
+        contMatch1.setProperty(mrPrefix + "1.stopOnMatch", "false");
+        contMatch1.setProperty(mrPrefix + "1.continueOnMatchAtId", "1");
+        contMatch1.setProperty(mrPrefix + "2.newName", "R2");
+        final Properties contMatch2 = new Properties();
+        contMatch2.putAll(contMatch1);
+        contMatch2.setProperty(mrPrefix + "1.continueOnMatchAtId", "2");
+        final CacheFingerprint fpContMatch1 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, contMatch1));
+        final CacheFingerprint fpContMatch2 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, contMatch2));
+        Assert.assertNotEquals("continueOnMatchAtId must alter mergeRulesHash",
+                               fpContMatch1.mergeRulesHash(), fpContMatch2.mergeRulesHash());
+
+        final Properties contNoMatch1 = new Properties();
+        contNoMatch1.setProperty(mrPrefix + "1.newName", "R1");
+        contNoMatch1.setProperty(mrPrefix + "1.urlPattern", "/a");
+        contNoMatch1.setProperty(mrPrefix + "1.continueOnNoMatchAtId", "1");
+        contNoMatch1.setProperty(mrPrefix + "2.newName", "R2");
+        final Properties contNoMatch2 = new Properties();
+        contNoMatch2.putAll(contNoMatch1);
+        contNoMatch2.setProperty(mrPrefix + "1.continueOnNoMatchAtId", "2");
+        final CacheFingerprint fpContNoMatch1 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, contNoMatch1));
+        final CacheFingerprint fpContNoMatch2 = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, contNoMatch2));
+        Assert.assertNotEquals("continueOnNoMatchAtId must alter mergeRulesHash",
+                               fpContNoMatch1.mergeRulesHash(), fpContNoMatch2.mergeRulesHash());
+
+        // 5. LabelingRule invariance: report-time labeling rules must NOT invalidate the ingestion cache
+        final Properties withLabeling = new Properties();
+        withLabeling.putAll(incProps);
+        withLabeling.setProperty(lrPrefix + "1.newLabels", "Checkout");
+        withLabeling.setProperty(lrPrefix + "1.types", "R");
+        withLabeling.setProperty(lrPrefix + "1.namePattern", ".*");
+        final CacheFingerprint fpWithLabeling = CacheFingerprint.calculate(
+            resultsDir, new ReportGeneratorConfiguration(null, null, withLabeling));
+        Assert.assertEquals("Report-time labeling rules must not change mergeRulesHash",
+                            fpInc.mergeRulesHash(), fpWithLabeling.mergeRulesHash());
     }
 
     public static class VariableColumnRecord extends com.xceptance.xlt.api.engine.AbstractData

@@ -30,12 +30,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.xceptance.xlt.api.engine.ActionData;
 import com.xceptance.xlt.api.engine.EventData;
@@ -594,6 +598,200 @@ public class TelemetryExplorerServerTest
         final HttpResponse<String> oversizedResp = httpClient.send(oversizedReq, HttpResponse.BodyHandlers.ofString());
         assertEquals(413, oversizedResp.statusCode());
         assertTrue(oversizedResp.body().contains("exceeds maximum allowed size"));
+    }
+
+    @Test
+    public void testDumpServletSecurityHeadersAndSymlinkContainment() throws Exception
+    {
+        // 1. Existing index.html viewer shell: must include nosniff + sandbox allow-scripts
+        final HttpResponse<String> viewerResp = httpClient.send(
+            HttpRequest.newBuilder()
+                       .uri(URI.create(server.getBaseUrl() + "/dumps/ac001/TCheckout/0/output/1000/index.html"))
+                       .GET()
+                       .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, viewerResp.statusCode());
+        assertEquals("nosniff", viewerResp.headers().firstValue("X-Content-Type-Options").orElse(null));
+        assertEquals("sandbox allow-scripts", viewerResp.headers().firstValue("Content-Security-Policy").orElse(null));
+
+        // 2. Captured dump content under pages/, responses/, cache/: strict sandbox without allow-scripts
+        final Path dumpRoot = resultsDir.toPath().resolve("ac001/TCheckout/0/output/1000");
+        Files.createDirectories(dumpRoot.resolve("pages"));
+        Files.createDirectories(dumpRoot.resolve("responses"));
+        Files.createDirectories(dumpRoot.resolve("cache"));
+        Files.writeString(dumpRoot.resolve("pages/0001.html"), "<script>alert(1)</script>", StandardCharsets.UTF_8);
+        Files.writeString(dumpRoot.resolve("responses/0001.json"), "{\"ok\":true}", StandardCharsets.UTF_8);
+        Files.writeString(dumpRoot.resolve("cache/c1.html"), "<b>cached</b>", StandardCharsets.UTF_8);
+
+        for (final String sub : new String[] { "pages/0001.html", "responses/0001.json", "cache/c1.html" })
+        {
+            final HttpResponse<String> subResp = httpClient.send(
+                HttpRequest.newBuilder()
+                           .uri(URI.create(server.getBaseUrl() + "/dumps/ac001/TCheckout/0/output/1000/" + sub))
+                           .GET()
+                           .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, subResp.statusCode());
+            assertEquals("nosniff", subResp.headers().firstValue("X-Content-Type-Options").orElse(null));
+            assertEquals("sandbox", subResp.headers().firstValue("Content-Security-Policy").orElse(null));
+        }
+
+        // 3. Symlink escaping resultsDir must be rejected with 403
+        final File outsideFile = tempFolder.newFile("outside-secret.html");
+        Files.writeString(outsideFile.toPath(), "TOP_SECRET", StandardCharsets.UTF_8);
+        Files.createSymbolicLink(dumpRoot.resolve("escape.html"), outsideFile.toPath());
+
+        final HttpResponse<String> symlinkResp = httpClient.send(
+            HttpRequest.newBuilder()
+                       .uri(URI.create(server.getBaseUrl() + "/dumps/ac001/TCheckout/0/output/1000/escape.html"))
+                       .GET()
+                       .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(403, symlinkResp.statusCode());
+        assertFalse(symlinkResp.body().contains("TOP_SECRET"));
+
+        // Dangling symlink pointing outside resultsDir must also return 403 rather than leaking existence
+        final Path danglingTarget = outsideFile.toPath().resolveSibling("nonexistent-secret.html");
+        Files.createSymbolicLink(dumpRoot.resolve("dangling.html"), danglingTarget);
+        final HttpResponse<String> danglingResp = httpClient.send(
+            HttpRequest.newBuilder()
+                       .uri(URI.create(server.getBaseUrl() + "/dumps/ac001/TCheckout/0/output/1000/dangling.html"))
+                       .GET()
+                       .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(403, danglingResp.statusCode());
+    }
+
+    @Test
+    public void testDashboardOverallPercentilesAndBoundedFailedTransactionsInspect() throws Exception
+    {
+        final File customResults = tempFolder.newFolder("bimodal-results");
+        final File customCache = new File(customResults, "telemetry-store");
+        final Path dump1000 = customResults.toPath().resolve("ac001/TCheckout/0/output/1000");
+        Files.createDirectories(dump1000);
+        Files.writeString(dump1000.resolve("index.html"), "<html>dump</html>", StandardCharsets.UTF_8);
+
+        final TelemetryIngestionCollector collector = new TelemetryIngestionCollector(customCache);
+        // 90 FastReq at 10ms, 10 SlowReq at 1000ms -> true overall p95 is ~1000ms (weighted average would be ~109ms)
+        for (int i = 0; i < 100; i++)
+        {
+            final boolean isSlow = i >= 90;
+            final RequestData req = new RequestData(isSlow ? "SlowReq" : "FastReq");
+            req.setTime(1_000_000L + i * 10L);
+            req.setRunTime(isSlow ? 1000 : 10);
+            req.setFailed(false);
+            req.setResponseCode(200);
+            req.setAgentName("ac001");
+            req.setTransactionName("TCheckout");
+            req.setTestUserNumber("0");
+            req.setHttpMethod("GET");
+            req.setContentType("text/html");
+            req.setUrl("https://shop.example.com/" + (isSlow ? "slow" : "fast"));
+            collector.collect(req);
+        }
+
+        // 25 failed transactions with runtimes 100..2500; limit=5 must return top 5 slowest and keep totalMatching=25
+        for (int i = 1; i <= 25; i++)
+        {
+            final TransactionData tx = new TransactionData("TCheckout");
+            tx.setTime(1_001_000L + i * 10L);
+            tx.setRunTime(i * 100);
+            tx.setFailed(true);
+            tx.setFailedActionName("Step" + i);
+            tx.setFailureStackTrace("AssertionError #" + i);
+            tx.setAgentName("ac001");
+            tx.setTransactionName("TCheckout");
+            tx.setTestUserNumber("0");
+            tx.setDirectoryName(i == 25 ? "1000" : "9999");
+            collector.collect(tx);
+        }
+
+        try (final TelemetryStore built = collector.finish())
+        {
+            built.saveToDirectory(customCache);
+        }
+
+        final ObjectMapper mapper = new ObjectMapper();
+        try (final TelemetryStore bimodalStore = TelemetryStore.loadFromDirectory(customCache);
+             final TelemetryExplorerServer customServer =
+                 new TelemetryExplorerServer(new ColumnarQueryEngine(bimodalStore, customResults), 0))
+        {
+            customServer.start();
+
+            // 1. Verify dashboard summaryTable.overall exact percentile
+            final String dashBody = """
+                {
+                  "recordType": "R",
+                  "fromTime": 999000,
+                  "toTime": 1002000,
+                  "bucketWidthMs": 1000,
+                  "chartGroupBy": "NONE",
+                  "summaryGroupBy": "TIMER"
+                }
+                """;
+            final HttpResponse<String> dashResp = httpClient.send(
+                HttpRequest.newBuilder()
+                           .uri(URI.create(customServer.getBaseUrl() + "/api/v1/dashboard"))
+                           .header("Content-Type", "application/json")
+                           .POST(HttpRequest.BodyPublishers.ofString(dashBody))
+                           .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, dashResp.statusCode());
+            final JsonNode dashJson = mapper.readTree(dashResp.body());
+            final JsonNode summaryTable = dashJson.get("summaryTable");
+            assertNotNull(summaryTable);
+            final JsonNode overall = summaryTable.get("overall");
+            assertNotNull("summaryTable.overall must be present", overall);
+            assertFalse("summaryTable.overall must not be null", overall.isNull());
+            assertEquals(100L, overall.get("count").asLong());
+            final double overallP95 = overall.get("p95").asDouble();
+            assertTrue("True overall p95 across 90@10ms + 10@1000ms must be >= 990ms, got " + overallP95,
+                       overallP95 >= 990.0);
+
+            // 2. Verify guided.js consumes bottomData.overall
+            final HttpResponse<String> jsResp = httpClient.send(
+                HttpRequest.newBuilder()
+                           .uri(URI.create(customServer.getBaseUrl() + "/explorer/js/guided.js"))
+                           .GET()
+                           .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, jsResp.statusCode());
+            assertTrue("guided.js must read bottomData.overall", jsResp.body().contains("bottomData.overall"));
+
+            // 3. Verify FAILED_TRANSACTIONS top-K bounded response + deferred dumpUrl resolution
+            final String inspBody = """
+                {
+                  "mode": "FAILED_TRANSACTIONS",
+                  "fromTime": 999000,
+                  "toTime": 1002000,
+                  "limit": 5
+                }
+                """;
+            final HttpResponse<String> inspResp = httpClient.send(
+                HttpRequest.newBuilder()
+                           .uri(URI.create(customServer.getBaseUrl() + "/api/v1/inspect"))
+                           .header("Content-Type", "application/json")
+                           .POST(HttpRequest.BodyPublishers.ofString(inspBody))
+                           .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, inspResp.statusCode());
+            final JsonNode inspJson = mapper.readTree(inspResp.body());
+            assertEquals(25, inspJson.get("totalMatchingCount").asInt());
+            final JsonNode recs = inspJson.get("records");
+            assertEquals(5, recs.size());
+            assertEquals(2500, recs.get(0).get("runTime").asInt());
+            assertEquals("/dumps/ac001/TCheckout/0/output/1000/index.html", recs.get(0).get("dumpUrl").asText());
+            assertEquals(2400, recs.get(1).get("runTime").asInt());
+            assertTrue(recs.get(1).get("dumpUrl").isNull());
+            assertEquals(2100, recs.get(4).get("runTime").asInt());
+        }
     }
 
     private String sendRawHttp(final String rawRequest) throws Exception

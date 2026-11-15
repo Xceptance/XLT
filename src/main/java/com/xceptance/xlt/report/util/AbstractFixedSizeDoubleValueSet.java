@@ -102,6 +102,24 @@ public abstract class AbstractFixedSizeDoubleValueSet
      */
     public void addValue(final double value)
     {
+        addValues(value, 1);
+    }
+
+    /**
+     * Adds {@code count} occurrences of the given value to this set in a single bucket lookup.
+     *
+     * @param value
+     *            the value
+     * @param count
+     *            number of occurrences to record
+     */
+    protected void addValues(final double value, final int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
         // check if it is the first value added
         if (Double.isNaN(min))
         {
@@ -123,8 +141,36 @@ public abstract class AbstractFixedSizeDoubleValueSet
         // update the upper boundary of the last occupied bucket
         max = Math.max(max, min + bucketWidth * (index + 1));
 
-        // now store/process the value
-        storeValue(index, value);
+        // now store/process the value(s)
+        storeValues(index, value, count);
+    }
+
+    /**
+     * Copies range bounds and bucket width from another value set.
+     *
+     * @param other
+     *            source value set
+     */
+    protected void copyRangeFrom(final AbstractFixedSizeDoubleValueSet other)
+    {
+        this.min = other.min;
+        this.max = other.max;
+        this.bucketWidth = other.bucketWidth;
+    }
+
+    /**
+     * Scales bucket width up by factors of 2 until it is at least {@code targetWidth}.
+     *
+     * @param targetWidth
+     *            minimum required bucket width
+     */
+    protected void ensureBucketWidthAtLeast(final double targetWidth)
+    {
+        while (this.bucketWidth < targetWidth)
+        {
+            this.bucketWidth = this.bucketWidth * 2;
+            scale();
+        }
     }
 
     /**
@@ -183,6 +229,25 @@ public abstract class AbstractFixedSizeDoubleValueSet
      *            the value
      */
     protected abstract void storeValue(final int index, final double value);
+
+    /**
+     * Stores {@code count} occurrences at the resolved bucket index. Subclasses may override to accumulate
+     * counts in \(O(1)\) without looping.
+     *
+     * @param index
+     *            the bucket index
+     * @param value
+     *            the value
+     * @param count
+     *            number of occurrences
+     */
+    protected void storeValues(final int index, final double value, final int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            storeValue(index, value);
+        }
+    }
 
     /**
      * {@inheritDoc}

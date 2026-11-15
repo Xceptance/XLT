@@ -25,6 +25,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -50,6 +51,9 @@ import com.xceptance.xlt.report.query.QueryModels.TimeSeriesQuerySpec;
 import com.xceptance.xlt.report.query.QueryModels.TimeSeriesResponse;
 import com.xceptance.xlt.report.storage.TelemetryIngestionCollector;
 import com.xceptance.xlt.report.storage.TelemetryStore;
+import com.xceptance.xlt.report.storage.catalog.ChunkCatalog;
+import com.xceptance.xlt.report.storage.chunk.ChunkTypeRegistry;
+import com.xceptance.xlt.report.storage.dictionary.GlobalDictionaries;
 
 /**
  * Unit and disk-integration tests for {@link ColumnarQueryEngine}.
@@ -835,6 +839,63 @@ public class ColumnarQueryEngineTest
             // 12-bit HLL standard error is ~1.6%; allow generous 8% bound for deterministic test stability
             assertTrue("HLL estimate (" + estimatedDistinct + ") should be close to " + distinctTarget,
                        estimatedDistinct >= 1100 && estimatedDistinct <= 1300);
+        }
+    }
+
+    @Test
+    public void testLargeRequestChunkBitmapHeaderAndConcurrentStatusBounds() throws Exception
+    {
+        final File cacheDir = tempFolder.newFolder("cache-large-bitmap-header");
+        final File resultsDir = tempFolder.newFolder("results-large-bitmap-header");
+        final GlobalDictionaries dicts = new GlobalDictionaries();
+        for (int i = 0; i < 270_340; i++)
+        {
+            dicts.getOrCreateTimerNameId("T" + i);
+            dicts.getOrCreateAgentTestCaseId("A" + i, "S");
+        }
+
+        final TelemetryIngestionCollector collector = new TelemetryIngestionCollector(
+            dicts, new ChunkCatalog(), ChunkTypeRegistry.getInstance(), cacheDir
+        );
+        for (int r = 0; r < 20_480; r++)
+        {
+            final int id = (r / 4096) * 65_536 + (r % 4096) * 2;
+            final boolean isErr = (r & 1) == 1;
+            final RequestData req = new RequestData("T" + id);
+            req.setTime(BASE_TIME + r);
+            req.setRunTime(isErr ? 500 : 20);
+            req.setFailed(isErr);
+            req.setResponseCode(isErr ? 503 : 200);
+            req.setAgentName("A" + id);
+            req.setTransactionName("S");
+            req.setTestUserNumber("0");
+            req.setHttpMethod("GET");
+            req.setContentType("text/html");
+            req.setUrl("https://shop.example.com/item");
+            collector.collect(req);
+        }
+
+        try (final TelemetryStore built = collector.finish())
+        {
+            built.saveToDirectory(cacheDir);
+        }
+
+        try (final TelemetryStore storage = TelemetryStore.loadFromDirectory(cacheDir))
+        {
+            final ColumnarQueryEngine engine = new ColumnarQueryEngine(storage, resultsDir);
+            IntStream.range(0, 8).parallel().forEach(w -> {
+                final SummaryTableResponse errSum = engine.querySummaryTable(new SummaryTableQuerySpec(
+                    "R", 0L, 0L, null, null, null, null, null, null, null,
+                    500, 599, true, null, "STATUS_CODE"
+                ));
+                assertEquals(10_240L, errSum.totalRowsMatched());
+
+                final SummaryTableResponse allSum = engine.querySummaryTable(new SummaryTableQuerySpec(
+                    "R", 0L, 0L, null, null, null, null, null, null, null,
+                    null, null, false, null, "STATUS_CODE"
+                ));
+                assertEquals(20_480L, allSum.totalRowsMatched());
+            });
         }
     }
 }
