@@ -15,6 +15,12 @@
  */
 package com.xceptance.xlt.report.util;
 
+import java.awt.geom.Rectangle2D;
+
+import org.jfree.chart.axis.LogarithmicAxis;
+import org.jfree.chart.axis.ValueAxis;
+import org.jfree.chart.ui.RectangleEdge;
+
 /**
  * A {@link DoubleMinMaxValue} stores the minimum/maximum/sum/count of all the sample values added, but can also
  * reproduce a rough approximation of the distinct values added.
@@ -36,6 +42,12 @@ public class DoubleMinMaxValue
      * Holds an approximation of the distinct values added to this min-max value.
      */
     private final DoubleLowPrecisionValueSet valueSet = new DoubleLowPrecisionValueSet();
+
+    private int exactSize;
+
+    private double[] exactValues;
+
+    private int[] exactCounts;
 
     /**
      * Constructor.
@@ -118,6 +130,8 @@ public class DoubleMinMaxValue
     {
         if (item != null)
         {
+            mergeExactDistribution(item);
+
             maximum = Math.max(maximum, item.maximum);
             minimum = Math.min(minimum, item.minimum);
             accumulatedValue += item.accumulatedValue;
@@ -142,6 +156,8 @@ public class DoubleMinMaxValue
      */
     public void updateValue(final double sample)
     {
+        addExactSample(sample, 1);
+
         if (sample > maximum)
         {
             maximum = sample;
@@ -155,6 +171,152 @@ public class DoubleMinMaxValue
         valueCount++;
 
         valueSet.addValue(sample);
+    }
+
+    private void addExactSample(final double sample, final int count)
+    {
+        if (count <= 0 || exactSize < 0)
+        {
+            return;
+        }
+
+        if (exactSize == 0)
+        {
+            if (Double.compare(sample, minimum) == 0)
+            {
+                return;
+            }
+            exactValues = new double[SampleCountHistogram.EXACT_CAPACITY];
+            exactCounts = new int[SampleCountHistogram.EXACT_CAPACITY];
+            if (minimum <= sample)
+            {
+                exactValues[0] = minimum;
+                exactCounts[0] = valueCount;
+                exactValues[1] = sample;
+                exactCounts[1] = count;
+            }
+            else
+            {
+                exactValues[0] = sample;
+                exactCounts[0] = count;
+                exactValues[1] = minimum;
+                exactCounts[1] = valueCount;
+            }
+            exactSize = 2;
+            return;
+        }
+
+        int pos = 0;
+        while (pos < exactSize)
+        {
+            final int cmp = Double.compare(exactValues[pos], sample);
+            if (cmp == 0)
+            {
+                exactCounts[pos] += count;
+                return;
+            }
+            if (cmp > 0)
+            {
+                break;
+            }
+            pos++;
+        }
+
+        if (exactSize < SampleCountHistogram.EXACT_CAPACITY)
+        {
+            for (int i = exactSize; i > pos; i--)
+            {
+                exactValues[i] = exactValues[i - 1];
+                exactCounts[i] = exactCounts[i - 1];
+            }
+            exactValues[pos] = sample;
+            exactCounts[pos] = count;
+            exactSize++;
+        }
+        else
+        {
+            exactSize = -1;
+            exactValues = null;
+            exactCounts = null;
+        }
+    }
+
+    private void mergeExactDistribution(final DoubleMinMaxValue other)
+    {
+        if (exactSize < 0)
+        {
+            return;
+        }
+        if (other.exactSize < 0)
+        {
+            exactSize = -1;
+            exactValues = null;
+            exactCounts = null;
+            return;
+        }
+        if (other.exactSize == 0)
+        {
+            addExactSample(other.minimum, other.valueCount);
+        }
+        else
+        {
+            for (int i = 0; i < other.exactSize; i++)
+            {
+                addExactSample(other.exactValues[i], other.exactCounts[i]);
+                if (exactSize < 0)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    static void accumulateBucketIntoColumn(final DoubleMinMaxValue bucket, final ValueAxis rangeAxis, final Rectangle2D dataArea,
+                                           final RectangleEdge edge, final float[] colCounts, final int ny)
+    {
+        if (bucket.exactSize == 0)
+        {
+            SampleCountHistogram.accumulateValue(bucket.getMinimumValue(), bucket.getValueCount(), rangeAxis, dataArea, edge, colCounts,
+                                                 ny);
+        }
+        else if (bucket.exactSize > 0)
+        {
+            for (int i = 0; i < bucket.exactSize; i++)
+            {
+                SampleCountHistogram.accumulateValue(bucket.exactValues[i], bucket.exactCounts[i], rangeAxis, dataArea, edge, colCounts, ny);
+            }
+        }
+        else
+        {
+            final double[] vals = bucket.getValues();
+            if (vals.length > 0)
+            {
+                final float perValWeight = (float) bucket.valueCount / vals.length;
+                final double hPx = dataArea.getHeight();
+                if (hPx <= 0.0)
+                {
+                    return;
+                }
+                final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
+                final double lower = rangeAxis.getLowerBound();
+                final double upper = rangeAxis.getUpperBound();
+                for (final double rawV : vals)
+                {
+                    final double v = (logAxis && rawV < 1.0e-8) ? 1.0e-8 : rawV;
+                    if (v < lower || v > upper)
+                    {
+                        continue;
+                    }
+                    final double py = rangeAxis.valueToJava2D(v, dataArea, edge);
+                    if (!Double.isFinite(py))
+                    {
+                        continue;
+                    }
+                    final int ty = Math.clamp((int) Math.floor(((py - dataArea.getMinY()) / hPx) * ny), 0, ny - 1);
+                    colCounts[ty] += perValWeight;
+                }
+            }
+        }
     }
 
     /**

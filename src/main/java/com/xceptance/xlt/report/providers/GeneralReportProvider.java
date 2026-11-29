@@ -146,15 +146,17 @@ public class GeneralReportProvider extends AbstractReportProvider
                 @Override
                 public void run()
                 {
-                    final IntMinMaxValueSet failedTransactions = failedTransactionsValueSet.toMinMaxValueSet(minMaxValueSetSize);
-                    final TimeSeries failedTransactionsTimeSeries = JFreeChartUtils.toStandardTimeSeries(failedTransactions,
-                                                                                                         "Transaction Errors/s");
+                    final TimeSeries failedTransactionsTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(failedTransactionsValueSet,
+                                                                                                                minMaxValueSetSize,
+                                                                                                                config.getChartStartTime(),
+                                                                                                                config.getChartEndTime(),
+                                                                                                                "Transaction Errors");
 
                     final TimeSeries errorRateTimeSeries = JFreeChartUtils.calculateRateTimeSeries(failedTransactionsValueSet,
                                                                                                    totalTransactionsValueSet,
                                                                                                    minMaxValueSetSize, "Error Rate");
-                    final TimeSeries errorRateAverageTimeSeries = JFreeChartUtils.createMovingAverageTimeSeries(errorRateTimeSeries,
-                                                                                                                getConfiguration().getCommonMovingAverageConfig());
+                    final TimeSeries errorRateAverageTimeSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(errorRateTimeSeries,
+                                                                                                                     config.getCommonMovingAverageConfig());
 
                     createErrorsChart(failedTransactionsTimeSeries, errorRateAverageTimeSeries, "Transaction Errors", "TransactionErrors",
                                       chartsDir);

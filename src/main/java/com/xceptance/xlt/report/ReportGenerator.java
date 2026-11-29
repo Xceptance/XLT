@@ -197,10 +197,11 @@ public class ReportGenerator
         // configure the thread pool to be cpu count for now
         TaskManager.getInstance().setMaximumThreadCount(Runtime.getRuntime().availableProcessors());
 
-        // configure the Webp encoder, chart style (classic vs modern), and HiDPI scale factor
+        // configure the Webp encoder, chart style (classic vs modern), HiDPI scale factor, and runtime percentile
         JFreeChartUtils.setWebpCompressionFactor(config.getChartCompressionFactor());
         JFreeChartUtils.setModernChartStyle(config.isModernUi());
         JFreeChartUtils.setModernChartScaleFactor(config.getChartScaleFactor());
+        JFreeChartUtils.setModernRuntimePercentile(config.getChartRuntimePercentile());
 
         // setup the report providers
         reportProviders = new ArrayList<ReportProvider>();

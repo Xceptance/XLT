@@ -33,6 +33,7 @@ import org.apache.commons.vfs2.VFS;
 import org.apache.commons.vfs2.provider.local.LocalFile;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
+import org.jfree.chart.plot.XYPlot;
 import org.jfree.data.time.TimeSeries;
 import org.jfree.data.time.TimeSeriesCollection;
 
@@ -43,6 +44,7 @@ import com.xceptance.xlt.api.engine.RequestData;
 import com.xceptance.xlt.api.engine.TimerData;
 import com.xceptance.xlt.api.engine.TransactionData;
 import com.xceptance.xlt.api.report.AbstractReportProvider;
+import com.xceptance.xlt.api.report.MovingAverageConfiguration;
 import com.xceptance.xlt.api.report.ReportProviderConfiguration;
 import com.xceptance.xlt.api.util.XltLogger;
 import com.xceptance.xlt.api.util.XltProperties;
@@ -165,15 +167,24 @@ public class ErrorsReportProvider extends AbstractReportProvider
                 @Override
                 public void run()
                 {
-                    final int minMaxValueSetSize = getConfiguration().getChartWidth();
+                    final ReportGeneratorConfiguration cfg = getConfiguration();
+                    final int minMaxValueSetSize = cfg.getChartWidth();
+                    final long startTime = cfg.getChartStartTime();
+                    final long endTime = cfg.getChartEndTime();
 
                     // post-process the time series
-                    final TimeSeries transactionErrorsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(transactionErrorsPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                                                 "Transaction Errors/s");
-                    final TimeSeries actionErrorsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(actionErrorsPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                                            "Action Errors/s");
-                    final TimeSeries requestErrorsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(requestErrorsPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                                             "Request Errors/s");
+                    final TimeSeries transactionErrorsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(transactionErrorsPerSecondValueSet,
+                                                                                                                         minMaxValueSetSize,
+                                                                                                                         startTime, endTime,
+                                                                                                                         "Transaction Errors");
+                    final TimeSeries actionErrorsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(actionErrorsPerSecondValueSet,
+                                                                                                                    minMaxValueSetSize,
+                                                                                                                    startTime, endTime,
+                                                                                                                    "Action Errors");
+                    final TimeSeries requestErrorsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(requestErrorsPerSecondValueSet,
+                                                                                                                     minMaxValueSetSize,
+                                                                                                                     startTime, endTime,
+                                                                                                                     "Request Errors");
 
                     createErrorsChart(transactionErrorsPerSecondTimeSeries, actionErrorsPerSecondTimeSeries,
                                       requestErrorsPerSecondTimeSeries);
@@ -373,15 +384,26 @@ public class ErrorsReportProvider extends AbstractReportProvider
                                   final String dataName, final int width, final int height, final boolean createLegend,
                                   final boolean createTimeAxis)
     {
+        final ReportGeneratorConfiguration cfg = getConfiguration();
+        final long startTime = cfg.getChartStartTime();
+        final long endTime = cfg.getChartEndTime();
         final int minMaxValueSetSize = width;
-        final TimeSeries eachErrorTimeSeries = JFreeChartUtils.toStandardTimeSeries(data.toMinMaxValueSet(minMaxValueSetSize), dataName);
+        final TimeSeries eachErrorTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(data, minMaxValueSetSize, startTime, endTime,
+                                                                                           dataName);
         final TimeSeriesCollection eachErrorTimeSeriesCollection = new TimeSeriesCollection(eachErrorTimeSeries);
 
-        final JFreeChart chart = JFreeChartUtils.createBarChart(chartTitle, eachErrorTimeSeriesCollection, yAxisTitle, Color.RED,
-                                                                getConfiguration().getChartStartTime(),
-                                                                getConfiguration().getChartEndTime(), createLegend, createTimeAxis);
+        final boolean modernOverviewStrip = JFreeChartUtils.isModernChartStyle() && yAxisTitle != null;
+        final String effectiveYAxisTitle = modernOverviewStrip ? String.valueOf(eachErrorTimeSeries.getKey()) : yAxisTitle;
 
-        JFreeChartUtils.saveChart(chart, chartName, new File(getConfiguration().getChartDirectory(), "errors"), width, height);
+        final JFreeChart chart = JFreeChartUtils.createBarChart(chartTitle, eachErrorTimeSeriesCollection, effectiveYAxisTitle, Color.RED,
+                                                                startTime, endTime, createLegend, createTimeAxis);
+        if (modernOverviewStrip)
+        {
+            JFreeChartUtils.addErrorRatePerMinuteOverlay((XYPlot) chart.getPlot(), data, minMaxValueSetSize, startTime, endTime,
+                                                         cfg.getCommonMovingAverageConfig(), true);
+        }
+
+        JFreeChartUtils.saveChart(chart, chartName, new File(cfg.getChartDirectory(), "errors"), width, height);
     }
 
     private List<ErrorReport> getErrorReports()
@@ -658,9 +680,28 @@ public class ErrorsReportProvider extends AbstractReportProvider
         final CombinedDomainXYPlot combinedPlot = JFreeChartUtils.createCombinedPlot(getConfiguration().getChartStartTime(),
                                                                                      getConfiguration().getChartEndTime());
 
-        combinedPlot.add(JFreeChartUtils.createBarPlot(transactionErrors, null, "Transaction Errors", Color.RED));
-        combinedPlot.add(JFreeChartUtils.createBarPlot(actionErrors, null, "Action Errors", Color.RED));
-        combinedPlot.add(JFreeChartUtils.createBarPlot(requestErrors, null, "Request Errors", Color.RED));
+        final XYPlot transactionErrorsPlot = JFreeChartUtils.createBarPlot(transactionErrors, null, "Transaction Errors", Color.RED);
+        final XYPlot actionErrorsPlot = JFreeChartUtils.createBarPlot(actionErrors, null, "Action Errors", Color.RED);
+        final XYPlot requestErrorsPlot = JFreeChartUtils.createBarPlot(requestErrors, null, "Request Errors", Color.RED);
+
+        if (JFreeChartUtils.isModernChartStyle())
+        {
+            final ReportGeneratorConfiguration cfg = getConfiguration();
+            final int size = cfg.getChartWidth();
+            final long startTime = cfg.getChartStartTime();
+            final long endTime = cfg.getChartEndTime();
+            final MovingAverageConfiguration maConfig = cfg.getCommonMovingAverageConfig();
+            JFreeChartUtils.addErrorRatePerMinuteOverlay(transactionErrorsPlot, transactionErrorsPerSecondValueSet, size, startTime, endTime,
+                                                         maConfig, true);
+            JFreeChartUtils.addErrorRatePerMinuteOverlay(actionErrorsPlot, actionErrorsPerSecondValueSet, size, startTime, endTime,
+                                                         maConfig, true);
+            JFreeChartUtils.addErrorRatePerMinuteOverlay(requestErrorsPlot, requestErrorsPerSecondValueSet, size, startTime, endTime,
+                                                         maConfig, true);
+        }
+
+        combinedPlot.add(transactionErrorsPlot);
+        combinedPlot.add(actionErrorsPlot);
+        combinedPlot.add(requestErrorsPlot);
 
         // finally create and save the chart
         final JFreeChart chart = JFreeChartUtils.createChart("Errors", combinedPlot);

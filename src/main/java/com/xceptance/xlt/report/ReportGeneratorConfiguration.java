@@ -209,6 +209,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_CHARTS_SCALE_FACTOR = PROP_CHARTS_PREFIX + "scaleFactor";
 
+    static final String PROP_CHARTS_RUNTIME_PERCENTILE = PROP_CHARTS_PREFIX + "runtimePercentile";
+
     private static final String PROP_DATA_RECORD_CLASSES_PREFIX = PROP_PREFIX + "dataRecords.";
 
     private static final String PROP_REPORT_PROVIDER_CLASSES_PREFIX = PROP_PREFIX + "providers.";
@@ -291,6 +293,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     private final int chartsWidth;
 
     private final double chartsScaleFactor;
+
+    private final double chartsRuntimePercentile;
 
     private final MovingAverageConfiguration commonMovingAverage;
 
@@ -596,6 +600,7 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
         chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
         chartsScaleFactor = readChartScaleFactor();
+        chartsRuntimePercentile = readChartRuntimePercentile();
         commonMovingAverage = readCommonMovingAverageConfiguration(MovingAverageConfiguration.createPercentageConfig(5));
         additionalMovingAverages = readAdditionalMovingAverageConfigurations(new ArrayList<>());
 
@@ -792,6 +797,58 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     public double getChartScaleFactor()
     {
         return chartsScaleFactor;
+    }
+
+    /**
+     * Reads and validates the moving runtime percentile curve setting for modern charts.
+     *
+     * @return the percentile in {@code (0, 100)}, or {@code 0.0} if disabled
+     */
+    private double readChartRuntimePercentile()
+    {
+        try
+        {
+            final String rawValue = getStringProperty(PROP_CHARTS_RUNTIME_PERCENTILE, null);
+            if (rawValue == null)
+            {
+                return JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE;
+            }
+
+            final String trimmed = rawValue.trim();
+            if (trimmed.isEmpty() || "off".equalsIgnoreCase(trimmed) || "none".equalsIgnoreCase(trimmed) ||
+                "false".equalsIgnoreCase(trimmed))
+            {
+                return 0.0;
+            }
+
+            final String numericPart = (trimmed.length() > 1 && (trimmed.charAt(0) == 'p' || trimmed.charAt(0) == 'P') &&
+                                        Character.isDigit(trimmed.charAt(1))) ? trimmed.substring(1) : trimmed;
+
+            final double percentile = Double.parseDouble(numericPart);
+            if (percentile == 0.0 && !trimmed.startsWith("-"))
+            {
+                return 0.0;
+            }
+            if (!Double.isFinite(percentile) || percentile <= 0.0 || percentile >= 100.0)
+            {
+                throw new IllegalArgumentException(String.format("Value '%s' must be in range (0, 100) or 0 to disable", rawValue));
+            }
+            return percentile;
+        }
+        catch (final Exception e)
+        {
+            throw new XltException("Failed to parse chart runtime percentile: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Returns the moving percentile value drawn on runtime charts in modern reporting mode.
+     *
+     * @return the percentile in {@code (0, 100)} (default: 95.0), or {@code 0.0} if disabled
+     */
+    public double getChartRuntimePercentile()
+    {
+        return chartsRuntimePercentile;
     }
 
     /**

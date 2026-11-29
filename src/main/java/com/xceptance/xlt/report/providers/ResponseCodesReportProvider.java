@@ -200,8 +200,11 @@ public class ResponseCodesReportProvider extends AbstractReportProvider
             responseCodeGroups.put(responseCodeGroup, responseCodeColor);
 
             // create a standard bar sub plot
-            final TimeSeries responseCodeTimeSeries = JFreeChartUtils.toStandardTimeSeries(responseCodeValueSet.toMinMaxValueSet(getConfiguration().getChartWidth()),
-                                                                                           responseCodeGroup);
+            final TimeSeries responseCodeTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(responseCodeValueSet,
+                                                                                                   getConfiguration().getChartWidth(),
+                                                                                                   getConfiguration().getChartStartTime(),
+                                                                                                   getConfiguration().getChartEndTime(),
+                                                                                                   responseCodeGroup);
             final XYPlot responseCodePlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(responseCodeTimeSeries), null, "",
                                                                           responseCodeColor);
 

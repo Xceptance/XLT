@@ -155,4 +155,47 @@ public class IntMinMaxValueTest
         Assert.assertTrue(v.equals(new IntMinMaxValue(76210)));
         Assert.assertFalse(v.equals(new IntMinMaxValue(6210)));
     }
+
+    @Test
+    public final void testSampleCountHistogramExactAndPromotedMergeAndQuantiles()
+    {
+        // Constant bucket keeps histogram null
+        final IntMinMaxValue constant = new IntMinMaxValue(42);
+        constant.updateValue(42);
+        constant.updateValue(42);
+        Assert.assertNull(constant.getHistogram());
+
+        // Merge with distinct value promotes lazily and stays order-independent
+        final IntMinMaxValue b1 = new IntMinMaxValue(100);
+        for (int i = 0; i < 4; i++)
+        {
+            b1.updateValue(100 + i * 20);
+        }
+
+        // Trigger Stage 2 (>8 distinct values)
+        final IntMinMaxValue b2 = new IntMinMaxValue(50);
+        for (int v = 50; v <= 1050; v += 50)
+        {
+            b2.updateValue(v);
+        }
+
+        final long[] pooled = new long[SampleCountHistogram.BIN_COUNT];
+        constant.merge(b1).merge(b2);
+        Assert.assertNotNull(constant.getHistogram());
+        constant.getHistogram().adjustPool(pooled, 1);
+
+        long total = 0L;
+        for (final long c : pooled)
+        {
+            total += c;
+        }
+        Assert.assertEquals(constant.getValueCount(), total);
+
+        final double p50 = SampleCountHistogram.pickQuantileFromPool(pooled, total, 0.50, 0.0);
+        final double p95 = SampleCountHistogram.pickQuantileFromPool(pooled, total, 0.95, 0.0);
+        final double p99 = SampleCountHistogram.pickQuantileFromPool(pooled, total, 0.99, 0.0);
+        Assert.assertTrue("P50 (" + p50 + ") should lie cleanly inside sample range", p50 > 40.0 && p50 < 700.0);
+        Assert.assertTrue("P95 (" + p95 + ") should sit near top tail", p95 >= 850.0 && p95 <= 1060.0);
+        Assert.assertTrue("P99 (" + p99 + ") should be >= P95 (" + p95 + ")", p99 >= p95);
+    }
 }

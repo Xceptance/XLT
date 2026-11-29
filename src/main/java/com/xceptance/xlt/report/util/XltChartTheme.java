@@ -419,9 +419,12 @@ public class XltChartTheme extends StandardChartTheme
             xyPlot.setDomainGridlineStroke(MODERN_GRID_LINE_STROKE);
         }
 
-        xyPlot.setRangeGridlinesVisible(true);
-        xyPlot.setRangeGridlinePaint(MODERN_GRID_LINE_PAINT);
-        xyPlot.setRangeGridlineStroke(MODERN_GRID_LINE_STROKE);
+        xyPlot.setRangeGridlinesVisible(!isSideHistogram);
+        if (!isSideHistogram)
+        {
+            xyPlot.setRangeGridlinePaint(MODERN_GRID_LINE_PAINT);
+            xyPlot.setRangeGridlineStroke(MODERN_GRID_LINE_STROKE);
+        }
         xyPlot.setRangeZeroBaselineVisible(true);
         xyPlot.setRangeZeroBaselinePaint(MODERN_BASELINE_PAINT);
         xyPlot.setRangeZeroBaselineStroke(MODERN_BASELINE_STROKE);
@@ -538,6 +541,11 @@ public class XltChartTheme extends StandardChartTheme
 
     private void remapLineRendererColors(final XYLineAndShapeRenderer lineRenderer)
     {
+        if (lineRenderer instanceof ModernHaloLineRenderer)
+        {
+            return;
+        }
+
         for (int i = 0; i < MAX_REMAP_SERIES_INDEX; i++)
         {
             final Paint paint = lineRenderer.getSeriesPaint(i);
@@ -596,6 +604,15 @@ public class XltChartTheme extends StandardChartTheme
     @Override
     protected void applyToValueAxis(final ValueAxis axis)
     {
+        if (modern && axis instanceof ModernErrorRateAxis)
+        {
+            axis.setTickMarkPaint(MODERN_BASELINE_PAINT);
+            axis.setAxisLineVisible(true);
+            axis.setAxisLinePaint(MODERN_BASELINE_PAINT);
+            axis.setAxisLineStroke(MODERN_BASELINE_STROKE);
+            return;
+        }
+
         super.applyToValueAxis(axis);
 
         axis.setTickLabelFont(FONT_SMALL);

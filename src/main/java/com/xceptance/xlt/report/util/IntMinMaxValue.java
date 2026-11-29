@@ -35,6 +35,12 @@ public class IntMinMaxValue
     private final IntLowPrecisionValueSet valueSet = new IntLowPrecisionValueSet();
 
     /**
+     * Lazily allocated exact/binned sample count distribution used by modern density and percentile rendering; stays
+     * {@code null} while all added samples are identical.
+     */
+    private SampleCountHistogram histogram;
+
+    /**
      * Constructor.
      * 
      * @param value
@@ -130,6 +136,24 @@ public class IntMinMaxValue
     {
         if (item != null)
         {
+            if (histogram != null || item.histogram != null || minimum != item.minimum)
+            {
+                if (histogram == null)
+                {
+                    histogram = new SampleCountHistogram();
+                    histogram.add(minimum, valueCount);
+                }
+
+                if (item.histogram != null)
+                {
+                    histogram.merge(item.histogram);
+                }
+                else
+                {
+                    histogram.add(item.minimum, item.valueCount);
+                }
+            }
+
             maximum = Math.max(maximum, item.maximum);
             minimum = Math.min(minimum, item.minimum);
     
@@ -140,6 +164,14 @@ public class IntMinMaxValue
         }
             
         return this;
+    }
+
+    /**
+     * Returns the lazily allocated sample count histogram, or {@code null} when all samples equal {@link #getMinimumValue()}.
+     */
+    SampleCountHistogram getHistogram()
+    {
+        return histogram;
     }
 
     /**
@@ -159,6 +191,17 @@ public class IntMinMaxValue
      */
     public void updateValue(final int sample)
     {
+        if (histogram != null)
+        {
+            histogram.add(sample, 1);
+        }
+        else if (sample != minimum)
+        {
+            histogram = new SampleCountHistogram();
+            histogram.add(minimum, valueCount);
+            histogram.add(sample, 1);
+        }
+
         valueSet.addValue(sample);
 
         maximum = Math.max(maximum, sample);

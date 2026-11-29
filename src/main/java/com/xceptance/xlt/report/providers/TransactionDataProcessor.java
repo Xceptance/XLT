@@ -127,8 +127,8 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
                     final TimeSeries arrivalRateTS = JFreeChartUtils.toMinMaxTimeSeries(arrivalsPerHourPerSecond.toMinMaxValueSet(getChartWidth()),
                                                                                         "Current Arrival Rate");
 
-                    final TimeSeries averagedArrivalRateTS = JFreeChartUtils.createMovingAverageTimeSeries(arrivalRateTS,
-                                                                                                           getCommonMovingAverageConfig());
+                    final TimeSeries averagedArrivalRateTS = JFreeChartUtils.createChartMovingAverageTimeSeries(arrivalRateTS,
+                                                                                                                getCommonMovingAverageConfig());
                     averagedArrivalRateTS.setKey("Current Arrival Rate");
 
                     createChart(averagedArrivalRateTS, true, getName(), "Arrival Rate [1/h]", getName() + "_ArrivalRate", getChartDir(),
@@ -190,52 +190,62 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
         final CombinedDomainXYPlot rightCombinedPlot = (CombinedDomainXYPlot) subPlots.get(1);
 
         final int minMaxValueSetSize = getChartWidth();
+        final boolean modern = JFreeChartUtils.isModernChartStyle();
+        final boolean hasErrors = JFreeChartUtils.hasPositiveValues(errorsSeries);
 
         /*
-         * Error Rate
+         * Error Rate (omitted in modern mode when there are zero errors)
          */
-
-        // generate the error rate time series
-        final TimeSeries errorRateTimeSeries = JFreeChartUtils.calculateRateTimeSeries(getErrorsPerSecondValueSet(),
-                                                                                       getCountPerSecondValueSet(), minMaxValueSetSize,
-                                                                                       "Error Rate");
-        final TimeSeries errorRateAverageTimeSeries = JFreeChartUtils.createMovingAverageTimeSeries(errorRateTimeSeries,
-                                                                                                    getCommonMovingAverageConfig());
-
-        // create the error rate plot
-        final XYPlot errorRatePlot = JFreeChartUtils.createLinePlot(new TimeSeriesCollection(errorRateAverageTimeSeries), null,
-                                                                    "Errors [%]", new ColorSet(JFreeChartUtils.COLOR_ERROR));
-
-        final ValueAxis errorRateAxis = errorRatePlot.getRangeAxis();
-        errorRateAxis.setLowerBound(0);
-
-        final double maxRate = errorRateAverageTimeSeries.getMaxY();
-        if (0 < maxRate && maxRate < 1)
+        if (!modern || hasErrors)
         {
-            // the max value is smaller than 1, so no tick mark will be shown with integer ticks -> switch to decimal
-            errorRateAxis.setStandardTickUnits(NumberAxis.createStandardTickUnits());
+            // generate the error rate time series
+            final TimeSeries errorRateTimeSeries = JFreeChartUtils.calculateRateTimeSeries(getErrorsPerSecondValueSet(),
+                                                                                           getCountPerSecondValueSet(), minMaxValueSetSize,
+                                                                                           "Error Rate");
+            final TimeSeries errorRateAverageTimeSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(errorRateTimeSeries,
+                                                                                                             getCommonMovingAverageConfig());
+
+            // create the error rate plot
+            final XYPlot errorRatePlot = JFreeChartUtils.createLinePlot(new TimeSeriesCollection(errorRateAverageTimeSeries), null,
+                                                                        "Errors [%]", new ColorSet(JFreeChartUtils.COLOR_ERROR));
+
+            final ValueAxis errorRateAxis = errorRatePlot.getRangeAxis();
+            errorRateAxis.setLowerBound(0);
+
+            final double maxRate = errorRateAverageTimeSeries.getMaxY();
+            if (0 < maxRate && maxRate < 1)
+            {
+                // the max value is smaller than 1, so no tick mark will be shown with integer ticks -> switch to decimal
+                errorRateAxis.setStandardTickUnits(NumberAxis.createStandardTickUnits());
+            }
+
+            // add the plot and a spacer plot
+            leftCombinedPlot.add(errorRatePlot, 1);
+            rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
+        }
+        else
+        {
+            JFreeChartUtils.markZeroErrorsBadge(chart);
         }
 
-        // add the plot and a spacer plot
-        leftCombinedPlot.add(errorRatePlot, 1);
-        rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
-
         /*
-         * Events
+         * Events (omitted in modern mode when there are zero events)
          */
+        final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(eventsPerSecond, minMaxValueSetSize,
+                                                                                                getStartTime(), getEndTime(), "Events");
+        if (!modern || JFreeChartUtils.hasPositiveValues(eventsPerSecondTimeSeries))
+        {
+            final TimeSeriesCollection eventsPerSecondTimeSeriesCollection = new TimeSeriesCollection(eventsPerSecondTimeSeries);
 
-        // generate the event time series
-        final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(eventsPerSecond.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                          "Events/s");
-        final TimeSeriesCollection eventsPerSecondTimeSeriesCollection = new TimeSeriesCollection(eventsPerSecondTimeSeries);
+            // create the event plot
+            final String eventAxisTitle = modern ? String.valueOf(eventsPerSecondTimeSeries.getKey()) : "Events";
+            final XYPlot eventPlot = JFreeChartUtils.createBarPlot(eventsPerSecondTimeSeriesCollection, null, eventAxisTitle,
+                                                                   JFreeChartUtils.COLOR_EVENT);
 
-        // create the event plot
-        final XYPlot eventPlot = JFreeChartUtils.createBarPlot(eventsPerSecondTimeSeriesCollection, null, "Events",
-                                                               JFreeChartUtils.COLOR_EVENT);
-
-        // add the plot and a spacer plot
-        leftCombinedPlot.add(eventPlot, 1);
-        rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
+            // add the plot and a spacer plot
+            leftCombinedPlot.add(eventPlot, 1);
+            rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
+        }
 
         return chart;
     }

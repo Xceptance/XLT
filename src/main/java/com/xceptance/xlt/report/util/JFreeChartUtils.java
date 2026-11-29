@@ -23,12 +23,14 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.Rectangle2D.Double;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -36,6 +38,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -51,7 +55,9 @@ import org.jfree.chart.axis.DateAxis;
 import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.ValueAxis;
+import org.jfree.chart.block.RectangleConstraint;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
+import org.jfree.chart.plot.DatasetRenderingOrder;
 import org.jfree.chart.plot.Marker;
 import org.jfree.chart.plot.Plot;
 import org.jfree.chart.plot.ValueMarker;
@@ -60,6 +66,8 @@ import org.jfree.chart.renderer.xy.StandardXYBarPainter;
 import org.jfree.chart.renderer.xy.XYBarRenderer;
 import org.jfree.chart.renderer.xy.XYItemRenderer;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.chart.title.Title;
+import org.jfree.chart.ui.Size2D;
 import org.jfree.data.Range;
 import org.jfree.data.time.RegularTimePeriod;
 import org.jfree.data.time.Second;
@@ -75,6 +83,7 @@ import org.slf4j.LoggerFactory;
 
 import com.luciad.imageio.webp.WebPWriteParam;
 import com.xceptance.common.io.FileUtils;
+import com.xceptance.common.util.ParseUtils;
 import com.xceptance.xlt.api.report.MovingAverageConfiguration;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartCappingInfo;
@@ -279,6 +288,36 @@ public final class JFreeChartUtils
      * The short brand label rendered as the modern XLT chart watermark.
      */
     private static final String MODERN_BRAND_TEXT = "XLT";
+
+    /**
+     * Violet curve color used for the configurable moving runtime percentile line in modern charts ({@code #7C3AED}).
+     */
+    public static final Color MODERN_COLOR_PERCENTILE = new Color(0x7C3AED);
+
+    /**
+     * Delicate crimson-brown stroke color used for moving error rate overlays in modern charts ({@code #7F1D1D}).
+     */
+    public static final Color MODERN_COLOR_ERROR_AVG = new Color(0x7F1D1D);
+
+    private static final Color MODERN_ERR_AVG_HALO = new Color(255, 255, 255, 158);
+
+    private static final Color MODERN_ZERO_ERR_BG = new Color(0xECFDF5);
+
+    private static final Color MODERN_ZERO_ERR_BORDER = new Color(0xA7F3D0);
+
+    private static final Color MODERN_ZERO_ERR_TEXT = new Color(0x047857);
+
+    private static final Pattern MOVING_AVG_SUFFIX_PATTERN = Pattern.compile("\\(([^)]+)\\)\\s*$");
+
+    /**
+     * Default moving percentile curve rendered on modern runtime charts ({@code 95.0} = P95).
+     */
+    public static final double DEFAULT_MODERN_RUNTIME_PERCENTILE = 95.0;
+
+    /**
+     * Moving percentile curve rendered on modern runtime charts (in {@code (0, 100)}, or {@code 0.0} if disabled).
+     */
+    private static volatile double modernRuntimePercentile = DEFAULT_MODERN_RUNTIME_PERCENTILE;
 
     /**
      * Whether charts should be styled using the modern theme ({@code false} keeps the classic theme).
@@ -594,7 +633,7 @@ public final class JFreeChartUtils
      */
     public static XYBarRenderer createBarRenderer(final Color barColor)
     {
-        final XYBarRenderer barRenderer = new XYBarRenderer();
+        final XYBarRenderer barRenderer = modernChartStyle ? new ModernThinBarRenderer() : new XYBarRenderer();
         barRenderer.setBarPainter(new StandardXYBarPainter());
         barRenderer.setSeriesPaint(0, barColor);
         barRenderer.setShadowVisible(false);
@@ -695,15 +734,18 @@ public final class JFreeChartUtils
     public static XYPlot createHistogramPlot(final XYIntervalSeries histogramSeries, final Range range, final ChartScale chartScale,
                                              final int plotCappingValue)
     {
+        final boolean modern = modernChartStyle;
+        final XYIntervalSeries effectiveSeries = modern ? toSqrtHistogramSeries(histogramSeries) : histogramSeries;
+
         // adjust the series if necessary
         if (chartScale == ChartScale.LOGARITHMIC)
         {
-            adjustSeriesForLogarithmicAxes(histogramSeries);
+            adjustSeriesForLogarithmicAxes(effectiveSeries);
         }
 
         // data set
         final XYIntervalSeriesCollection dataset = new XYIntervalSeriesCollection();
-        dataset.addSeries(histogramSeries);
+        dataset.addSeries(effectiveSeries);
 
         // domain axis
         final ValueAxis domainAxis = new NumberAxis();
@@ -715,7 +757,11 @@ public final class JFreeChartUtils
         rangeAxis.setRange(range);
 
         // bar renderer
-        final XYBarRenderer barRenderer = createBarRenderer(COLOR_HISTOGRAM);
+        final XYBarRenderer barRenderer = modern ? new ModernHistogramBarRenderer() : createBarRenderer(COLOR_HISTOGRAM);
+        if (modern)
+        {
+            barRenderer.setSeriesPaint(0, COLOR_HISTOGRAM);
+        }
         barRenderer.setUseYInterval(true);
 
         // plot
@@ -724,6 +770,23 @@ public final class JFreeChartUtils
         capPlot(histogramPlot, plotCappingValue, true);
 
         return histogramPlot;
+    }
+
+    private static XYIntervalSeries toSqrtHistogramSeries(final XYIntervalSeries source)
+    {
+        final String rawKey = source.getKey() != null ? source.getKey().toString() : "Distribution";
+        final String label = "Distribution".equals(rawKey) ? "Dist. (\u221A)" : rawKey + " (\u221A)";
+        final XYIntervalSeries target = new XYIntervalSeries(label);
+        for (int i = 0; i < source.getItemCount(); i++)
+        {
+            final XYIntervalDataItem item = (XYIntervalDataItem) source.getDataItem(i);
+            final double rawX = item.getX() != null ? item.getX().doubleValue() : item.getXHighValue();
+            final double x = Math.sqrt(Math.max(0.0, rawX));
+            final double xLow = Math.sqrt(Math.max(0.0, item.getXLowValue()));
+            final double xHigh = Math.sqrt(Math.max(0.0, item.getXHighValue()));
+            target.add(x, xLow, xHigh, item.getYValue(), item.getYLowValue(), item.getYHighValue());
+        }
+        return target;
     }
 
     /**
@@ -777,10 +840,12 @@ public final class JFreeChartUtils
                                              final long startTime, final long endTime, final boolean includeMovingAverage,
                                              final MovingAverageConfiguration movingAverageConfig, final boolean showDots)
     {
-        final TimeSeries movingAverageSeries = includeMovingAverage ? createMovingAverageTimeSeries(series, movingAverageConfig) : null;
+        final TimeSeries movingAverageSeries = includeMovingAverage ? createChartMovingAverageTimeSeries(series, movingAverageConfig) : null;
+        final DateAxis timeAxis = createTimeAxis(startTime, endTime);
+        final XYPlot linePlot = createLinePlot(series, movingAverageSeries, movingAverageConfig, timeAxis, rangeAxisTitle, showDots,
+                                               isRuntimeAxisTitle(rangeAxisTitle), ChartScale.LINEAR, -1);
 
-        return createLineChart(chartTitle, rangeAxisTitle, series, movingAverageSeries, startTime, endTime, showDots, ChartScale.LINEAR,
-                               -1);
+        return createChart(chartTitle, linePlot);
     }
 
     /**
@@ -841,11 +906,49 @@ public final class JFreeChartUtils
                                         final String rangeAxisTitle, final boolean showDots, final ChartScale chartScale,
                                         final int cappingValue)
     {
+        return createLinePlot(series, movingAverageSeries, inferMovingAverageConfig(movingAverageSeries), domainAxis, rangeAxisTitle,
+                              showDots, isRuntimeAxisTitle(rangeAxisTitle), chartScale, cappingValue);
+    }
+
+    /**
+     * Creates a line plot from the passed time series and average time series, allowing explicit control over the
+     * moving-average window configuration and whether modern density/percentile/outlier rendering treats the series as a
+     * runtime plot.
+     *
+     * @param series
+     *            the series
+     * @param movingAverageSeries
+     *            the moving average series
+     * @param movingAverageConfig
+     *            moving window configuration (may be {@code null})
+     * @param domainAxis
+     *            the domain axis (may be {@code null})
+     * @param rangeAxisTitle
+     *            the name of the y-axis
+     * @param showDots
+     *            whether to visualize sample density / individual points
+     * @param isRuntimePlot
+     *            whether this plot tracks runtime values (enables configurable percentile curve and above-threshold
+     *            outlier filtering in modern mode)
+     * @param chartScale
+     *            the chart scale to use
+     * @param cappingValue
+     *            the value at which to cap the chart
+     * @return the line plot
+     */
+    public static XYPlot createLinePlot(final TimeSeries series, final TimeSeries movingAverageSeries,
+                                        final MovingAverageConfiguration movingAverageConfig, final ValueAxis domainAxis,
+                                        final String rangeAxisTitle, final boolean showDots, final boolean isRuntimePlot,
+                                        final ChartScale chartScale, final int cappingValue)
+    {
         // adjust time series if necessary
         if (chartScale == ChartScale.LOGARITHMIC)
         {
             adjustSeriesForLogarithmicAxes(series);
-            adjustSeriesForLogarithmicAxes(movingAverageSeries);
+            if (movingAverageSeries != null)
+            {
+                adjustSeriesForLogarithmicAxes(movingAverageSeries);
+            }
         }
 
         // response time axis
@@ -856,34 +959,111 @@ public final class JFreeChartUtils
         // response time plot
         final XYPlot plot = new XYPlot(null, domainAxis, rangeAxis, null);
 
-        // moving average line renderer
-        if (movingAverageSeries != null)
+        if (modernChartStyle && showDots)
         {
-            final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
+            int nextSlot = 0;
 
-            plot.setRenderer(0, movingAverageLineRenderer);
-            plot.setDataset(0, new TimeSeriesCollection(movingAverageSeries));
+            // Moving Average (on top & first in legend when present)
+            if (movingAverageSeries != null)
+            {
+                final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
+                movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+                plot.setRenderer(nextSlot, movingAverageLineRenderer);
+                plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
+                nextSlot++;
+            }
+
+            final MovingAverageConfiguration effectiveMaConfig = (movingAverageConfig != null) ? movingAverageConfig
+                                                                                               : inferMovingAverageConfig(movingAverageSeries);
+            final MinMaxTimeSeriesCollection mmCollection = new MinMaxTimeSeriesCollection(series);
+
+            if (isRuntimePlot)
+            {
+                final double activePct = modernRuntimePercentile;
+                final MovingPercentileResult pctResult = computeMovingPercentile(series, effectiveMaConfig, activePct);
+
+                // Configurable moving percentile curve (e.g. P95 or P99), or omitted if disabled
+                if (pctResult.percentileSeries != null)
+                {
+                    if (chartScale == ChartScale.LOGARITHMIC)
+                    {
+                        adjustSeriesForLogarithmicAxes(pctResult.percentileSeries);
+                    }
+                    final XYLineAndShapeRenderer pctRenderer = createLineRenderer(MODERN_COLOR_PERCENTILE);
+                    pctRenderer.setSeriesStroke(0, new BasicStroke(1.45f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+                    plot.setRenderer(nextSlot, pctRenderer);
+                    plot.setDataset(nextSlot, new TimeSeriesCollection(pctResult.percentileSeries));
+                }
+                if (movingAverageSeries != null)
+                {
+                    nextSlot = 2;
+                }
+                else
+                {
+                    nextSlot++;
+                }
+
+                // Light, needle-free extreme outliers strictly above percentile threshold
+                final String outlierLabel = (activePct > 0.0) ? "Outliers" : "Outliers (>P95)";
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.outlierThresholds, outlierLabel));
+                plot.setDataset(nextSlot, mmCollection);
+                nextSlot++;
+
+                // Noise-floored 2D sample density field + subtle Min floor (drawn first at bottom)
+                plot.setRenderer(nextSlot, new ModernDensityRenderer(true));
+                plot.setDataset(nextSlot, mmCollection);
+            }
+            else
+            {
+                if (movingAverageSeries != null)
+                {
+                    nextSlot = 2;
+                }
+
+                // Needle-free light Min/Max boundary dots
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, "Min/Max"));
+                plot.setDataset(nextSlot, mmCollection);
+                nextSlot++;
+
+                // Noise-floored 2D sample density field
+                plot.setRenderer(nextSlot, new ModernDensityRenderer(false));
+                plot.setDataset(nextSlot, mmCollection);
+            }
         }
-
-        // dots renderer
-        if (showDots)
+        else
         {
-            final DotsRenderer dotsRenderer = new DotsRenderer();
-            dotsRenderer.setSeriesPaint(0, COLOR_LINE);
-            dotsRenderer.setDotWidth(2);
-            dotsRenderer.setDotHeight(2);
+            // moving average line renderer
+            if (movingAverageSeries != null)
+            {
+                final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
 
-            plot.setRenderer(1, dotsRenderer);
-            plot.setDataset(1, new MinMaxTimeSeriesCollection(series));
+                plot.setRenderer(0, movingAverageLineRenderer);
+                plot.setDataset(0, new TimeSeriesCollection(movingAverageSeries));
+            }
+
+            // dots renderer
+            if (showDots)
+            {
+                final DotsRenderer dotsRenderer = new DotsRenderer();
+                dotsRenderer.setSeriesPaint(0, COLOR_LINE);
+                dotsRenderer.setDotWidth(2);
+                dotsRenderer.setDotHeight(2);
+
+                plot.setRenderer(1, dotsRenderer);
+                plot.setDataset(1, new MinMaxTimeSeriesCollection(series));
+            }
+
+            // line renderer (place in primary slot 0 when no moving average exists in modern mode so zero baseline has a renderer)
+            final Color lineColor = showDots ? COLOR_LINE_DIMMED : COLOR_LINE;
+            final XYLineAndShapeRenderer lineRenderer = createLineRenderer(lineColor);
+            lineRenderer.setSeriesVisibleInLegend(0, !showDots);
+
+            final int lineSlot = (modernChartStyle && movingAverageSeries == null && !showDots) ? 0 : 2;
+            plot.setRenderer(lineSlot, lineRenderer);
+            plot.setDataset(lineSlot, new MinMaxTimeSeriesCollection(series));
         }
-
-        // line renderer
-        final Color lineColor = showDots ? COLOR_LINE_DIMMED : COLOR_LINE;
-        final XYLineAndShapeRenderer lineRenderer = createLineRenderer(lineColor);
-        lineRenderer.setSeriesVisibleInLegend(0, !showDots);
-
-        plot.setRenderer(2, lineRenderer);
-        plot.setDataset(2, new MinMaxTimeSeriesCollection(series));
 
         // cap the plot if necessary
         capPlot(plot, cappingValue, false);
@@ -1018,6 +1198,287 @@ public final class JFreeChartUtils
             case PERCENTAGE -> createMovingAverageTimeSeriesPercentage(series, movingAverageConfig.getValue(), resultSeriesName);
             case TIME -> createMovingAverageTimeSeriesTime(series, movingAverageConfig.getValue(), resultSeriesName);
         };
+    }
+
+    /**
+     * Creates a moving average time series for chart rendering: symmetric sample-weighted centered moving average when
+     * modern chart styling is active, or the classic trailing moving average otherwise.
+     *
+     * @param series
+     *            the source series
+     * @param movingAverageConfig
+     *            the moving average configuration
+     * @return the moving average time series
+     */
+    public static TimeSeries createChartMovingAverageTimeSeries(final TimeSeries series,
+                                                                final MovingAverageConfiguration movingAverageConfig)
+    {
+        return modernChartStyle ? createCenteredMovingAverageTimeSeries(series, movingAverageConfig)
+                                : createMovingAverageTimeSeries(series, movingAverageConfig);
+    }
+
+    /**
+     * Creates a boundary-symmetric, sample-count-weighted centered moving average time series so ramps exhibit zero lag
+     * and start/end edges stay smooth.
+     *
+     * @param series
+     *            the source series
+     * @param movingAverageConfig
+     *            the moving average configuration
+     * @return the centered moving average time series
+     */
+    public static TimeSeries createCenteredMovingAverageTimeSeries(final TimeSeries series,
+                                                                   final MovingAverageConfiguration movingAverageConfig)
+    {
+        final String resultSeriesName = series.getKey() + " Average (" + movingAverageConfig.getName() + ")";
+        final TimeSeries result = new TimeSeries(resultSeriesName);
+
+        final int n = series.getItemCount();
+        if (n == 0)
+        {
+            return result;
+        }
+        if (n == 1)
+        {
+            result.add(series.getTimePeriod(0), series.getValue(0));
+            return result;
+        }
+
+        final long[] times = new long[n];
+        final double[] values = new double[n];
+        final long[] weights = new long[n];
+
+        for (int i = 0; i < n; i++)
+        {
+            final TimeSeriesDataItem item = series.getDataItem(i);
+            times[i] = item.getPeriod().getFirstMillisecond();
+            values[i] = item.getValue() != null ? item.getValue().doubleValue() : 0.0;
+            weights[i] = extractSampleWeight(item);
+        }
+
+        final long halfWindowMs = computeHalfWindowMs(times, movingAverageConfig);
+        final long minT = times[0];
+        final long maxT = times[n - 1];
+
+        int left = 0;
+        int right = -1;
+        double weightedSum = 0.0;
+        long weightSum = 0L;
+
+        for (int i = 0; i < n; i++)
+        {
+            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
+            final long tLo = times[i] - rMs;
+            final long tHi = times[i] + rMs;
+
+            while (right + 1 < n && times[right + 1] <= tHi)
+            {
+                right++;
+                weightedSum += values[right] * weights[right];
+                weightSum += weights[right];
+            }
+
+            while (left < right && times[left] < tLo)
+            {
+                weightedSum -= values[left] * weights[left];
+                weightSum -= weights[left];
+                left++;
+            }
+
+            final double avg = weightSum > 0L ? (weightedSum / weightSum) : values[i];
+            result.add(series.getTimePeriod(i), avg);
+        }
+
+        return result;
+    }
+
+    private static long extractSampleWeight(final TimeSeriesDataItem item)
+    {
+        if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            return Math.max(1L, intItem.getMinMaxValue().getValueCount());
+        }
+        if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+        {
+            return Math.max(1L, doubleItem.getMinMaxValue().getValueCount());
+        }
+        return 1L;
+    }
+
+    private static long computeHalfWindowMs(final long[] times, final MovingAverageConfiguration config)
+    {
+        if (config == null || times.length < 2)
+        {
+            return 0L;
+        }
+
+        return switch (config.getType())
+        {
+            case TIME -> (Math.max(1L, config.getValue()) * 1000L) / 2L;
+            case PERCENTAGE ->
+            {
+                final int pct = Math.clamp(config.getValue(), 1, 100);
+                final long totalSpanMs = times[times.length - 1] - times[0];
+                yield (totalSpanMs > 0L) ? Math.max(500L, Math.round(totalSpanMs * (pct / 100.0) / 2.0)) : 0L;
+            }
+        };
+    }
+
+    private static boolean isRuntimeAxisTitle(final String rangeAxisTitle)
+    {
+        return rangeAxisTitle != null && rangeAxisTitle.startsWith("Runtime");
+    }
+
+    private static MovingAverageConfiguration inferMovingAverageConfig(final TimeSeries movingAverageSeries)
+    {
+        if (movingAverageSeries != null && movingAverageSeries.getKey() != null)
+        {
+            final Matcher m = MOVING_AVG_SUFFIX_PATTERN.matcher(movingAverageSeries.getKey().toString());
+            if (m.find())
+            {
+                final String token = m.group(1).trim();
+                if (token.endsWith("%"))
+                {
+                    try
+                    {
+                        final int pct = Integer.parseInt(token.substring(0, token.length() - 1).trim());
+                        return MovingAverageConfiguration.createPercentageConfig(Math.clamp(pct, 1, 100));
+                    }
+                    catch (final NumberFormatException ignored)
+                    {
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        final int seconds = ParseUtils.parseTimePeriod(token);
+                        if (seconds > 0)
+                        {
+                            return MovingAverageConfiguration.createTimeConfig(seconds, token);
+                        }
+                    }
+                    catch (final Exception ignored)
+                    {
+                    }
+                }
+            }
+        }
+        return MovingAverageConfiguration.createPercentageConfig(5);
+    }
+
+    private static final class MovingPercentileResult
+    {
+        private final TimeSeries percentileSeries;
+
+        private final double[] outlierThresholds;
+
+        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] outlierThresholds)
+        {
+            this.percentileSeries = percentileSeries;
+            this.outlierThresholds = outlierThresholds;
+        }
+    }
+
+    private static MovingPercentileResult computeMovingPercentile(final TimeSeries series, final MovingAverageConfiguration config,
+                                                                final double configuredPercentile)
+    {
+        final int n = series.getItemCount();
+        final double[] thresholds = new double[n];
+        final boolean emitSeries = configuredPercentile > 0.0;
+        final double effectivePct = emitSeries ? configuredPercentile : DEFAULT_MODERN_RUNTIME_PERCENTILE;
+        final String pctLabel = "P" + ReportUtils.formatValue(effectivePct) + " (" + config.getName() + ")";
+        final TimeSeries pctSeries = emitSeries ? new TimeSeries(pctLabel) : null;
+
+        if (n == 0)
+        {
+            return new MovingPercentileResult(pctSeries, thresholds);
+        }
+
+        final long[] times = new long[n];
+        for (int i = 0; i < n; i++)
+        {
+            times[i] = series.getTimePeriod(i).getFirstMillisecond();
+        }
+
+        final long halfWindowMs = computeHalfWindowMs(times, config);
+        final long minT = times[0];
+        final long maxT = times[n - 1];
+
+        final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
+        long totalCount = 0L;
+        int left = 0;
+        int right = -1;
+
+        for (int i = 0; i < n; i++)
+        {
+            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
+            final long tLo = times[i] - rMs;
+            final long tHi = times[i] + rMs;
+
+            while (right + 1 < n && times[right + 1] <= tHi)
+            {
+                right++;
+                totalCount += adjustPercentilePool(series.getDataItem(right), pooledBins, 1);
+            }
+
+            while (left < right && times[left] < tLo)
+            {
+                totalCount += adjustPercentilePool(series.getDataItem(left), pooledBins, -1);
+                left++;
+            }
+
+            final TimeSeriesDataItem item = series.getDataItem(i);
+            final double fallback = extractBucketMax(item);
+            final double pctVal = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, effectivePct / 100.0, fallback);
+            thresholds[i] = (totalCount <= 1L) ? fallback : pctVal;
+
+            if (pctSeries != null)
+            {
+                pctSeries.add(item.getPeriod(), pctVal);
+            }
+        }
+
+        return new MovingPercentileResult(pctSeries, thresholds);
+    }
+
+    private static long adjustPercentilePool(final TimeSeriesDataItem item, final long[] pooledBins, final int sign)
+    {
+        if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            final IntMinMaxValue mm = intItem.getMinMaxValue();
+            final int vc = mm.getValueCount();
+            if (mm.getHistogram() == null)
+            {
+                SampleCountHistogram.adjustConstantPool(mm.getMinimumValue(), (long) sign * vc, pooledBins);
+            }
+            else
+            {
+                mm.getHistogram().adjustPool(pooledBins, sign);
+            }
+            return (long) sign * vc;
+        }
+
+        final Number val = item.getValue();
+        if (val != null)
+        {
+            SampleCountHistogram.adjustConstantPool((int) Math.round(val.doubleValue()), sign, pooledBins);
+            return sign;
+        }
+        return 0L;
+    }
+
+    private static double extractBucketMax(final TimeSeriesDataItem item)
+    {
+        if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            return intItem.getMinMaxValue().getMaximumValue();
+        }
+        if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+        {
+            return doubleItem.getMinMaxValue().getMaximumValue();
+        }
+        return item.getValue() != null ? item.getValue().doubleValue() : 0.0;
     }
 
     /**
@@ -1424,6 +1885,11 @@ public final class JFreeChartUtils
                 final int textX = chartWidth - 12 - textWidth;
                 final int textY = 8 + ((18 - fontMetrics.getHeight()) / 2) + fontMetrics.getAscent();
                 g2d.drawString(MODERN_BRAND_TEXT, textX, textY);
+
+                if (hasZeroErrorsBadge(chart))
+                {
+                    drawZeroErrorsBadge(g2d, theme, textX);
+                }
             }
             else
             {
@@ -1499,6 +1965,306 @@ public final class JFreeChartUtils
     public static double getModernChartScaleFactor()
     {
         return modernChartScaleFactor;
+    }
+
+    /**
+     * Sets the moving percentile curve drawn on runtime charts in modern reporting mode.
+     *
+     * @param percentile
+     *            percentile value in {@code (0, 100)}, or {@code 0.0} to hide the percentile curve
+     */
+    public static void setModernRuntimePercentile(final double percentile)
+    {
+        if (percentile == 0.0 || (java.lang.Double.isFinite(percentile) && percentile > 0.0 && percentile < 100.0))
+        {
+            modernRuntimePercentile = percentile;
+        }
+        else
+        {
+            throw new IllegalArgumentException(
+                                               "The modern runtime percentile must be in (0, 100) or 0 to disable, but was: " + percentile);
+        }
+    }
+
+    /**
+     * Returns the configured moving runtime percentile in modern mode ({@code 0.0} when disabled).
+     *
+     * @return the configured percentile
+     */
+    public static double getModernRuntimePercentile()
+    {
+        return modernRuntimePercentile;
+    }
+
+    /**
+     * Builds a bar time series aligned to {@code [startTime, endTime]} in modern mode where each bucket holds the sum of
+     * event/error counts rather than a 1-second peak, and names the series with the active bucket resolution (e.g.
+     * {@code Errors/4s}). Falls back to {@link #toStandardTimeSeries} in classic mode.
+     *
+     * @param valueSet
+     *            source per-second count value set
+     * @param minMaxValueSetSize
+     *            target resolution size
+     * @param startTime
+     *            chart start time in ms
+     * @param endTime
+     *            chart end time in ms
+     * @param baseName
+     *            series base name (e.g. {@code "Errors"} or {@code "Events"})
+     * @return populated time series
+     */
+    public static TimeSeries toAccumulatedBarTimeSeries(final ValueSet valueSet, final int minMaxValueSetSize, final long startTime,
+                                                        final long endTime, final String baseName)
+    {
+        if (!modernChartStyle)
+        {
+            return toStandardTimeSeries(valueSet.toMinMaxValueSet(minMaxValueSetSize), baseName + "/s");
+        }
+
+        final IntMinMaxValueSet alignedSet = valueSet.toMinMaxValueSet(minMaxValueSetSize, startTime, endTime);
+        final int scale = Math.max(1, alignedSet.getScale());
+        final String seriesName = scale > 1 ? (baseName + "/" + scale + "s") : (baseName + "/s");
+        final TimeSeries timeSeries = new TimeSeries(seriesName);
+
+        if (alignedSet.getValueCount() > 0L)
+        {
+            final IntMinMaxValue[] values = alignedSet.getValues();
+            long time = alignedSet.getFirstSecond();
+
+            for (int i = 0; i < values.length; i++)
+            {
+                final IntMinMaxValue value = values[i];
+                if (value != null && value.getAccumulatedValue() > 0L)
+                {
+                    timeSeries.addOrUpdate(getSecond(time), value.getAccumulatedValue());
+                }
+                time += scale * 1000L;
+            }
+        }
+
+        return timeSeries;
+    }
+
+    /**
+     * Returns whether the given time series contains at least one item strictly greater than zero.
+     *
+     * @param series
+     *            time series (may be {@code null})
+     * @return {@code true} if at least one item has value &gt; 0
+     */
+    public static boolean hasPositiveValues(final TimeSeries series)
+    {
+        if (series == null)
+        {
+            return false;
+        }
+        for (int i = 0; i < series.getItemCount(); i++)
+        {
+            final Number v = series.getValue(i);
+            if (v != null && v.doubleValue() > 0.0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Overlays a delicate {@code 0.95f} centered moving error rate ({@code err/m}) curve on a modern bar plot.
+     *
+     * @param errorPlot
+     *            target error bar plot
+     * @param errorValueSet
+     *            raw per-second error count value set
+     * @param minMaxValueSetSize
+     *            bucket resolution size
+     * @param startTime
+     *            chart start time in ms
+     * @param endTime
+     *            chart end time in ms
+     * @param maConfig
+     *            moving average window configuration
+     * @param showRightAxis
+     *            whether to display the secondary right-hand {@code /m} axis ({@code false} keeps subplot alignment flush
+     *            in combined histogram layouts)
+     */
+    public static void addErrorRatePerMinuteOverlay(final XYPlot errorPlot, final ValueSet errorValueSet, final int minMaxValueSetSize,
+                                                    final long startTime, final long endTime, final MovingAverageConfiguration maConfig,
+                                                    final boolean showRightAxis)
+    {
+        if (!modernChartStyle || errorPlot == null || errorValueSet == null || errorValueSet.getValueCount() == 0L || startTime <= 0L ||
+            endTime < startTime || endTime == java.lang.Long.MAX_VALUE)
+        {
+            return;
+        }
+
+        final IntMinMaxValueSet alignedSet = errorValueSet.toMinMaxValueSet(minMaxValueSetSize, startTime, endTime);
+        if (alignedSet.getValueCount() == 0L)
+        {
+            return;
+        }
+
+        final IntMinMaxValue[] values = alignedSet.getValues();
+        final int n = values.length;
+        if (n == 0)
+        {
+            return;
+        }
+
+        final int scale = Math.max(1, alignedSet.getScale());
+        final double[] counts = new double[n];
+        double total = 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            if (values[i] != null && values[i].getAccumulatedValue() > 0L)
+            {
+                counts[i] = values[i].getAccumulatedValue();
+                total += counts[i];
+            }
+        }
+        if (total <= 0.0)
+        {
+            return;
+        }
+
+        final int halfBuckets;
+        if (maConfig != null && maConfig.getType() == MovingAverageConfiguration.MovingAverageType.TIME)
+        {
+            final int winBuckets = Math.max(1, (int) Math.round(maConfig.getValue() / (double) scale));
+            halfBuckets = winBuckets / 2;
+        }
+        else
+        {
+            final int pct = (maConfig != null) ? Math.clamp(maConfig.getValue(), 1, 100) : 5;
+            final int winBuckets = Math.max(1, (n * pct) / 100);
+            halfBuckets = winBuckets / 2;
+        }
+
+        final double[] pref = new double[n + 1];
+        for (int i = 0; i < n; i++)
+        {
+            pref[i + 1] = pref[i] + counts[i];
+        }
+
+        final double[] avgPerMin = new double[n];
+        double peakPerMin = 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            final int r = Math.min(halfBuckets, Math.min(i, n - 1 - i));
+            final double avgBucket = (pref[i + r + 1] - pref[i - r]) / (double) (2 * r + 1);
+            avgPerMin[i] = avgBucket * (60.0 / scale);
+            if (avgPerMin[i] > peakPerMin)
+            {
+                peakPerMin = avgPerMin[i];
+            }
+        }
+
+        final String seriesLabel = showRightAxis ? ("Err/m Avg (" + (maConfig != null ? maConfig.getName() : "5%") + ")")
+                                                 : String.format(Locale.US, "Err/m Avg (peak %.1f/m)", peakPerMin);
+        final TimeSeries avgSeries = new TimeSeries(seriesLabel);
+        long time = alignedSet.getFirstSecond();
+        for (int i = 0; i < n; i++)
+        {
+            avgSeries.addOrUpdate(getSecond(time), avgPerMin[i]);
+            time += scale * 1000L;
+        }
+
+        final double topTick = Math.max(2.0, Math.ceil(peakPerMin));
+        final ModernErrorRateAxis rightAxis = new ModernErrorRateAxis(topTick, MODERN_COLOR_ERROR_AVG,
+                                                                      MODERN_CHART_THEME.getSmallFont().deriveFont(9.5f));
+        if (!showRightAxis)
+        {
+            rightAxis.setVisible(false);
+        }
+
+        errorPlot.setDataset(1, new TimeSeriesCollection(avgSeries));
+        errorPlot.setRangeAxis(1, rightAxis);
+        errorPlot.mapDatasetToRangeAxis(1, 1);
+        errorPlot.setRenderer(1, new ModernHaloLineRenderer(MODERN_COLOR_ERROR_AVG, 0.95f, MODERN_ERR_AVG_HALO, 1.65f));
+        errorPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+    }
+
+    /**
+     * Marks a modern chart to render a compact {@code 0 errors} badge next to the {@code XLT} watermark when empty error
+     * subplots are collapsed.
+     *
+     * @param chart
+     *            target chart
+     */
+    public static void markZeroErrorsBadge(final JFreeChart chart)
+    {
+        if (modernChartStyle && chart != null && !hasZeroErrorsBadge(chart))
+        {
+            chart.addSubtitle(new ZeroErrorsBadgeTitle());
+        }
+    }
+
+    private static boolean hasZeroErrorsBadge(final JFreeChart chart)
+    {
+        for (int i = 0; i < chart.getSubtitleCount(); i++)
+        {
+            if (chart.getSubtitle(i) instanceof ZeroErrorsBadgeTitle)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void drawZeroErrorsBadge(final Graphics2D g2d, final XltChartTheme theme, final int xltTextX)
+    {
+        final Object prevAa = g2d.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        try
+        {
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2d.setFont(theme.getExtraLargeFont().deriveFont(10.5f));
+            final FontMetrics fm = g2d.getFontMetrics();
+            final String label = "0 errors";
+            final int bw = fm.stringWidth(label) + 12;
+            final int bh = 17;
+            final int bx = xltTextX - 10 - bw;
+            final int by = 6;
+            final RoundRectangle2D pill = new RoundRectangle2D.Double(bx, by, bw, bh, 8.0, 8.0);
+
+            g2d.setColor(MODERN_ZERO_ERR_BG);
+            g2d.fill(pill);
+            g2d.setColor(MODERN_ZERO_ERR_BORDER);
+            g2d.setStroke(new BasicStroke(1.0f));
+            g2d.draw(pill);
+
+            g2d.setColor(MODERN_ZERO_ERR_TEXT);
+            final int ty = by + ((bh - fm.getHeight()) / 2) + fm.getAscent();
+            g2d.drawString(label, bx + 6, ty);
+        }
+        finally
+        {
+            if (prevAa != null)
+            {
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+            }
+        }
+    }
+
+    private static final class ZeroErrorsBadgeTitle extends Title
+    {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Size2D arrange(final Graphics2D g2, final RectangleConstraint constraint)
+        {
+            return new Size2D(0.0, 0.0);
+        }
+
+        @Override
+        public void draw(final Graphics2D g2, final Rectangle2D area)
+        {
+        }
+
+        @Override
+        public Object draw(final Graphics2D g2, final Rectangle2D area, final Object params)
+        {
+            return null;
+        }
     }
 
     /**

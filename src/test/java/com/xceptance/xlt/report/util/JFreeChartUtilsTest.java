@@ -39,6 +39,7 @@ import org.jfree.data.time.Second;
 import org.jfree.data.time.TimeSeries;
 import org.jfree.data.time.TimeSeriesCollection;
 import org.jfree.data.xy.XYIntervalSeries;
+import org.jfree.data.xy.XYIntervalSeriesCollection;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Ignore;
@@ -450,6 +451,7 @@ public class JFreeChartUtilsTest
     {
         JFreeChartUtils.setModernChartStyle(false);
         JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
+        JFreeChartUtils.setModernRuntimePercentile(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE);
     }
 
     /**
@@ -512,17 +514,28 @@ public class JFreeChartUtilsTest
 
         Assert.assertEquals(new Color(0x1D4ED8), fixture.runtimePlot.getRenderer(0).getSeriesPaint(0));
 
-        final DotsRenderer dotsRenderer = (DotsRenderer) fixture.runtimePlot.getRenderer(1);
-        final Color dotColor = (Color) dotsRenderer.getSeriesPaint(0);
-        Assert.assertEquals(new Color(168, 168, 168, 190), dotColor);
-        Assert.assertTrue("Scatter dot color should be translucent in modern mode", dotColor.getAlpha() < 255);
-        final LegendItem dotLegendItem = dotsRenderer.getLegendItem(1, 0);
+        Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE, fixture.runtimePlot.getRenderer(1).getSeriesPaint(0));
+        final LegendItem pctLegendItem = fixture.runtimePlot.getRenderer(1).getLegendItem(1, 0);
+        Assert.assertNotNull(pctLegendItem);
+        Assert.assertEquals("P95 (5%)", pctLegendItem.getLabel());
+
+        final ModernOutliersRenderer outliersRenderer = (ModernOutliersRenderer) fixture.runtimePlot.getRenderer(2);
+        final Color dotColor = (Color) outliersRenderer.getSeriesPaint(0);
+        Assert.assertEquals(ModernOutliersRenderer.OUTLIER_DOT_COLOR, dotColor);
+        Assert.assertTrue("Outlier dot color should be translucent in modern mode", dotColor.getAlpha() < 255);
+        final LegendItem dotLegendItem = outliersRenderer.getLegendItem(2, 0);
         Assert.assertNotNull(dotLegendItem);
-        Assert.assertEquals(255, ((Color) dotLegendItem.getFillPaint()).getAlpha());
+        Assert.assertEquals("Outliers", dotLegendItem.getLabel());
         Assert.assertTrue(dotLegendItem.getShape() instanceof Ellipse2D);
+
+        final ModernDensityRenderer densityRenderer = (ModernDensityRenderer) fixture.runtimePlot.getRenderer(3);
+        final LegendItem densityLegendItem = densityRenderer.getLegendItem(3, 0);
+        Assert.assertNotNull(densityLegendItem);
+        Assert.assertEquals("Density", densityLegendItem.getLabel());
 
         Assert.assertFalse(fixture.histogramPlot.isOutlineVisible());
         Assert.assertFalse(fixture.histogramPlot.isDomainGridlinesVisible());
+        Assert.assertFalse(fixture.histogramPlot.isRangeGridlinesVisible());
         Assert.assertTrue(fixture.histogramPlot.isDomainZeroBaselineVisible());
         final XYBarRenderer histRenderer = (XYBarRenderer) fixture.histogramPlot.getRenderer(0);
         Assert.assertEquals(new Color(59, 130, 246, 85), histRenderer.getSeriesPaint(0));
@@ -724,6 +737,282 @@ public class JFreeChartUtilsTest
             }
         }
         Assert.assertTrue("Placeholder chart should render visible placeholder message", foundTextPixel);
+    }
+
+    /**
+     * Verifies that the modern runtime percentile curve defaults to P95, can be customized (e.g. P99) or hidden, and
+     * never drops outlier maxima from range bounds.
+     */
+    @Test
+    public void testModernRuntimePercentileConfigurableAndDisableable()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+
+        final IntMinMaxValueSet runtimeSet = new IntMinMaxValueSet(1);
+        for (int i = 0; i < 40; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int v = 120; v <= 360; v += 30)
+            {
+                runtimeSet.addOrUpdateValue(t, v);
+            }
+            if (i == 20)
+            {
+                runtimeSet.addOrUpdateValue(t, 6500);
+            }
+        }
+
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(5);
+        final TimeSeries runtimeSeries = JFreeChartUtils.toMinMaxTimeSeries(runtimeSet, "Runtime");
+        final TimeSeries avgSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(runtimeSeries, maConfig);
+
+        // Default P95
+        final XYPlot p95Plot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig, JFreeChartUtils.createTimeAxis(100_000L, 140_000L),
+                                                              "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
+        Assert.assertEquals("P95 (5%)", p95Plot.getRenderer(1).getLegendItem(1, 0).getLabel());
+        Assert.assertEquals("Outliers", p95Plot.getRenderer(2).getLegendItem(2, 0).getLabel());
+        Assert.assertTrue("Max outlier must not be clipped from auto-range", p95Plot.getRangeAxis().getUpperBound() >= 6500.0);
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("P95", p95Plot), 900, 300).getWidth());
+
+        // Custom P99
+        JFreeChartUtils.setModernRuntimePercentile(99.0);
+        final XYPlot p99Plot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig, JFreeChartUtils.createTimeAxis(100_000L, 140_000L),
+                                                              "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
+        Assert.assertEquals("P99 (5%)", p99Plot.getRenderer(1).getLegendItem(1, 0).getLabel());
+        Assert.assertEquals("Outliers", p99Plot.getRenderer(2).getLegendItem(2, 0).getLabel());
+
+        // Disabled percentile line (still highlights >P95 outliers and preserves max)
+        JFreeChartUtils.setModernRuntimePercentile(0.0);
+        final XYPlot offPlot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig, JFreeChartUtils.createTimeAxis(100_000L, 140_000L),
+                                                              "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
+        Assert.assertNull("Percentile renderer must be omitted when disabled", offPlot.getRenderer(1));
+        Assert.assertEquals("Outliers (>P95)", offPlot.getRenderer(2).getLegendItem(2, 0).getLabel());
+        Assert.assertTrue("Max outlier must remain visible when percentile line is hidden",
+                          offPlot.getRangeAxis().getUpperBound() >= 6500.0);
+        JFreeChartUtils.renderChart(JFreeChartUtils.createChart("No Pct", offPlot), 900, 300);
+
+        for (final double invalidPct : new double[]
+            {
+                -1.0, 100.0, 105.0, Double.NaN, Double.POSITIVE_INFINITY
+            })
+        {
+            Assert.assertThrows(IllegalArgumentException.class, () -> JFreeChartUtils.setModernRuntimePercentile(invalidPct));
+        }
+    }
+
+    /**
+     * Verifies that non-runtime modern scatter charts (e.g. Concurrent Users) render Density + centered Avg +
+     * needle-free Min/Max without a runtime percentile line.
+     */
+    @Test
+    public void testModernNonRuntimePlotUsesDensityAndMinMaxWithoutPercentile()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+
+        final IntMinMaxValueSet usersSet = new IntMinMaxValueSet(1);
+        for (int i = 0; i < 20; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            usersSet.addOrUpdateValue(t, 100 + i * 5);
+            usersSet.addOrUpdateValue(t, 120 + i * 5);
+        }
+
+        final TimeSeries usersSeries = JFreeChartUtils.toMinMaxTimeSeries(usersSet, "Concurrent Users");
+        final JFreeChart usersChart = JFreeChartUtils.createLineChart("Concurrent Users", "Users", usersSeries, 100_000L, 120_000L, true,
+                                                                      MovingAverageConfiguration.createPercentageConfig(5), true);
+        final BufferedImage img = JFreeChartUtils.renderChart(usersChart, 900, 300);
+        Assert.assertEquals(1800, img.getWidth());
+
+        final XYPlot plot = usersChart.getXYPlot();
+        Assert.assertEquals(new Color(0x1D4ED8), plot.getRenderer(0).getSeriesPaint(0));
+        Assert.assertNull("Non-runtime plot must not attach a runtime percentile curve", plot.getRenderer(1));
+        Assert.assertTrue(plot.getRenderer(2) instanceof ModernOutliersRenderer);
+        Assert.assertEquals("Min/Max", plot.getRenderer(2).getLegendItem(2, 0).getLabel());
+        Assert.assertTrue(plot.getRenderer(3) instanceof ModernDensityRenderer);
+        Assert.assertEquals("Density", plot.getRenderer(3).getLegendItem(3, 0).getLabel());
+    }
+
+    /**
+     * Verifies that centered moving averages produce zero phase lag on linear ramps and weight buckets by sample count.
+     */
+    @Test
+    public void testCreateCenteredMovingAverageTimeSeries_zeroRampLagAndWeighted()
+    {
+        final TimeSeries ramp = new TimeSeries("Ramp");
+        for (int i = 0; i < 21; i++)
+        {
+            final IntMinMaxValue mm = new IntMinMaxValue((i + 1) * 100);
+            ramp.add(new IntMinMaxTimeSeriesDataItem(getSecond(10 + i), mm));
+        }
+
+        final TimeSeries centered = JFreeChartUtils.createCenteredMovingAverageTimeSeries(ramp,
+                                                                                          MovingAverageConfiguration.createTimeConfig(6));
+        Assert.assertEquals(21, centered.getItemCount());
+        for (int i = 3; i <= 17; i++)
+        {
+            Assert.assertEquals((i + 1) * 100.0, centered.getValue(i).doubleValue(), 0.01);
+        }
+        Assert.assertEquals(100.0, centered.getValue(0).doubleValue(), 0.01);
+        Assert.assertEquals(200.0, centered.getValue(1).doubleValue(), 0.01);
+        Assert.assertEquals(2100.0, centered.getValue(20).doubleValue(), 0.01);
+
+        // Verify sample-count weighting
+        final TimeSeries weightedSrc = new TimeSeries("Weighted");
+        final IntMinMaxValue heavy = new IntMinMaxValue(100);
+        for (int k = 1; k < 9; k++)
+        {
+            heavy.updateValue(100);
+        }
+        weightedSrc.add(new IntMinMaxTimeSeriesDataItem(getSecond(10), new IntMinMaxValue(1000)));
+        weightedSrc.add(new IntMinMaxTimeSeriesDataItem(getSecond(11), heavy));
+        weightedSrc.add(new IntMinMaxTimeSeriesDataItem(getSecond(12), new IntMinMaxValue(1000)));
+
+        final TimeSeries weightedAvg = JFreeChartUtils.createCenteredMovingAverageTimeSeries(weightedSrc,
+                                                                                             MovingAverageConfiguration.createTimeConfig(6));
+        Assert.assertEquals(2900.0 / 11.0, weightedAvg.getValue(1).doubleValue(), 0.01);
+    }
+
+    /**
+     * Verifies aligned accumulated error bars (summed per chart bucket) and the thin {@code Err/m Avg} overlay.
+     */
+    @Test
+    public void testModernAccumulatedBarTimeSeriesAndErrorRateOverlay()
+    {
+        final ValueSet errorVs = new ValueSet();
+        final long start = 1_000_000L;
+        final long end = start + 4_000_000L;
+        // Three separate 1-error seconds within one 4s/8s bucket
+        errorVs.addOrUpdateValue(start + 1_500_000L, 1);
+        errorVs.addOrUpdateValue(start + 1_501_000L, 1);
+        errorVs.addOrUpdateValue(start + 1_502_000L, 1);
+
+        JFreeChartUtils.setModernChartStyle(false);
+        final TimeSeries classicSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(errorVs, 900, start, end, "Errors");
+        Assert.assertEquals("Errors/s", classicSeries.getKey());
+        Assert.assertEquals(1.0, classicSeries.getMaxY(), 0.01);
+
+        JFreeChartUtils.setModernChartStyle(true);
+        final TimeSeries modernSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(errorVs, 900, start, end, "Errors");
+        Assert.assertTrue("Modern label should include bucket scale, was " + modernSeries.getKey(),
+                          modernSeries.getKey().toString().matches("Errors/\\d+s"));
+        Assert.assertEquals("Modern bucket should sum errors rather than take 1s max", 3.0, modernSeries.getMaxY(), 0.01);
+
+        final XYPlot barPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(modernSeries),
+                                                             JFreeChartUtils.createTimeAxis(start, end),
+                                                             modernSeries.getKey().toString(), JFreeChartUtils.COLOR_ERROR);
+        Assert.assertTrue(barPlot.getRenderer(0) instanceof ModernThinBarRenderer);
+
+        JFreeChartUtils.addErrorRatePerMinuteOverlay(barPlot, errorVs, 900, start, end,
+                                                     MovingAverageConfiguration.createPercentageConfig(5), true);
+        Assert.assertTrue(barPlot.getRangeAxis(1) instanceof ModernErrorRateAxis);
+        Assert.assertTrue(barPlot.getRenderer(1) instanceof ModernHaloLineRenderer);
+
+        final BufferedImage img = JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Errors", barPlot), 900, 112);
+        Assert.assertEquals(1800, img.getWidth());
+        Assert.assertEquals(224, img.getHeight());
+    }
+
+    /**
+     * Verifies square-root count scaling for the modern side distribution histogram while preserving full interval bars.
+     */
+    @Test
+    public void testModernHistogramUsesSqrtScalingAndPreservesIntervalBars()
+    {
+        final XYIntervalSeries rawHist = new XYIntervalSeries("Distribution");
+        rawHist.add(1.0, 0.0, 1.0, 50.0, 40.0, 50.0);
+        rawHist.add(100.0, 0.0, 100.0, 10.0, 0.0, 10.0);
+
+        JFreeChartUtils.setModernChartStyle(false);
+        final XYPlot classicHistPlot = JFreeChartUtils.createHistogramPlot(rawHist, new Range(0.0, 100.0), ChartScale.LINEAR, -1);
+        final XYIntervalSeriesCollection classicDs = (XYIntervalSeriesCollection) classicHistPlot.getDataset();
+        Assert.assertEquals(1.0, classicDs.getEndXValue(0, 0), 0.001);
+        Assert.assertEquals(100.0, classicDs.getEndXValue(0, 1), 0.001);
+
+        JFreeChartUtils.setModernChartStyle(true);
+        final XYPlot modernHistPlot = JFreeChartUtils.createHistogramPlot(rawHist, new Range(0.0, 100.0), ChartScale.LINEAR, -1);
+        final XYIntervalSeriesCollection modernDs = (XYIntervalSeriesCollection) modernHistPlot.getDataset();
+        Assert.assertEquals("Dist. (\u221A)", modernDs.getSeriesKey(0));
+        Assert.assertEquals(1.0, modernDs.getEndXValue(0, 0), 0.001);
+        Assert.assertEquals(10.0, modernDs.getEndXValue(0, 1), 0.001);
+        Assert.assertTrue(modernHistPlot.getRenderer(0) instanceof ModernHistogramBarRenderer);
+
+        // Request interval histogram chart via createBarPlot keeps ModernThinBarRenderer's interval delegation working
+        final XYIntervalSeriesCollection reqHistDs = new XYIntervalSeriesCollection();
+        reqHistDs.addSeries(rawHist);
+        final XYPlot reqHistPlot = JFreeChartUtils.createBarPlot(reqHistDs, new NumberAxis("Runtime"), "Count",
+                                                               JFreeChartUtils.COLOR_HISTOGRAM);
+        Assert.assertTrue(reqHistPlot.getRenderer(0) instanceof ModernThinBarRenderer);
+        JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Request Histogram", reqHistPlot), 900, 300);
+    }
+
+    /**
+     * Verifies modern density, percentile, and outlier plots render cleanly with both logarithmic range axes and plot
+     * capping.
+     */
+    @Test
+    public void testModernLogarithmicAndCappedRuntimeChartRendersCleanly()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+
+        final IntMinMaxValueSet runtimeSet = new IntMinMaxValueSet(1);
+        for (int i = 0; i < 20; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            runtimeSet.addOrUpdateValue(t, 0);
+            runtimeSet.addOrUpdateValue(t, 25);
+            runtimeSet.addOrUpdateValue(t, 150);
+            runtimeSet.addOrUpdateValue(t, 600);
+            runtimeSet.addOrUpdateValue(t, i == 10 ? 12000 : 1200);
+        }
+
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(5);
+        final TimeSeries runtimeSeries = JFreeChartUtils.toMinMaxTimeSeries(runtimeSet, "Runtime");
+        final TimeSeries avgSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(runtimeSeries, maConfig);
+
+        final XYPlot logPlot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig,
+                                                              JFreeChartUtils.createTimeAxis(100_000L, 120_000L), "Runtime [ms]", true,
+                                                              true, ChartScale.LOGARITHMIC, -1);
+        final BufferedImage logImg = JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Log", logPlot), 900, 300);
+        Assert.assertEquals(1800, logImg.getWidth());
+
+        final XYPlot cappedPlot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig,
+                                                                 JFreeChartUtils.createTimeAxis(100_000L, 120_000L), "Runtime [ms]", true,
+                                                                 true, ChartScale.LINEAR, 2000);
+        Assert.assertEquals(2000.0, cappedPlot.getRangeAxis().getUpperBound(), 0.01);
+        final BufferedImage cappedImg = JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Capped", cappedPlot), 900, 300);
+        Assert.assertEquals(1800, cappedImg.getWidth());
+    }
+
+    /**
+     * Verifies that {@link JFreeChartUtils#markZeroErrorsBadge(JFreeChart)} renders a compact {@code 0 errors} badge
+     * next to the XLT watermark in modern mode without altering classic charts.
+     */
+    @Test
+    public void testModernZeroErrorsBadge()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final TimeSeries empty = new TimeSeries("Users");
+        final XYPlot plot = JFreeChartUtils.createLinePlot(empty, null, JFreeChartUtils.createTimeAxis(100_000L, 120_000L), "Users", false,
+                                                           ChartScale.LINEAR, -1);
+        final JFreeChart chart = JFreeChartUtils.createChart("All Requests", plot);
+        JFreeChartUtils.markZeroErrorsBadge(chart);
+
+        final BufferedImage img = JFreeChartUtils.renderChart(chart, 700, 300);
+        boolean foundBadgePixel = false;
+        for (int y = 7; y <= 21 && !foundBadgePixel; y++)
+        {
+            for (int x = 600; x <= 665; x++)
+            {
+                if (img.getRGB(x, y) != Color.WHITE.getRGB())
+                {
+                    foundBadgePixel = true;
+                    break;
+                }
+            }
+        }
+        Assert.assertTrue("Modern chart with zero errors should render the 0-errors badge", foundBadgePixel);
     }
 
     private static void assertBundledRobotoFont(final String label, final Font font, final String expectedFontName)

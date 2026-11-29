@@ -189,8 +189,11 @@ public class EventsReportProvider extends AbstractReportProvider
                     final int minMaxValueSetSize = getConfiguration().getChartWidth();
 
                     // post-process the time series
-                    final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(eventsPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                                      "Events/s");
+                    final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(eventsPerSecondValueSet,
+                                                                                                              minMaxValueSetSize,
+                                                                                                              getConfiguration().getChartStartTime(),
+                                                                                                              getConfiguration().getChartEndTime(),
+                                                                                                              "Events");
 
                     createEventChart(eventsPerSecondTimeSeries);
                 }

@@ -147,12 +147,12 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
             final TimeSeries runTimeTimeSeries = JFreeChartUtils.toMinMaxTimeSeries(runTimeValueSet, "Runtime");
 
             // process common moving average
-            final TimeSeries runTimeAverageTimeSeries = JFreeChartUtils.createMovingAverageTimeSeries(runTimeTimeSeries,
-                                                                                                      getCommonMovingAverageConfig());
+            final TimeSeries runTimeAverageTimeSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(runTimeTimeSeries,
+                                                                                                           getCommonMovingAverageConfig());
             // process additional moving averages, if they are configured
             final List<TimeSeries> additionalRunTimeAverageTimeSeriesList = getAdditionalMovingAverageConfigs().stream()
-                                                                                                               .map(config -> JFreeChartUtils.createMovingAverageTimeSeries(runTimeTimeSeries,
-                                                                                                                                                                            config))
+                                                                                                               .map(config -> JFreeChartUtils.createChartMovingAverageTimeSeries(runTimeTimeSeries,
+                                                                                                                                                                                  config))
                                                                                                                .toList();
 
             final TimeSeries countPerSecondTimeSeries = JFreeChartUtils.toMinMaxTimeSeries(countPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
@@ -172,8 +172,10 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
                     final XYIntervalSeries runTimeHistogramSeries = histogramValueSet.toSeries("Distribution");
 
-                    final TimeSeries errorsPerSecondTimeSeries = JFreeChartUtils.toStandardTimeSeries(errorsPerSecondValueSet.toMinMaxValueSet(minMaxValueSetSize),
-                                                                                                      "Errors/s");
+                    final TimeSeries errorsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(errorsPerSecondValueSet,
+                                                                                                            minMaxValueSetSize,
+                                                                                                            getStartTime(), getEndTime(),
+                                                                                                            "Errors");
 
                     saveResponseTimeChart(name, runTimeTimeSeries, runTimeAverageTimeSeries, runTimeHistogramSeries,
                                           errorsPerSecondTimeSeries, chartCappingValue);
@@ -290,6 +292,8 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
                                                           final int chartCappingValue)
     {
         final ChartScale chartScale = ((ReportGeneratorConfiguration) getConfiguration()).getChartScale();
+        final boolean modern = JFreeChartUtils.isModernChartStyle();
+        final boolean showErrorPlot = !modern || JFreeChartUtils.hasPositiveValues(errorsSeries);
         Range responseTimeRange = null;
 
         // create outer combined plot
@@ -305,16 +309,26 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
             outerCombinedPlot.add(leftCombinedPlot, 15);
 
             // add response time plot
-            final XYPlot responseTimePlot = JFreeChartUtils.createLinePlot(responseTimeSeries, responseTimeAverageSeries, null,
-                                                                           "Runtime [ms]", true, chartScale, chartCappingValue);
+            final XYPlot responseTimePlot = JFreeChartUtils.createLinePlot(responseTimeSeries, responseTimeAverageSeries,
+                                                                           getCommonMovingAverageConfig(), null, "Runtime [ms]", true, true,
+                                                                           chartScale, chartCappingValue);
 
             leftCombinedPlot.add(responseTimePlot, 3);
 
-            // add error plot
-            final XYPlot errorPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorsSeries), null, "Errors",
-                                                                   JFreeChartUtils.COLOR_ERROR);
+            // add error plot (collapsed in modern mode when there are zero errors)
+            if (showErrorPlot)
+            {
+                final String errorAxisTitle = modern ? String.valueOf(errorsSeries.getKey()) : "Errors";
+                final XYPlot errorPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorsSeries), null, errorAxisTitle,
+                                                                       JFreeChartUtils.COLOR_ERROR);
+                if (modern && !(this instanceof TransactionDataProcessor))
+                {
+                    JFreeChartUtils.addErrorRatePerMinuteOverlay(errorPlot, errorsPerSecondValueSet, minMaxValueSetSize, getStartTime(),
+                                                                 getEndTime(), getCommonMovingAverageConfig(), false);
+                }
 
-            leftCombinedPlot.add(errorPlot, 1);
+                leftCombinedPlot.add(errorPlot, 1);
+            }
 
             // remember response time range as we need it for the histogram as well
             responseTimeRange = responseTimePlot.getRangeAxis().getRange();
@@ -335,14 +349,21 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
             rightCombinedPlot.add(histogramPlot, 3);
 
-            // add spacer plot
-            final XYPlot spacerPlot = JFreeChartUtils.createSpacerPlot();
+            // add spacer plot matching the error subplot
+            if (showErrorPlot)
+            {
+                final XYPlot spacerPlot = JFreeChartUtils.createSpacerPlot();
 
-            rightCombinedPlot.add(spacerPlot, 1);
+                rightCombinedPlot.add(spacerPlot, 1);
+            }
         }
 
         // finally create the chart
         final JFreeChart jfreechart = JFreeChartUtils.createChart(chartTitle, outerCombinedPlot);
+        if (!showErrorPlot && modern && !(this instanceof TransactionDataProcessor))
+        {
+            JFreeChartUtils.markZeroErrorsBadge(jfreechart);
+        }
 
         return jfreechart;
     }

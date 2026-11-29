@@ -282,16 +282,44 @@ public class ValueSet
      */
     public IntMinMaxValueSet toMinMaxValueSet(final int size)
     {
+        return toMinMaxValueSet(size, 0L, 0L);
+    }
+
+    /**
+     * Creates a {@link IntMinMaxValueSet} of the given size aligned to {@code [startTime, endTime]} (when positive and
+     * ordered) so its bucket width matches full-run time-series charts, and populates it with all stored values.
+     *
+     * @param size
+     *            the min/max value set size
+     * @param startTime
+     *            chart start time in ms (ignored if &lt;= 0 or &gt; endTime)
+     * @param endTime
+     *            chart end time in ms (ignored if &lt; startTime or {@link Long#MAX_VALUE})
+     * @return the populated min/max value set
+     */
+    public IntMinMaxValueSet toMinMaxValueSet(final int size, final long startTime, final long endTime)
+    {
         final IntMinMaxValueSet minMaxValueSet = new IntMinMaxValueSet(size);
 
         if (valueCount > 0)
         {
+            final boolean hasBounds = startTime > 0L && endTime >= startTime && endTime < Long.MAX_VALUE;
+            if (hasBounds)
+            {
+                minMaxValueSet.addOrUpdateValue(startTime, 0);
+                minMaxValueSet.addOrUpdateValue(endTime, 0);
+            }
+
             final int actualSize = (int) (lastSecond - firstSecond + 1);
             long time = firstSecond * 1000L;
 
-            for (int i = 0; i < actualSize; i++, time = time + 1000)
+            for (int i = 0; i < actualSize; i++, time += 1000L)
             {
-                minMaxValueSet.addOrUpdateValue(time, values[i]);
+                final int v = values[i];
+                if (v != 0 || !hasBounds)
+                {
+                    minMaxValueSet.addOrUpdateValue(time, v);
+                }
             }
         }
 
