@@ -35,6 +35,9 @@
 (function () {
   "use strict";
 
+  /** Bundled self-hosted font family declared in style.css (@font-face 'Roboto'). */
+  var CHART_FONT_FAMILY = "Roboto, sans-serif";
+
   /** Maps DOM stage containers to their initialized ECharts instance (auto-GC'd on node removal). */
   var instances = new WeakMap();
   /** Maps DOM stage containers to their ResizeObserver so resizing never leaks window listeners. */
@@ -264,7 +267,8 @@
       text: "Loading interactive time series…",
       color: initPal.mean,
       textColor: initPal.text,
-      maskColor: initPal.loadingMask
+      maskColor: initPal.loadingMask,
+      fontFamily: CHART_FONT_FAMILY
     });
 
     var rgCfg = (window.XLT_META && window.XLT_META.reportGeneratorConfig) || {};
@@ -301,6 +305,7 @@
       chart.setOption({
         animation: false,
         backgroundColor: "transparent",
+        textStyle: { fontFamily: CHART_FONT_FAMILY },
         useUTC: true,
         title: {
           text: title,

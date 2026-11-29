@@ -1149,26 +1149,51 @@ public final class JFreeChartUtils
     {
         final File outputFile = new File(outputDir, XltConstants.REPORT_CHART_PLACEHOLDER_FILENAME);
 
-        // create the image with the correct dimensions
-        final BufferedImage bufferedImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-
-        // set background matching active chart theme
-        final Graphics2D graphics = bufferedImage.createGraphics();
-        graphics.setBackground((Color) getActiveChartTheme().getChartBackgroundPaint());
-        graphics.clearRect(0, 0, width, height);
-
-        // draw some info text
-        final Font font = new Font("SansSerif", Font.BOLD, 32);
-        graphics.setFont(font);
-        final FontMetrics fontMetrics = graphics.getFontMetrics();
-        final int stringWidth = fontMetrics.stringWidth(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE);
-        final int stringHeight = fontMetrics.getAscent();
-        graphics.setPaint(new Color(0xcccccc));
-        graphics.drawString(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE, (width - stringWidth) / 2, height / 2 + stringHeight / 4);
-        graphics.dispose();
+        final BufferedImage bufferedImage = renderPlaceholderChart(width, height);
 
         // finally save the image
         saveImage(bufferedImage, outputFile);
+    }
+
+    /**
+     * Renders a placeholder chart image using the active chart theme's background and bundled font.
+     *
+     * @param width
+     *            the image width
+     * @param height
+     *            the image height
+     * @return the rendered placeholder image
+     */
+    static BufferedImage renderPlaceholderChart(final int width, final int height)
+    {
+        // create the image with the correct dimensions
+        final BufferedImage bufferedImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+
+        final XltChartTheme theme = getActiveChartTheme();
+
+        // set background matching active chart theme
+        final Graphics2D graphics = bufferedImage.createGraphics();
+        try
+        {
+            graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            graphics.setBackground((Color) theme.getChartBackgroundPaint());
+            graphics.clearRect(0, 0, width, height);
+
+            // draw some info text using the bundled theme font
+            final Font font = theme.getExtraLargeFont().deriveFont(32f);
+            graphics.setFont(font);
+            final FontMetrics fontMetrics = graphics.getFontMetrics();
+            final int stringWidth = fontMetrics.stringWidth(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE);
+            final int stringHeight = fontMetrics.getAscent();
+            graphics.setPaint(new Color(0xcccccc));
+            graphics.drawString(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE, (width - stringWidth) / 2, height / 2 + stringHeight / 4);
+        }
+        finally
+        {
+            graphics.dispose();
+        }
+
+        return bufferedImage;
     }
 
     /**

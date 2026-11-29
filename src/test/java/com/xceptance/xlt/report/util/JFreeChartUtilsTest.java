@@ -16,20 +16,24 @@
 package com.xceptance.xlt.report.util;
 
 import java.awt.Color;
+import java.awt.Font;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.util.Date;
 
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.LegendItem;
+import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.block.BlockBorder;
 import org.jfree.chart.block.LineBorder;
+import org.jfree.chart.plot.CategoryPlot;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.CombinedRangeXYPlot;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.renderer.xy.XYBarRenderer;
 import org.jfree.chart.ui.HorizontalAlignment;
 import org.jfree.data.Range;
+import org.jfree.data.category.DefaultCategoryDataset;
 import org.jfree.data.time.Minute;
 import org.jfree.data.time.Second;
 import org.jfree.data.time.TimeSeries;
@@ -643,6 +647,90 @@ public class JFreeChartUtilsTest
             Assert.assertThrows(IllegalArgumentException.class, () -> JFreeChartUtils.setModernChartScaleFactor(invalidFactor));
             Assert.assertEquals(3.0, JFreeChartUtils.getModernChartScaleFactor(), 0.0);
         }
+    }
+
+    /**
+     * Verifies that {@link XltChartTheme} loads the bundled Roboto TrueType fonts from the classpath rather than
+     * falling back to a system font, and applies them to all chart elements including plot no-data messages.
+     */
+    @Test
+    public void testBundledRobotoFontsAppliedToAllChartElements()
+    {
+        for (final boolean modern : new boolean[]
+            {
+                false, true
+            })
+        {
+            JFreeChartUtils.setModernChartStyle(modern);
+
+            final XltChartTheme theme = new XltChartTheme(modern);
+            assertBundledRobotoFont("extraLargeFont", theme.getExtraLargeFont(), "Roboto Medium");
+            assertBundledRobotoFont("largeFont", theme.getLargeFont(), "Roboto Regular");
+            assertBundledRobotoFont("regularFont", theme.getRegularFont(), "Roboto Regular");
+            assertBundledRobotoFont("smallFont", theme.getSmallFont(), "Roboto Regular");
+
+            final CombinedChartFixture fixture = createSampleCombinedChart();
+            JFreeChartUtils.renderChart(fixture.chart, 700, 400);
+
+            assertBundledRobotoFont("chart title", fixture.chart.getTitle().getFont(), "Roboto Medium");
+            assertBundledRobotoFont("legend", fixture.chart.getLegend().getItemFont(), "Roboto Regular");
+            assertBundledRobotoFont("outerPlot noDataMessage", fixture.chart.getPlot().getNoDataMessageFont(), "Roboto Regular");
+            assertBundledRobotoFont("runtimePlot noDataMessage", fixture.runtimePlot.getNoDataMessageFont(), "Roboto Regular");
+            assertBundledRobotoFont("runtimePlot range label", fixture.runtimePlot.getRangeAxis().getLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("runtimePlot range tick", fixture.runtimePlot.getRangeAxis().getTickLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("errorPlot noDataMessage", fixture.errorPlot.getNoDataMessageFont(), "Roboto Regular");
+            assertBundledRobotoFont("histogramPlot noDataMessage", fixture.histogramPlot.getNoDataMessageFont(), "Roboto Regular");
+
+            final DefaultCategoryDataset catDataset = new DefaultCategoryDataset();
+            catDataset.addValue(120, "Mean", "Run 1");
+            final NoOverlapCategoryAxis catAxis = new NoOverlapCategoryAxis("Report");
+            final NumberAxis valAxis = new NumberAxis("Runtime [ms]");
+            final CategoryPlot catPlot = new CategoryPlot(catDataset, catAxis, valAxis, new CategoryItemRenderer());
+            final JFreeChart catChart = JFreeChartUtils.createChart("Trend Chart", catPlot);
+            JFreeChartUtils.renderChart(catChart, 600, 300);
+
+            assertBundledRobotoFont("category title", catChart.getTitle().getFont(), "Roboto Medium");
+            assertBundledRobotoFont("category legend", catChart.getLegend().getItemFont(), "Roboto Regular");
+            assertBundledRobotoFont("category noDataMessage", catPlot.getNoDataMessageFont(), "Roboto Regular");
+            assertBundledRobotoFont("category axis label", catAxis.getLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("category axis tick", catAxis.getTickLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("category range label", valAxis.getLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("category range tick", valAxis.getTickLabelFont(), "Roboto Regular");
+        }
+    }
+
+    /**
+     * Verifies that placeholder charts render with the active theme background and non-empty text pixels.
+     */
+    @Test
+    public void testRenderPlaceholderChart()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        final BufferedImage modernPlaceholder = JFreeChartUtils.renderPlaceholderChart(400, 200);
+        Assert.assertEquals(400, modernPlaceholder.getWidth());
+        Assert.assertEquals(200, modernPlaceholder.getHeight());
+        Assert.assertEquals(Color.WHITE.getRGB(), modernPlaceholder.getRGB(2, 2));
+
+        boolean foundTextPixel = false;
+        for (int y = 60; y < 140 && !foundTextPixel; y++)
+        {
+            for (int x = 20; x < 380; x++)
+            {
+                if (modernPlaceholder.getRGB(x, y) != Color.WHITE.getRGB())
+                {
+                    foundTextPixel = true;
+                    break;
+                }
+            }
+        }
+        Assert.assertTrue("Placeholder chart should render visible placeholder message", foundTextPixel);
+    }
+
+    private static void assertBundledRobotoFont(final String label, final Font font, final String expectedFontName)
+    {
+        Assert.assertNotNull(label + " font must not be null", font);
+        Assert.assertEquals(label + " should use bundled " + expectedFontName + " rather than system fallback",
+                            expectedFontName, font.getFontName());
     }
 
     private CombinedChartFixture createSampleCombinedChart()

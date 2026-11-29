@@ -21,6 +21,7 @@ import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.Paint;
 import java.awt.Stroke;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
 import java.util.Map;
@@ -218,6 +219,11 @@ public class XltChartTheme extends StandardChartTheme
     {
         try (final InputStream fontStream = XltChartTheme.class.getResourceAsStream(fontFileName))
         {
+            if (fontStream == null)
+            {
+                throw new IOException("Font resource not found on classpath: " + fontFileName);
+            }
+
             final Font font = Font.createFont(Font.TRUETYPE_FONT, fontStream);
 
             GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(font);
@@ -373,6 +379,7 @@ public class XltChartTheme extends StandardChartTheme
     public void applyToPlot(final Plot plot)
     {
         super.applyToPlot(plot);
+        plot.setNoDataMessageFont(getRegularFont());
 
         if (!modern)
         {

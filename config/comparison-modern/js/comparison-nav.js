@@ -20,6 +20,7 @@
 (function () {
   "use strict";
 
+  var CHART_FONT_FAMILY = "Roboto, sans-serif";
   var UI = window.XLT_UI || {};
   var esc = UI.esc || function (s) {
     return String(s == null ? "" : s)
@@ -1257,6 +1258,7 @@
 
     var echartOption = {
       animationDuration: 180,
+      textStyle: { fontFamily: CHART_FONT_FAMILY },
       tooltip: {
         trigger: "axis",
         backgroundColor: pal.tipBg,
@@ -1339,7 +1341,7 @@
           text: "Select one or more series above to plot",
           fill: pal.muted,
           fontSize: 12,
-          fontFamily: "Roboto, sans-serif"
+          fontFamily: CHART_FONT_FAMILY
         }
       }]
     };
@@ -1509,6 +1511,7 @@
   }
 
   window.XLT_CMP = {
+    CHART_FONT_FAMILY: CHART_FONT_FAMILY,
     getState: getState,
     setState: setState,
     getRuns: getRuns,

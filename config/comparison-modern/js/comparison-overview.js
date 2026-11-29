@@ -443,6 +443,7 @@
 
     profileChart.setOption({
       animationDuration: 220,
+      textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
       tooltip: {
         trigger: "axis",
         backgroundColor: pal.tipBg,
@@ -519,6 +520,7 @@
     var pal = themePalette();
     scenarioChart.setOption({
       animationDuration: 220,
+      textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },

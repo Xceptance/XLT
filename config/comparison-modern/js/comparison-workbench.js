@@ -1301,6 +1301,7 @@
 
         echartInst.setOption({
           animationDuration: 180,
+          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
           tooltip: { trigger: "axis", backgroundColor: tipBg, borderColor: tipBorder, textStyle: { color: textDark, fontSize: 12 } },
           legend: { bottom: 6, textStyle: { color: textDark, fontSize: 11 } },
           grid: { left: 68, right: 24, top: 24, bottom: 52 },
@@ -1318,6 +1319,7 @@
         var socks = [["dns", "DNS"], ["conn", "Connect"], ["send", "Send"], ["busy", "Server Busy"], ["recv", "Receive"], ["ttfb", "TTFB"], ["ttlb", "TTLB"]];
         echartInst.setOption({
           animationDuration: 180,
+          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
           tooltip: { trigger: "axis", backgroundColor: tipBg, borderColor: tipBorder, textStyle: { color: textDark, fontSize: 12 } },
           legend: { bottom: 6, textStyle: { color: textDark, fontSize: 11 } },
           grid: { left: 68, right: 24, top: 24, bottom: 52 },
@@ -1348,6 +1350,7 @@
         }
         echartInst.setOption({
           animationDuration: 180,
+          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
           tooltip: {
             trigger: "axis",
             backgroundColor: tipBg,
