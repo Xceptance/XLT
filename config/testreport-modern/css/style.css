@@ -3218,20 +3218,117 @@ tr.err-ov-chart-drawer > td {
   outline-offset: -2px;
 }
 
-tr.is-jump-target > td {
-  animation: err-jump-flash 2.1s ease-out;
+.data-table tbody tr.is-jump-target {
+  --jump-accent: #d97706;
+  --jump-bg: rgba(245, 158, 11, 0.16);
+  --jump-bg-peak: rgba(245, 158, 11, 0.30);
+  --jump-badge-bg: #d97706;
+  --jump-badge-fg: #ffffff;
+  --jump-label: "▸ Match";
 }
 
-tr.is-jump-target > td:first-child {
-  box-shadow: inset 3px 0 0 var(--brand-blue);
+#dir-table tbody tr.is-jump-target {
+  --jump-label: "▸ Here";
 }
 
-@keyframes err-jump-flash {
-  0%, 35% {
-    background-color: var(--brand-blue-subtle);
+.data-table tbody tr.is-jump-target > td,
+.data-table tbody tr.err-ov-selectable-row.is-selected.is-jump-target > td {
+  background-color: var(--jump-bg);
+  box-shadow: inset 0 2px 0 var(--jump-accent), inset 0 -2px 0 var(--jump-accent);
+}
+
+.data-table tbody tr.is-jump-target > td:first-child,
+.data-table tbody tr.err-ov-selectable-row.is-selected.is-jump-target > td:first-child {
+  box-shadow: inset 5px 0 0 var(--jump-accent), inset 0 2px 0 var(--jump-accent), inset 0 -2px 0 var(--jump-accent);
+}
+
+.data-table tbody tr.is-jump-target > td:last-child,
+.data-table tbody tr.err-ov-selectable-row.is-selected.is-jump-target > td:last-child {
+  box-shadow: inset -2px 0 0 var(--jump-accent), inset 0 2px 0 var(--jump-accent), inset 0 -2px 0 var(--jump-accent);
+}
+
+.data-table tbody tr.is-jump-target > td.col-idx {
+  color: var(--jump-accent);
+  font-weight: 800;
+  opacity: 1;
+}
+
+tr.is-jump-target .incident-error-headline::before,
+#err-overview-table tbody tr.is-jump-target > td:nth-child(3)::before,
+#dir-table tbody tr.is-jump-target .name-cell-wrap::before {
+  content: var(--jump-label);
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  background: var(--jump-badge-bg);
+  color: var(--jump-badge-fg);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.5;
+  vertical-align: middle;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .data-table tbody tr.is-jump-target > td,
+  .data-table tbody tr.err-ov-selectable-row.is-selected.is-jump-target > td {
+    animation: err-jump-pulse 2.6s ease-in-out forwards;
+  }
+
+  tr.is-jump-target .incident-error-headline::before,
+  #err-overview-table tbody tr.is-jump-target > td:nth-child(3)::before,
+  #dir-table tbody tr.is-jump-target .name-cell-wrap::before {
+    animation: err-jump-badge-pulse 2.6s ease-in-out forwards;
+  }
+}
+
+@keyframes err-jump-pulse {
+  0% {
+    background-color: var(--jump-bg-peak);
+  }
+  18% {
+    background-color: var(--jump-bg);
+  }
+  36% {
+    background-color: var(--jump-bg-peak);
+  }
+  58%, 82% {
+    background-color: var(--jump-bg);
   }
   100% {
     background-color: transparent;
+  }
+}
+
+@keyframes err-jump-badge-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  24% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
   }
 }
 
@@ -4057,16 +4154,15 @@ html.dark-theme .err-ov-chart-box {
 html.dark-theme tr.err-ov-selectable-row.is-selected > td {
   background: color-mix(in srgb, var(--brand-blue) 18%, var(--bg-surface));
 }
-html.dark-theme tr.is-jump-target > td {
-  animation-name: err-jump-flash-dark;
+html.dark-theme .data-table tbody tr.is-jump-target {
+  --jump-accent: #fbbf24;
+  --jump-bg: rgba(251, 191, 36, 0.16);
+  --jump-bg-peak: rgba(251, 191, 36, 0.30);
+  --jump-badge-bg: #f59e0b;
+  --jump-badge-fg: #18181b;
 }
-@keyframes err-jump-flash-dark {
-  0%, 35% {
-    background-color: color-mix(in srgb, var(--brand-blue) 22%, var(--bg-surface));
-  }
-  100% {
-    background-color: transparent;
-  }
+html.dark-theme .data-table tbody tr.err-ov-selectable-row.is-selected.is-jump-target > td {
+  background-color: var(--jump-bg);
 }
 html.dark-theme .error-strip-item {
   color-scheme: dark;
@@ -4291,6 +4387,151 @@ html.dark-theme .apdex-pill.apdex-unacceptable {
 }
 
 /* ============================================================================
+   Info Toggletips ("(i)" markers using popover="hint" + interestfor)
+   ============================================================================ */
+.info-tip-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.btn-info-tip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  --interest-delay-start: 0.18s;
+  interest-delay-start: var(--interest-delay-start);
+  --interest-delay-end: 0.14s;
+  interest-delay-end: var(--interest-delay-end);
+}
+
+.btn-info-tip svg {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+}
+
+.btn-info-tip:hover,
+.btn-info-tip:focus-visible,
+.btn-info-tip[aria-expanded="true"],
+.btn-info-tip:is(:interest-source, .interest-source) {
+  color: var(--brand-blue);
+  background: var(--brand-blue-subtle);
+  border-color: var(--brand-blue-border);
+}
+
+body:has(.btn-info-tip:is(:interest-source, .interest-source)) .btn-info-tip,
+body:has(.btn-info-tip[aria-expanded="true"]) .btn-info-tip {
+  --interest-delay-start: 0s;
+}
+
+.info-tip-popover {
+  position: fixed;
+  max-inline-size: min(360px, calc(100vw - 24px));
+  max-block-size: min(65dvb, 420px);
+  overflow-y: auto;
+  padding: 9px 12px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  text-align: start;
+  box-shadow: var(--shadow-md);
+  z-index: 600;
+}
+
+@supports not selector(:popover-open) {
+  .info-tip-popover:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+.info-tip-popover:is(:popover-open, .\:popover-open) {
+  display: block;
+}
+
+@supports (position-area: block-end) {
+  .info-tip-popover {
+    inset: auto;
+    margin: 6px 0 0 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+}
+
+.info-tip-popover p {
+  margin: 0;
+}
+
+.info-tip-popover p + p,
+.info-tip-popover p + ul,
+.info-tip-popover .info-tip-title + p,
+.info-tip-popover .info-tip-title + ul {
+  margin-block-start: 6px;
+}
+
+.info-tip-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.info-tip-list {
+  margin: 0;
+  padding-inline-start: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.info-tip-popover kbd {
+  display: inline-block;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-medium);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.info-tip-popover code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 0 4px;
+  color: var(--text-primary);
+}
+
+html.dark-theme .info-tip-popover {
+  background: var(--bg-elevated, var(--bg-surface));
+  border-color: var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+/* ============================================================================
    Executive Print / PDF Stylesheet (@media print)
    ============================================================================ */
 @media print {
@@ -4331,7 +4572,9 @@ html.dark-theme .apdex-pill.apdex-unacceptable {
   .btn-copy-markdown,
   .copy-md-btn,
   .hotspot-footer-btn,
-  .chart-crosshair-overlay {
+  .chart-crosshair-overlay,
+  .info-tip-wrap,
+  .info-tip-popover {
     display: none !important;
   }
   .report-context-bar {

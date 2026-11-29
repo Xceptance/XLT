@@ -122,12 +122,14 @@
     <!-- Error Progression Charts -->
     <section class="card" id="err-charts-section">
       <div class="card-header">
-        <div class="card-title">Error Charts</div>
-        <div class="card-subtitle">Click charts to enlarge in high-resolution lightbox</div>
+        <div class="card-title">
+          <span>Error Charts</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-err-charts" popovertarget="tip-err-charts" popovertargetaction="show" aria-label="About Error Charts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-err-charts" class="info-tip-popover" popover="hint">Click any chart to enlarge it in the high-resolution lightbox and use <kbd>←</kbd> <kbd>→</kbd> to step through visible charts.</div></span>
+        </div>
       </div>
       <div class="card-body error-charts-body">
         <div id="err-main-chart-wrap"></div>
-        <div class="error-strip-subsection" id="sec-req-errors" hidden>
+        <div class="error-strip-subsection" id="err-req-charts-sub" hidden>
           <div class="error-strip-subheader">
             <strong>Request Errors by Response Code</strong>
             <span id="err-req-charts-count"></span>
@@ -142,6 +144,7 @@
       <div class="card-header">
         <div class="card-title">
           <span>Transaction Error Overview</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-err-overview" popovertarget="tip-err-overview" popovertargetaction="show" aria-label="About Transaction Error Overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-err-overview" class="info-tip-popover" popover="hint"><div class="info-tip-title">Error Overview Controls</div><ul class="info-tip-list"><li>Click any row or checkbox to filter <strong>Transaction Error Details</strong> below by one or more error signatures.</li><li>Use the chart icon to toggle a signature's progression chart inline, or the down arrow to jump directly to its first detail entry.</li></ul></div></span>
           <span class="badge-tag" id="err-signature-count">0 Signatures</span>
         </div>
         <div class="view-mode-bar">
@@ -181,6 +184,7 @@
         <div class="directory-toolbar">
           <div class="table-search-wrap">
             <input type="search" class="input-search" id="err-details-filter" placeholder="Filter incidents by test case, action, agent or error..." aria-label="Filter error incidents" />
+            <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-err-filter" popovertarget="tip-err-filter" popovertargetaction="show" aria-label="Error details filter help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-err-filter" class="info-tip-popover" popover="hint"><div class="info-tip-title">Filter &amp; Forensics Help</div><ul class="info-tip-list"><li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude, <code>count &gt; 5</code>.</li><li>Combines with selected rows in <strong>Transaction Error Overview</strong> above.</li><li>Use <strong>Raw</strong> in Result Browsers to reveal full dump paths (also searchable via <kbd>Ctrl</kbd>+<kbd>F</kbd>).</li></ul></div></span>
           </div>
           <button type="button" class="btn-chip active err-sel-clear-btn" id="err-details-clear-selection" hidden>Selected: 0 errors ✕</button>
           <button type="button" class="btn-chip" id="err-toggle-all-traces" aria-expanded="false">▼ Expand All Traces</button>

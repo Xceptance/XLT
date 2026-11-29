@@ -136,7 +136,10 @@
       <div class="profile-card">
         <div class="profile-header">
           <div class="profile-title-block">
-            <div class="profile-title">Load Profile</div>
+            <div class="profile-title">
+              <span>Load Profile</span>
+              <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-load-profile" popovertarget="tip-load-profile" popovertargetaction="show" aria-label="About Load Profile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-load-profile" class="info-tip-popover" popover="hint">Configured scenario concurrency, arrival rates, ramp-up schedules, measurement periods, and think times from the test suite properties.</div></span>
+            </div>
             <div class="profile-subtitle" id="profile-match-count"></div>
           </div>
           <div class="profile-header-actions">
@@ -171,8 +174,10 @@
     <section class="card" id="sec-matrix">
       <div class="profile-header">
         <div class="profile-title-block">
-          <div class="profile-title">Performance Summary</div>
-          <div class="profile-subtitle">Cross-tier throughput, failure counts, and runtime distribution (ms)</div>
+          <div class="profile-title">
+            <span>Performance Summary</span>
+            <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-perf-summary" popovertarget="tip-perf-summary" popovertargetaction="show" aria-label="About Performance Summary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-perf-summary" class="info-tip-popover" popover="hint">Cross-tier throughput, failure counts, and runtime distribution (ms) across Transactions, Actions, Requests, Page Load Timings, and Custom Timers.</div></span>
+          </div>
         </div>
         <div class="profile-header-actions">
           <button type="button" class="btn-copy-markdown btn-icon" data-copy-table="perf-summary-table" aria-label="Copy summary matrix as Markdown" title="Copy summary matrix as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>

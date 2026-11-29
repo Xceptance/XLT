@@ -1305,6 +1305,8 @@
     }
 
     var currentRowScrollId = 0;
+    var highlightedJumpRow = null;
+    var jumpRowTimer = null;
 
     function getStickyTopClearance(includeThead) {
       var topHeader = document.querySelector(".top-header");
@@ -1318,11 +1320,7 @@
       return clearance + 16;
     }
 
-    function scrollToYAsync(targetY, behavior) {
-      var result = window.scrollTo({ top: targetY, behavior: behavior });
-      if (result && typeof result.then === "function") {
-        return result;
-      }
+    function waitForWindowScrollSettle() {
       return new Promise(function (resolve) {
         var timeoutId;
         function finish() {
@@ -1333,21 +1331,58 @@
         }
         function onScroll() {
           clearTimeout(timeoutId);
-          timeoutId = setTimeout(finish, 100);
+          timeoutId = setTimeout(finish, 120);
         }
         window.addEventListener("scrollend", finish, { once: true });
         window.addEventListener("scroll", onScroll, { passive: true });
-        timeoutId = setTimeout(finish, 100);
+        timeoutId = setTimeout(finish, 120);
       });
     }
 
-    async function scrollElementBelowSticky(el, includeThead, shouldFocus) {
+    function scrollToYAsync(targetY, behavior) {
+      var result = window.scrollTo({ top: targetY, behavior: behavior });
+      if (result && typeof result.then === "function") {
+        return result.then(function () {
+          if (behavior !== "smooth" || typeof requestAnimationFrame !== "function") return;
+          var yAfterResolve = window.scrollY;
+          return new Promise(function (resolve) {
+            requestAnimationFrame(function () {
+              if (Math.abs(window.scrollY - yAfterResolve) > 1) {
+                waitForWindowScrollSettle().then(resolve);
+              } else {
+                resolve();
+              }
+            });
+          });
+        });
+      }
+      return waitForWindowScrollSettle();
+    }
+
+    async function scrollElementBelowSticky(el, includeThead, shouldFocus, shouldPulse) {
       if (!el) return;
       var scrollId = ++currentRowScrollId;
+      if (highlightedJumpRow) {
+        highlightedJumpRow.classList.remove("is-jump-target");
+        highlightedJumpRow = null;
+      }
+      clearTimeout(jumpRowTimer);
+
       var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var targetY = Math.max(0, window.scrollY + el.getBoundingClientRect().top - getStickyTopClearance(includeThead));
       await scrollToYAsync(targetY, reduceMotion ? "auto" : "smooth");
       if (scrollId !== currentRowScrollId) return;
+      if (shouldPulse) {
+        void el.offsetWidth;
+        el.classList.add("is-jump-target");
+        highlightedJumpRow = el;
+        jumpRowTimer = setTimeout(function () {
+          if (highlightedJumpRow === el) {
+            el.classList.remove("is-jump-target");
+            highlightedJumpRow = null;
+          }
+        }, 2650);
+      }
       if (shouldFocus) {
         try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
       }
@@ -1674,15 +1709,29 @@
         'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
         '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 
+      var streamTipHtml = UI.renderInfoTip
+        ? UI.renderInfoTip(
+            "tip-wb-stream",
+            "About Continuous Chart Stream",
+            '<div class="info-tip-title">Continuous Chart Stream</div>' +
+            '<p>Scrolls through charts matching the current table filter and sort order.</p>' +
+            '<ul class="info-tip-list">' +
+              '<li>Use <strong>Switch Charts</strong> to change all stream cards in place without losing your scroll position.</li>' +
+              '<li>Use each card\'s tabs to inspect an individual chart view, or click any chart to enlarge it.</li>' +
+            '</ul>'
+          )
+        : "";
+
       streamRoot.innerHTML =
         '<div class="card">' +
           '<div class="card-header stream-sticky-header">' +
             '<div class="card-title">' +
               '<span>Continuous ' + escHtml(cfg.entityLabel || "Chart") + ' Stream</span>' +
+              streamTipHtml +
               '<span class="badge-tag">' + escHtml(countText) + '</span>' +
             '</div>' +
             '<div class="stream-toolbar-controls">' +
-              '<span class="stream-glance-label">Glance Metric:</span>' +
+              '<span class="stream-glance-label">Switch Charts:</span>' +
               '<div class="wb-tabs" role="tablist" aria-label="Stream chart views">' + tabsHtml + '</div>' +
               '<button type="button" class="btn-chip btn-icon" id="btn-stream-to-top" aria-label="Scroll back up to table" title="Scroll back up to table">' + ARROW_UP_ICON_SVG + '</button>' +
             '</div>' +
@@ -1693,6 +1742,8 @@
             '<div id="stream-sentinel" style="height:16px;"></div>' +
           '</div>' +
         '</div>';
+
+      if (UI.initInfoTips) UI.initInfoTips(streamRoot);
 
       var grid = document.getElementById("stream-cards-grid");
       var loadBar = document.getElementById("stream-load-bar");
@@ -1909,9 +1960,9 @@
           selectByKey(jumpKey, false);
           var jumpRow = rowMap.get(jumpKey);
           if (jumpRow && !jumpRow.hidden) {
-            scrollElementBelowSticky(jumpRow, true, true);
+            scrollElementBelowSticky(jumpRow, true, true, true);
           } else if (dirRoot) {
-            scrollElementBelowSticky(dirRoot, false, false);
+            scrollElementBelowSticky(dirRoot, false, false, false);
           }
         }
       });
@@ -2038,10 +2089,26 @@
 
     if (filterInput) {
       var hintPctKey = pickRepresentativePercentile(configuredPcts);
-      var hintPctExample = hintPctKey ? (", p" + hintPctKey + " > 10,000") : "";
-      filterInput.title = "Filter by text, or expressions like: has errors, count > 100, < 500 ms" + hintPctExample + " (space = AND, | = OR, - = exclude)";
-      if (filterInput.placeholder && filterInput.placeholder.indexOf("has errors") === -1) {
-        filterInput.placeholder = filterInput.placeholder.replace(/\.\.\.\s*$/, "") + " (e.g. has errors, < 500 ms" + hintPctExample + ")...";
+      var hintPctExample = hintPctKey ? (", <code>p" + escHtml(hintPctKey) + " &gt; 10,000</code>") : "";
+      if (filterInput.placeholder) {
+        filterInput.placeholder = filterInput.placeholder.replace(/\s*\(e\.g\.[^)]*\)\s*\.{0,3}$/, "...");
+      }
+      if (filterInput.parentElement && UI.renderInfoTip && !document.getElementById("tip-dir-filter")) {
+        filterInput.insertAdjacentHTML(
+          "afterend",
+          UI.renderInfoTip(
+            "tip-dir-filter",
+            "Filter syntax help",
+            '<div class="info-tip-title">Filter Query Syntax</div>' +
+            '<ul class="info-tip-list">' +
+              '<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude</li>' +
+              '<li><strong>Flags:</strong> <code>has errors</code>, <code>no errors</code>, <code>has events</code></li>' +
+              '<li><strong>Metrics:</strong> <code>count &gt; 100</code>, <code>&lt; 500 ms</code>' + hintPctExample + '</li>' +
+              '<li>Press <kbd>Esc</kbd> to clear the active filter.</li>' +
+            '</ul>'
+          )
+        );
+        if (UI.initInfoTips) UI.initInfoTips(filterInput.parentElement);
       }
       filterInput.value = state.query;
       filterInput.addEventListener("input", function () {

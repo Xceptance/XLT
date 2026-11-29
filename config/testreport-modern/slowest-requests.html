@@ -136,6 +136,7 @@
       <div class="directory-toolbar">
         <div class="table-search-wrap">
           <input type="search" class="input-search" id="slowest-filter" placeholder="Search by name, used IP, URL or request ID..." aria-label="Search slowest requests" />
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-slowest-filter" popovertarget="tip-slowest-filter" popovertargetaction="show" aria-label="Slowest requests filter syntax help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-slowest-filter" class="info-tip-popover" popover="hint"><div class="info-tip-title">Filter Query Syntax</div><ul class="info-tip-list"><li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude.</li><li><strong>Predicates:</strong> <code>has errors</code>, <code>status &gt;= 500</code>, <code>&gt; 10 s</code>, <code>conn &gt; 1000</code>, <code>ttfb &gt; 2000</code>.</li><li>Click any row or press <kbd>Enter</kbd> to expand its full URL, Request ID, and DNS pool.</li></ul></div></span>
         </div>
         <div class="category-chips" id="slowest-chips"></div>
       </div>

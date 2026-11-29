@@ -59,19 +59,7 @@
     return msg ? String(msg) : "(No error message)";
   }
 
-  /**
-   * Awaits programmatic `scrollIntoView()` completion using native Scroll method promises when
-   * supported, falling back to `scrollend` with an idle timer for browsers returning `undefined`.
-   *
-   * @param {Element} element Target DOM element to scroll into view.
-   * @param {ScrollIntoViewOptions} options Scroll options.
-   * @returns {Promise<void>} Resolves once scrolling completes (or immediately if already in view).
-   */
-  function scrollIntoViewAsync(element, options) {
-    var result = element.scrollIntoView(options);
-    if (result && typeof result.then === "function") {
-      return result;
-    }
+  function waitForWindowScrollSettle() {
     return new Promise(function (resolve) {
       var timeoutId;
       function finish() {
@@ -82,12 +70,43 @@
       }
       function onScroll() {
         clearTimeout(timeoutId);
-        timeoutId = setTimeout(finish, 100);
+        timeoutId = setTimeout(finish, 120);
       }
       window.addEventListener("scrollend", finish, { once: true });
       window.addEventListener("scroll", onScroll, { passive: true });
-      timeoutId = setTimeout(finish, 100);
+      timeoutId = setTimeout(finish, 120);
     });
+  }
+
+  /**
+   * Awaits programmatic `scrollIntoView()` completion using native Scroll method promises when
+   * supported, guarding against Chrome's early root-scroller Promise resolution and falling back
+   * to `scrollend` with an idle timer for browsers returning `undefined`.
+   *
+   * @param {Element} element Target DOM element to scroll into view.
+   * @param {ScrollIntoViewOptions} options Scroll options.
+   * @returns {Promise<void>} Resolves once scrolling completes (or immediately if already in view).
+   */
+  function scrollIntoViewAsync(element, options) {
+    var result = element.scrollIntoView(options);
+    if (result && typeof result.then === "function") {
+      return result.then(function () {
+        if (!options || options.behavior !== "smooth" || typeof requestAnimationFrame !== "function") {
+          return;
+        }
+        var yAfterResolve = window.scrollY;
+        return new Promise(function (resolve) {
+          requestAnimationFrame(function () {
+            if (Math.abs(window.scrollY - yAfterResolve) > 1) {
+              waitForWindowScrollSettle().then(resolve);
+            } else {
+              resolve();
+            }
+          });
+        });
+      });
+    }
+    return waitForWindowScrollSettle();
   }
 
   /**
@@ -303,7 +322,9 @@
     // 2. Error Progression Charts
     var chartsSec = document.getElementById("err-charts-section");
     var mainChartWrap = document.getElementById("err-main-chart-wrap");
-    var reqChartsWrap = document.getElementById("sec-req-errors");
+    var reqChartsWrap = chartsSec
+      ? chartsSec.querySelector("#err-req-charts-sub, #sec-req-errors")
+      : document.getElementById("err-req-charts-sub");
     var reqChartsGrid = document.getElementById("err-req-charts-grid");
     var reqChartsCount = document.getElementById("err-req-charts-count");
 
@@ -342,8 +363,9 @@
               });
             }).join("");
             if (reqChartsCount) {
-              reqChartsCount.textContent = reqCharts.length + (reqCharts.length === 1 ? " response code" : " response codes") + " · Click chart to enlarge";
+              reqChartsCount.textContent = reqCharts.length + (reqCharts.length === 1 ? " response code" : " response codes");
             }
+            reqChartsWrap.id = "sec-req-errors";
             reqChartsWrap.hidden = false;
           } else {
             reqChartsWrap.id = "err-req-charts-sub";
@@ -993,7 +1015,7 @@
           targetRow.classList.remove("is-jump-target");
           highlightedRow = null;
         }
-      }, 2200);
+      }, 2650);
 
       targetRow.focus({ preventScroll: true });
       if (statusEl && announceMsg) {
@@ -1056,7 +1078,7 @@
         if (matchRow) {
           jumpToRow(
             matchRow,
-            "center",
+            "start",
             (adjustedFilter ? "Updated details filter and jumped" : "Jumped") +
               " to first matching detail for " + msgKey
           );

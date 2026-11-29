@@ -524,6 +524,453 @@
     return false;
   }
 
+  var INFO_ICON_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>';
+
+  /**
+   * Builds declarative HTML markup for an accessible `(i)` info toggletip pairing
+   * `interestfor` (hover/focus/long-press) and `popovertarget` with `popovertargetaction="show"`
+   * (click/tap/Enter) over a `popover="hint"` element placed right after its trigger.
+   *
+   * @param {string} id Unique DOM id for the popover element.
+   * @param {string} ariaLabel Accessible label describing what the info button reveals.
+   * @param {string} bodyHtml Safe inner HTML for the popover body.
+   * @returns {string} HTML string for `.info-tip-wrap`.
+   */
+  function renderInfoTip(id, ariaLabel, bodyHtml) {
+    var safeId = esc(id);
+    var safeLabel = esc(ariaLabel || "More information");
+    return (
+      '<span class="info-tip-wrap">' +
+        '<button type="button" class="btn-info-tip" interestfor="' + safeId + '" popovertarget="' + safeId + '" popovertargetaction="show" aria-label="' + safeLabel + '">' +
+          INFO_ICON_SVG +
+        "</button>" +
+        '<div id="' + safeId + '" class="info-tip-popover" popover="hint">' +
+          String(bodyHtml == null ? "" : bodyHtml) +
+        "</div>" +
+      "</span>"
+    );
+  }
+
+  var supportsPopover = typeof HTMLElement !== "undefined" &&
+    Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "popover");
+  var supportsHint = false;
+  if (supportsPopover && typeof document !== "undefined") {
+    var hintProbe = document.createElement("div");
+    hintProbe.setAttribute("popover", "hint");
+    supportsHint = hintProbe.popover === "hint";
+  }
+  var supportsInterestFor = typeof HTMLButtonElement !== "undefined" &&
+    ("interestForElement" in HTMLButtonElement.prototype);
+  var supportsAnchorPositioning = typeof window !== "undefined" &&
+    window.CSS && typeof window.CSS.supports === "function" &&
+    window.CSS.supports("position-area: block-end");
+
+  var infoTipGlobalsWired = false;
+  var ownedExpandedTriggers = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  var wiredHintTriggers = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  var wiredPopovers = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  var triggerByPopover = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  var tipStateByPopover = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+  function cssEscapeId(str) {
+    if (typeof window !== "undefined" && window.CSS && typeof window.CSS.escape === "function") {
+      return window.CSS.escape(str);
+    }
+    return String(str).replace(/([^\w-])/g, "\\$1");
+  }
+
+  function normalizeWs(str) {
+    return String(str == null ? "" : str).replace(/\s+/g, " ").trim();
+  }
+
+  function getTriggerAccessibleName(el) {
+    var labelledBy = el.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      var parts = labelledBy.trim().split(/\s+/).map(function (refId) {
+        var refEl = document.getElementById(refId);
+        return refEl ? refEl.textContent : "";
+      });
+      var joined = normalizeWs(parts.join(" "));
+      if (joined) return joined;
+    }
+    var ariaLabel = normalizeWs(el.getAttribute("aria-label"));
+    if (ariaLabel) return ariaLabel;
+    var text = normalizeWs(el.textContent);
+    if (!text && el.querySelector) {
+      var img = el.querySelector("img[alt]");
+      if (img) text = normalizeWs(img.getAttribute("alt"));
+    }
+    if (text) return text;
+    return normalizeWs(el.getAttribute("title"));
+  }
+
+  function isPopoverOpen(pop) {
+    if (!pop) return false;
+    if (supportsPopover) {
+      try {
+        return pop.matches(":popover-open");
+      } catch (_) {}
+    }
+    return pop.classList.contains(":popover-open");
+  }
+
+  function getTipState(pop) {
+    if (!tipStateByPopover) return {};
+    var st = tipStateByPopover.get(pop);
+    if (!st) {
+      st = { openTimer: null, closeTimer: null, pinnedByClick: false };
+      tipStateByPopover.set(pop, st);
+    }
+    return st;
+  }
+
+  function clearTipTimers(st) {
+    if (!st) return;
+    if (st.openTimer) { clearTimeout(st.openTimer); st.openTimer = null; }
+    if (st.closeTimer) { clearTimeout(st.closeTimer); st.closeTimer = null; }
+  }
+
+  function placePopoverFallback(pop, trigger) {
+    if (!pop || !trigger || supportsAnchorPositioning) return;
+    var r = trigger.getBoundingClientRect();
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    var gap = 6;
+    var pad = 12;
+
+    pop.style.inset = "auto";
+    pop.style.margin = "0";
+    pop.style.top = "0px";
+    pop.style.left = "0px";
+
+    var pr = pop.getBoundingClientRect();
+    var pw = pr.width || 280;
+    var ph = pr.height || 80;
+
+    var top = r.bottom + gap;
+    if (top + ph > vh - pad && r.top - gap - ph >= pad) {
+      top = r.top - gap - ph;
+    } else if (top + ph > vh - pad) {
+      top = Math.max(pad, vh - pad - ph);
+    }
+
+    var left = r.left;
+    if (left + pw > vw - pad) {
+      left = Math.max(pad, r.right - pw);
+    }
+    if (left + pw > vw - pad) {
+      left = Math.max(pad, vw - pad - pw);
+    }
+    if (left < pad) left = pad;
+
+    pop.style.top = Math.round(top) + "px";
+    pop.style.left = Math.round(left) + "px";
+    pop.dataset.xltTipFallbackPlaced = "1";
+  }
+
+  function resetPopoverFallbackPlacement(pop) {
+    if (!pop || pop.dataset.xltTipFallbackPlaced !== "1") return;
+    pop.style.top = "";
+    pop.style.left = "";
+    pop.style.inset = "";
+    pop.style.margin = "";
+    delete pop.dataset.xltTipFallbackPlaced;
+  }
+
+  function syncOwnedExpandedForPopover(pop, open) {
+    if (!pop || !pop.id || !ownedExpandedTriggers) return;
+    var triggers = document.querySelectorAll('[interestfor="' + cssEscapeId(pop.id) + '"]');
+    Array.prototype.forEach.call(triggers, function (tr) {
+      if (ownedExpandedTriggers.has(tr)) {
+        tr.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      if (!supportsInterestFor) {
+        tr.classList.toggle("interest-source", open);
+      }
+    });
+  }
+
+  function openTipPopover(pop, trigger) {
+    if (!pop) return;
+    if (triggerByPopover && trigger) triggerByPopover.set(pop, trigger);
+    // Mutual exclusion across other open info popovers (mirrors popover="hint")
+    Array.prototype.forEach.call(document.querySelectorAll(".info-tip-popover"), function (other) {
+      if (other !== pop && isPopoverOpen(other)) {
+        closeTipPopover(other);
+      }
+    });
+    if (isPopoverOpen(pop)) {
+      if (!supportsAnchorPositioning && trigger) placePopoverFallback(pop, trigger);
+      return;
+    }
+    if (supportsPopover) {
+      try {
+        pop.showPopover({ source: trigger });
+      } catch (_) {
+        try { pop.showPopover(); } catch (__) {}
+      }
+    } else {
+      pop.classList.add(":popover-open");
+      syncOwnedExpandedForPopover(pop, true);
+      placePopoverFallback(pop, trigger);
+    }
+  }
+
+  function closeTipPopover(pop) {
+    if (!pop) return;
+    var st = getTipState(pop);
+    clearTipTimers(st);
+    st.pinnedByClick = false;
+    if (!isPopoverOpen(pop)) return;
+    if (supportsPopover) {
+      try { pop.hidePopover(); } catch (_) {}
+    } else {
+      pop.classList.remove(":popover-open");
+      resetPopoverFallbackPlacement(pop);
+      syncOwnedExpandedForPopover(pop, false);
+    }
+  }
+
+  function ensureInfoTipGlobals() {
+    if (infoTipGlobalsWired || typeof document === "undefined") return;
+    infoTipGlobalsWired = true;
+
+    // Fallback for browsers with native popover but without popover="hint":
+    // switch toggletips to popover="auto" in capturing beforetoggle so Escape & light-dismiss work.
+    if (supportsPopover && !supportsHint) {
+      document.addEventListener("beforetoggle", function (e) {
+        var target = e.target;
+        if (!target || !target.id || e.newState !== "open") return;
+        if (target.getAttribute("popover") === "hint" &&
+            document.querySelector('[popovertarget="' + cssEscapeId(target.id) + '"]')) {
+          target.popover = "auto";
+        }
+      }, true);
+    }
+
+    if (supportsPopover) {
+      // Single capturing toggle listener (toggle does not bubble) to keep aria-expanded
+      // and non-anchor fallback placement in sync across all dismissal paths.
+      document.addEventListener("toggle", function (e) {
+        var target = e.target;
+        if (!target || !target.id) return;
+        if (!target.classList.contains("info-tip-popover") && target.getAttribute("popover") !== "hint") {
+          return;
+        }
+        var open = e.newState === "open";
+        syncOwnedExpandedForPopover(target, open);
+        if (open) {
+          if (!supportsAnchorPositioning) {
+            var tr = (triggerByPopover && triggerByPopover.get(target)) ||
+              document.querySelector('[interestfor="' + cssEscapeId(target.id) + '"]');
+            if (tr) placePopoverFallback(target, tr);
+          }
+        } else {
+          var st = getTipState(target);
+          clearTipTimers(st);
+          st.pinnedByClick = false;
+          resetPopoverFallbackPlacement(target);
+        }
+      }, true);
+    }
+
+    if (!supportsAnchorPositioning) {
+      var repositionOpen = function () {
+        Array.prototype.forEach.call(document.querySelectorAll(".info-tip-popover"), function (pop) {
+          if (!isPopoverOpen(pop)) return;
+          var tr = (triggerByPopover && triggerByPopover.get(pop)) ||
+            (pop.id ? document.querySelector('[interestfor="' + cssEscapeId(pop.id) + '"]') : null);
+          if (tr) placePopoverFallback(pop, tr);
+        });
+      };
+      window.addEventListener("scroll", repositionOpen, { capture: true, passive: true });
+      window.addEventListener("resize", repositionOpen, { passive: true });
+    }
+
+    if (!supportsPopover) {
+      document.addEventListener("click", function (e) {
+        Array.prototype.forEach.call(document.querySelectorAll(".info-tip-popover"), function (pop) {
+          if (!isPopoverOpen(pop)) return;
+          var tr = (triggerByPopover && triggerByPopover.get(pop)) ||
+            (pop.id ? document.querySelector('[interestfor="' + cssEscapeId(pop.id) + '"]') : null);
+          if (!pop.contains(e.target) && !(tr && tr.contains(e.target))) {
+            closeTipPopover(pop);
+          }
+        });
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        Array.prototype.forEach.call(document.querySelectorAll(".info-tip-popover"), function (pop) {
+          if (isPopoverOpen(pop)) closeTipPopover(pop);
+        });
+      });
+    }
+  }
+
+  /**
+   * Scans `root` (defaults to `document`) for `[interestfor]` triggers targeting `popover="hint"`
+   * / `.info-tip-popover` elements, wires consistent ARIA semantics (`role="tooltip"`,
+   * `aria-expanded` / `aria-describedby` / `aria-labelledby`), pairs explicit CSS anchor names when
+   * native Anchor Positioning is supported, and attaches an offline WCAG 1.4.13 hover/focus
+   * fallback when native `interestfor` is unavailable.
+   *
+   * Safe to call repeatedly after dynamically rendering sections.
+   *
+   * @param {Document|Element} [root=document] Subtree to scan.
+   */
+  function initInfoTips(root) {
+    if (typeof document === "undefined") return;
+    ensureInfoTipGlobals();
+    var scope = root && root.querySelectorAll ? root : document;
+    var triggers = scope.querySelectorAll("[interestfor]");
+
+    Array.prototype.forEach.call(triggers, function (trigger) {
+      var targetId = trigger.getAttribute("interestfor");
+      if (!targetId) return;
+      var pop = document.getElementById(targetId);
+      if (!pop) return;
+      var popAttr = pop.getAttribute("popover");
+      if (popAttr !== "hint" && !pop.classList.contains("info-tip-popover")) return;
+
+      if (triggerByPopover && !triggerByPopover.has(pop)) {
+        triggerByPopover.set(pop, trigger);
+      }
+
+      // 1. ARIA wiring (respecting author-supplied attributes)
+      var triggerName = getTriggerAccessibleName(trigger);
+      var hintText = normalizeWs(pop.textContent);
+      if (!triggerName || triggerName !== hintText) {
+        if (!pop.hasAttribute("role")) {
+          pop.setAttribute("role", "tooltip");
+        }
+        if (!triggerName) {
+          if (!trigger.hasAttribute("aria-labelledby")) {
+            trigger.setAttribute("aria-labelledby", targetId);
+          }
+        } else if (
+          trigger.getAttribute("popovertarget") === targetId ||
+          trigger.getAttribute("commandfor") === targetId
+        ) {
+          if (!trigger.hasAttribute("aria-expanded")) {
+            trigger.setAttribute("aria-expanded", isPopoverOpen(pop) ? "true" : "false");
+            if (ownedExpandedTriggers) ownedExpandedTriggers.add(trigger);
+          }
+        } else if (!trigger.hasAttribute("aria-describedby")) {
+          trigger.setAttribute("aria-describedby", targetId);
+        }
+      }
+
+      // 2. Explicit anchor pairing for native CSS Anchor Positioning so both click and
+      //    programmatic hover showPopover() anchor to the exact trigger button.
+      if (supportsAnchorPositioning && pop.classList.contains("info-tip-popover")) {
+        var anchorIdent = "--xlt-tip-" + targetId.replace(/[^a-zA-Z0-9_-]/g, "-");
+        if (!trigger.style.anchorName) trigger.style.anchorName = anchorIdent;
+        if (!pop.style.positionAnchor) pop.style.positionAnchor = anchorIdent;
+      }
+
+      // 3. Offline progressive fallback for hover/focus when native interestfor is missing
+      if (!supportsInterestFor && wiredHintTriggers && !wiredHintTriggers.has(trigger)) {
+        wiredHintTriggers.add(trigger);
+        var st = getTipState(pop);
+
+        var scheduleClose = function () {
+          clearTipTimers(st);
+          if (st.pinnedByClick) return;
+          st.closeTimer = setTimeout(function () {
+            st.closeTimer = null;
+            if (!st.pinnedByClick) closeTipPopover(pop);
+          }, 140);
+        };
+
+        trigger.addEventListener("pointerenter", function (e) {
+          if (e.pointerType === "touch") return;
+          clearTipTimers(st);
+          var anyOpen = Array.prototype.some.call(
+            document.querySelectorAll(".info-tip-popover"),
+            function (other) { return isPopoverOpen(other); }
+          );
+          var delay = anyOpen ? 0 : 180;
+          if (delay === 0) {
+            openTipPopover(pop, trigger);
+          } else {
+            st.openTimer = setTimeout(function () {
+              st.openTimer = null;
+              openTipPopover(pop, trigger);
+            }, delay);
+          }
+        });
+
+        trigger.addEventListener("pointerleave", function (e) {
+          if (e.pointerType === "touch") return;
+          scheduleClose();
+        });
+
+        trigger.addEventListener("focusin", function () {
+          var isKeyboardFocus = true;
+          try { isKeyboardFocus = trigger.matches(":focus-visible"); } catch (_) {}
+          if (isKeyboardFocus) {
+            clearTipTimers(st);
+            openTipPopover(pop, trigger);
+          }
+        });
+
+        trigger.addEventListener("focusout", function (e) {
+          if (e.relatedTarget && (trigger.contains(e.relatedTarget) || pop.contains(e.relatedTarget))) {
+            return;
+          }
+          if (!st.pinnedByClick) {
+            closeTipPopover(pop);
+          }
+        });
+
+        trigger.addEventListener("click", function () {
+          clearTipTimers(st);
+          if (triggerByPopover) triggerByPopover.set(pop, trigger);
+          if (!supportsPopover) {
+            if (isPopoverOpen(pop)) {
+              closeTipPopover(pop);
+            } else {
+              st.pinnedByClick = true;
+              openTipPopover(pop, trigger);
+            }
+          } else {
+            st.pinnedByClick = true;
+          }
+        });
+
+        if (wiredPopovers && !wiredPopovers.has(pop)) {
+          wiredPopovers.add(pop);
+          pop.addEventListener("pointerenter", function (e) {
+            if (e.pointerType === "touch") return;
+            clearTipTimers(st);
+          });
+          pop.addEventListener("pointerleave", function (e) {
+            if (e.pointerType === "touch") return;
+            scheduleClose();
+          });
+          pop.addEventListener("focusout", function (e) {
+            var activeTr = (triggerByPopover && triggerByPopover.get(pop)) || trigger;
+            if (e.relatedTarget && (pop.contains(e.relatedTarget) || (activeTr && activeTr.contains(e.relatedTarget)))) {
+              return;
+            }
+            if (!st.pinnedByClick) {
+              closeTipPopover(pop);
+            }
+          });
+        }
+      }
+    });
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", function () {
+      initInfoTips(document);
+    });
+  }
+
   window.XLT_UI = {
     collator: collator,
     esc: esc,
@@ -540,6 +987,9 @@
     getConfiguredPercentiles: getConfiguredPercentiles,
     pickRepresentativePercentile: pickRepresentativePercentile,
     partitionPercentilesForKpis: partitionPercentilesForKpis,
-    matchesFilter: matchesFilter
+    matchesFilter: matchesFilter,
+    INFO_ICON_SVG: INFO_ICON_SVG,
+    renderInfoTip: renderInfoTip,
+    initInfoTips: initInfoTips
   };
 })();

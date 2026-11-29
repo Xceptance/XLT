@@ -125,9 +125,9 @@
     <!-- Events Progression Chart & Summary Table -->
     <section class="card" id="ev-summary-section" style="margin-bottom: 12px;">
       <div class="card-header">
-        <div>
-          <div class="card-title">Events Summary by Classification</div>
-          <p class="card-subtitle">Aggregate distribution of non-fatal test events logged during execution</p>
+        <div class="card-title">
+          <span>Events Summary by Classification</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-events-summary" popovertarget="tip-events-summary" popovertargetaction="show" aria-label="About Events Summary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-events-summary" class="info-tip-popover" popover="hint">Aggregate distribution of non-fatal test events logged during execution. Click the Events Rate chart to enlarge it.</div></span>
         </div>
         <button type="button" class="btn-chip btn-icon" data-copy-table="events-summary-table" aria-label="Copy Events table as Markdown" title="Copy Events table as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
       </div>
@@ -135,7 +135,6 @@
         <div class="grid-2col" style="gap:16px;align-items:center;margin-bottom:12px;">
           <div id="ev-chart-wrap" style="text-align:center;">
             <img src="charts/Events.webp" alt="Events Progression Over Time" data-chart-title="Events Progression Over Time" class="zoomable-chart" style="max-height:220px;border-radius:6px;border:1px solid var(--border-subtle);" loading="lazy" decoding="async" />
-            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Events Rate Progression (Click to zoom)</div>
           </div>
           <div class="table-scroll">
             <table class="data-table js-static-sortable" id="events-summary-table">
@@ -162,6 +161,7 @@
       <div class="directory-toolbar">
         <div class="table-search-wrap">
           <input type="search" id="events-filter" class="input-search" placeholder="Search event message, scenario, or keyword..." />
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-events-filter" popovertarget="tip-events-filter" popovertargetaction="show" aria-label="Events filter syntax help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-events-filter" class="info-tip-popover" popover="hint"><div class="info-tip-title">Filter Query Syntax</div><ul class="info-tip-list"><li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude.</li><li>Supports counts such as <code>count &gt; 10</code> or <code>events &gt;= 50</code>.</li><li>Collapsed event cards expand automatically when matched with <kbd>Ctrl</kbd>+<kbd>F</kbd>.</li></ul></div></span>
         </div>
         <div class="category-chips" id="events-chips"></div>
         <span class="badge-tag" id="events-visible-count" style="margin-inline-start:auto;">0 groups</span>

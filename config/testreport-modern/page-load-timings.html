@@ -151,7 +151,7 @@
         <div class="workbench-body" id="wb-body">
           <div class="workbench-tabs-bar">
             <div class="wb-tabs" id="wb-tabs"></div>
-            <div class="wb-tabs-hint">Shortcuts: <kbd>←</kbd> <kbd>→</kbd> Page Item • <kbd>↑</kbd> <kbd>↓</kbd> Select Row</div>
+            <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-wb-shortcuts" popovertarget="tip-wb-shortcuts" popovertargetaction="show" aria-label="Workbench keyboard shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-wb-shortcuts" class="info-tip-popover" popover="hint"><div class="info-tip-title">Keyboard Shortcuts &amp; Chart Tips</div><ul class="info-tip-list"><li><kbd>←</kbd> <kbd>→</kbd> Step previous / next item in workbench</li><li><kbd>↑</kbd> <kbd>↓</kbd> Select previous / next row in table</li><li><kbd>Enter</kbd> Expand or collapse the focused row's details drawer</li><li>Click any static chart to open the zoom lightbox</li></ul></div></span>
           </div>
           <div class="workbench-stage chart-canvas-light" id="wb-stage"></div>
           <footer class="workbench-footnote" id="wb-footnote"></footer>
@@ -196,9 +196,9 @@
     <div id="plt-empty-section" hidden>
       <section class="card" style="margin-bottom: 16px;">
         <div class="card-header">
-          <div>
-            <div class="card-title">About Page Load Timings in XLT</div>
-            <p class="card-subtitle">Real-user and real-browser frontend performance metrics</p>
+          <div class="card-title">
+            <span>About Page Load Timings in XLT</span>
+            <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-plt-about" popovertarget="tip-plt-about" popovertargetaction="show" aria-label="About Page Load Timings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-plt-about" class="info-tip-popover" popover="hint">Real-user and real-browser frontend performance metrics captured via the W3C Navigation Timing API.</div></span>
           </div>
         </div>
         <div class="card-body">
@@ -219,9 +219,9 @@ xlt.clientperformance.recording = true</pre>
 
       <section class="card" style="margin-bottom: 24px;">
         <div class="card-header">
-          <div>
-            <div class="card-title">Page Load Timings</div>
-            <p class="card-subtitle">W3C Navigation and Rendering milestone breakdown by user action</p>
+          <div class="card-title">
+            <span>Page Load Timings</span>
+            <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-plt-milestones" popovertarget="tip-plt-milestones" popovertargetaction="show" aria-label="About Page Load Timing Milestones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-plt-milestones" class="info-tip-popover" popover="hint">W3C Navigation and Rendering milestone breakdown by user action.</div></span>
           </div>
         </div>
         <div class="table-scroll">

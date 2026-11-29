@@ -121,9 +121,9 @@
     <!-- Web Vitals Metric Standards Reference (Static Google CrUX specification) -->
     <section class="card" style="margin-bottom: 16px;">
       <div class="card-header">
-        <div>
-          <div class="card-title">Core Web Vitals Reference &amp; Thresholds</div>
-          <p class="card-subtitle">Google CrUX quality thresholds applied when browser automation tests are executed in XLT</p>
+        <div class="card-title">
+          <span>Core Web Vitals Reference &amp; Thresholds</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-wv-ref" popovertarget="tip-wv-ref" popovertargetaction="show" aria-label="About Core Web Vitals Thresholds"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-wv-ref" class="info-tip-popover" popover="hint">Google CrUX quality thresholds applied when real-browser automation tests are executed in XLT.</div></span>
         </div>
       </div>
       <div class="table-scroll">
@@ -193,12 +193,10 @@
     <!-- Action Web Vitals Directory Table -->
     <section class="card" style="margin-bottom: 24px;">
       <div class="card-header">
-        <div>
-          <div class="card-title">
-            <span>Action Web Vitals</span>
-            <span class="badge-tag" id="wv-visible-count">0 actions</span>
-          </div>
-          <p class="card-subtitle">Per-action 75th percentile Web Vitals metrics</p>
+        <div class="card-title">
+          <span>Action Web Vitals</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-wv-actions" popovertarget="tip-wv-actions" popovertargetaction="show" aria-label="About Action Web Vitals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-wv-actions" class="info-tip-popover" popover="hint">Per-action 75th percentile Core Web Vitals metrics recorded during browser test runs.</div></span>
+          <span class="badge-tag" id="wv-visible-count">0 actions</span>
         </div>
         <button type="button" class="btn-chip btn-icon" data-copy-table="wv-table" aria-label="Copy Web Vitals table as Markdown" title="Copy Web Vitals table as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
       </div>
