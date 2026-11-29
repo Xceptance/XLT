@@ -186,11 +186,21 @@
     var gen = ov.general || {};
     var tx = (ov.summary && ov.summary.transactions) || {};
     var req = (ov.summary && ov.summary.requests) || {};
-    var repPctKey = UI.pickRepresentativePercentile(UI.getConfiguredPercentiles([req]));
-    var repPctVal = repPctKey ? getPct(req, repPctKey) : null;
+    var reqPcts = UI.getConfiguredPercentiles([req]);
+    var p50Val = getPct(req, "50");
+    var tailPctKey = UI.pickRepresentativePercentile(
+      reqPcts.filter(function (p) { return String(p).trim() !== "50"; })
+    );
+    var tailPctVal = tailPctKey ? getPct(req, tailPctKey) : null;
+    var reqSubParts = [];
+    if (p50Val !== null) reqSubParts.push("P50: " + fmtInt(p50Val) + " ms");
+    if (tailPctVal !== null) reqSubParts.push("P" + esc(tailPctKey) + ": " + fmtInt(tailPctVal) + " ms");
+    reqSubParts.push("Max: " + fmtInt(req.max || 0) + " ms");
     var errCount = Number(tx.errors) || 0;
     var errPct = Number(tx.errPct || 0);
-    var okPct = Math.max(0, 100 - errPct);
+    var reqErrPct = req.errPct !== undefined && req.errPct !== null
+      ? Number(req.errPct) || 0
+      : (Number(req.count) > 0 ? ((Number(req.errors) || 0) / Number(req.count)) * 100 : 0);
     var totalBytes = (Number(gen.bytesSent) || 0) + (Number(gen.bytesReceived) || 0);
     var durSec = Math.max(1, Number(gen.durationSec) || 1);
     var bwPerSec = totalBytes / durSec;
@@ -199,22 +209,19 @@
       '<div class="kpi-card">' +
         '<span class="kpi-label">Completed Transactions</span>' +
         '<div class="kpi-val">' + fmtInt(tx.count || 0) + " tx</div>" +
-        '<div class="kpi-sub">' + fmtInt(tx.cph || 0) + " /h • " + fmtDec(tx.rate || 0, 2) + " tx/s throughput</div>" +
+        '<div class="kpi-sub">' + fmtInt(tx.cph || 0) + " tx/h • " + fmtDec(tx.rate || 0, 2) + " tx/s throughput</div>" +
       "</div>" +
       '<div class="kpi-card">' +
-        '<span class="kpi-label">Request Runtime</span>' +
+        '<span class="kpi-label">Request Runtime Mean</span>' +
         '<div class="kpi-val">' + fmtInt(req.mean || 0) + " ms</div>" +
-        '<div class="kpi-sub">Mean: ' + fmtInt(req.mean || 0) + " ms" +
-          (repPctVal !== null ? " • P" + esc(repPctKey) + ": " + fmtInt(repPctVal) + " ms" : "") +
-          (tx.mean ? " (Tx mean: " + fmtInt(tx.mean) + " ms)" : "") +
-        "</div>" +
+        '<div class="kpi-sub">' + reqSubParts.join(" • ") + "</div>" +
       "</div>" +
       '<div class="kpi-card">' +
         '<span class="kpi-label">Errors</span>' +
         '<div class="kpi-val"' + (errCount > 0 ? ' style="color:var(--status-fail-text);"' : "") + ">" +
           fmtInt(errCount) +
         "</div>" +
-        '<div class="kpi-sub">' + fmtDec(errPct, 3) + "% error rate • " + fmtDec(okPct, 3) + "% OK across " + fmtInt(tx.count || 0) + " tx</div>" +
+        '<div class="kpi-sub">' + fmtDec(errPct, 3) + "% tx error rate • " + fmtDec(reqErrPct, 3) + "% request error rate</div>" +
       "</div>" +
       '<div class="kpi-card">' +
         '<span class="kpi-label">Data Transferred</span>' +
