@@ -35,8 +35,8 @@
 (function () {
   "use strict";
 
-  /** Bundled self-hosted font family declared in style.css (@font-face 'Roboto'). */
-  var CHART_FONT_FAMILY = "Roboto, sans-serif";
+  /** Bundled self-hosted font family declared in style.css (@font-face 'Roboto Condensed'). */
+  var CHART_FONT_FAMILY = '"Roboto Condensed", Roboto, sans-serif';
 
   /** Maps DOM stage containers to their initialized ECharts instance (auto-GC'd on node removal). */
   var instances = new WeakMap();
@@ -92,7 +92,12 @@
       legend: { textStyle: { color: pal.text } },
       toolbox: {
         iconStyle: { borderColor: pal.muted },
-        emphasis: { iconStyle: { borderColor: pal.title } }
+        emphasis: { iconStyle: { borderColor: pal.title } },
+        feature: {
+          dataZoom: {
+            brushStyle: { color: pal.sliderFiller, borderColor: pal.mean, borderWidth: 1 }
+          }
+        }
       },
       tooltip: {
         backgroundColor: pal.tipBg,
@@ -105,8 +110,8 @@
         }
       },
       dataZoom: [
-        {},
         {
+          id: "xlt-dz-slider",
           backgroundColor: pal.sliderBg,
           borderColor: pal.sliderBorder,
           fillerColor: pal.sliderFiller,
@@ -335,9 +340,10 @@
           emphasis: { iconStyle: { borderColor: pal.title } },
           feature: {
             dataZoom: {
-              yAxisIndex: "none",
               filterMode: "none",
-              icon: { zoom: "path://", back: "path://" }
+              icon: { zoom: "path://" },
+              title: { zoom: "", back: "Step Back Zoom" },
+              brushStyle: { color: pal.sliderFiller, borderColor: pal.mean, borderWidth: 1 }
             },
             restore: { title: "Reset Zoom" }
           }
@@ -378,8 +384,9 @@
         },
         grid: { left: 66, right: 60, top: 34, bottom: 82 },
         dataZoom: [
-          { type: "inside", xAxisIndex: 0 },
+          { id: "xlt-dz-inside", type: "inside", xAxisIndex: 0 },
           {
+            id: "xlt-dz-slider",
             type: "slider",
             xAxisIndex: 0,
             height: 16,
@@ -448,6 +455,7 @@
             type: "line",
             data: diffSeries,
             stack: "band",
+            stackStrategy: "all",
             symbol: "none",
             lineStyle: { opacity: 0 },
             itemStyle: { color: pal.bandItem },

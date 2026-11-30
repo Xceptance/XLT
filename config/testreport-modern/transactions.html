@@ -333,9 +333,9 @@
           var pKey = wb.pickRepresentativePercentile(pcts);
           var pVal = pKey ? wb.getItemPercentile(item, pKey) : undefined;
           return (
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Hourly Output</span><span class="wb-kpi-val">' + fInt(item.cph) + ' /h</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Total</span><span class="wb-kpi-val">' + fInt(item.count) + '</span></div>' +
             '<div class="wb-kpi-item"><span class="wb-kpi-label">Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean Duration</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
             (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + '</span><span class="wb-kpi-val">' + fInt(pVal) + ' ms</span></div>' : '') +
             '<div class="wb-kpi-item"><span class="wb-kpi-label">Errors / Events</span><span class="wb-kpi-val"><span style="' + (item.errors > 0 ? 'color:var(--status-fail-text);font-weight:800;' : '') + '">' + fInt(item.errors) + '</span> / <span style="' + (item.events > 0 ? 'color:var(--warning);font-weight:800;' : '') + '">' + fInt(item.events) + '</span></span></div>'
           );

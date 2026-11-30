@@ -44,13 +44,21 @@ import org.jfree.data.time.TimeSeriesDataItem;
 import org.jfree.data.xy.XYDataset;
 
 /**
- * Renders a smooth, noise-floored 2D sample density field ({@code Time x Value}) using bilinear interpolation so the
- * core distribution is legible without overplotting or creating an artificial band beneath higher percentiles.
- * On runtime plots, also draws a subtle lower minimum-floor envelope.
+ * Adaptive modern core-distribution renderer:
+ * <ul>
+ * <li>For high-volume series: renders a smooth, noise-floored 2D sample density field ({@code Time x Value}) with
+ * separable Y/X smoothing and bilinear interpolation.</li>
+ * <li>For lower-volume series where a 2D heatmap would break into sparse haze: renders a crisp translucent
+ * interquartile ({@code P25–P75}) ribbon with clean upper/lower hairline borders.</li>
+ * </ul>
  */
 final class ModernDensityRenderer extends AbstractXYItemRenderer
 {
     private static final long serialVersionUID = 1L;
+
+    static final String LEGEND_LABEL_DENSITY = "Density";
+
+    static final String LEGEND_LABEL_IQR = "P25\u2013P75";
 
     private static final int MAX_NX = 95;
 
@@ -62,9 +70,11 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
 
     private static final double MIN_LOG_VALUE = 1.0e-8;
 
-    private static final Color FLOOR_LINE_COLOR = new Color(100, 116, 139, 71);
+    private static final Color BAND_FILL_COLOR = new Color(37, 99, 235, 46);
 
-    private static final Stroke FLOOR_LINE_STROKE = new BasicStroke(0.7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final Color BAND_EDGE_COLOR = new Color(37, 99, 235, 92);
+
+    private static final Stroke BAND_EDGE_STROKE = new BasicStroke(0.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
     private static final Color LEGEND_FILL = new Color(37, 99, 235, 90);
 
@@ -73,6 +83,12 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
     private static final Stroke LEGEND_STROKE = new BasicStroke(0.8f);
 
     private final boolean runtimeMode;
+
+    private final boolean highVolumeDensity;
+
+    private final double[] p25;
+
+    private final double[] p75;
 
     private static final class State extends XYItemRendererState
     {
@@ -84,9 +100,17 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         }
     }
 
-    ModernDensityRenderer(final boolean runtimeMode)
+    ModernDensityRenderer(final boolean runtimeMode, final boolean highVolumeDensity, final double[] p25, final double[] p75)
     {
         this.runtimeMode = runtimeMode;
+        this.highVolumeDensity = highVolumeDensity;
+        this.p25 = p25;
+        this.p75 = p75;
+    }
+
+    boolean isHighVolumeDensity()
+    {
+        return highVolumeDensity;
     }
 
     @Override
@@ -126,10 +150,153 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
 
         final RectangleEdge domainEdge = plot.getDomainAxisEdge();
         final RectangleEdge rangeEdge = plot.getRangeAxisEdge();
+
+        if (!highVolumeDensity)
+        {
+            drawInterquartileBand(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, ts, itemCount);
+            return;
+        }
+
+        drawDensityField(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, ts, itemCount);
+    }
+
+    private void drawInterquartileBand(final Graphics2D g2, final Rectangle2D dataArea, final ValueAxis domainAxis,
+                                       final ValueAxis rangeAxis, final RectangleEdge domainEdge, final RectangleEdge rangeEdge,
+                                       final TimeSeries ts, final int itemCount)
+    {
+        if (p25 == null || p75 == null)
+        {
+            return;
+        }
+
+        final int count = Math.min(itemCount, Math.min(p25.length, p75.length));
+        if (count < 2)
+        {
+            return;
+        }
+
+        final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
+        final double[] xs = new double[count];
+        final double[] yTops = new double[count];
+        final double[] yBots = new double[count];
+        int valid = 0;
+
+        for (int i = 0; i < count; i++)
+        {
+            double lo = Math.min(p25[i], p75[i]);
+            double hi = Math.max(p25[i], p75[i]);
+            if (!Double.isFinite(lo) || !Double.isFinite(hi))
+            {
+                continue;
+            }
+            if (logAxis)
+            {
+                if (lo < MIN_LOG_VALUE)
+                {
+                    lo = MIN_LOG_VALUE;
+                }
+                if (hi < MIN_LOG_VALUE)
+                {
+                    hi = MIN_LOG_VALUE;
+                }
+            }
+
+            final double x = domainAxis.valueToJava2D(ts.getTimePeriod(i).getMiddleMillisecond(), dataArea, domainEdge);
+            final double yTop = rangeAxis.valueToJava2D(hi, dataArea, rangeEdge);
+            final double yBot = rangeAxis.valueToJava2D(lo, dataArea, rangeEdge);
+            if (!Double.isFinite(x) || !Double.isFinite(yTop) || !Double.isFinite(yBot))
+            {
+                continue;
+            }
+
+            xs[valid] = x;
+            yTops[valid] = yTop;
+            yBots[valid] = yBot;
+            valid++;
+        }
+
+        if (valid < 2)
+        {
+            return;
+        }
+
+        final Path2D.Double fillPath = new Path2D.Double();
+        final Path2D.Double upperPath = new Path2D.Double();
+        final Path2D.Double lowerPath = new Path2D.Double();
+
+        fillPath.moveTo(xs[0], yTops[0]);
+        upperPath.moveTo(xs[0], yTops[0]);
+        lowerPath.moveTo(xs[0], yBots[0]);
+        for (int i = 1; i < valid; i++)
+        {
+            fillPath.lineTo(xs[i], yTops[i]);
+            upperPath.lineTo(xs[i], yTops[i]);
+            lowerPath.lineTo(xs[i], yBots[i]);
+        }
+        for (int i = valid - 1; i >= 0; i--)
+        {
+            fillPath.lineTo(xs[i], yBots[i]);
+        }
+        fillPath.closePath();
+
+        final Shape prevClip = g2.getClip();
+        final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        final Composite prevComposite = g2.getComposite();
+        final Stroke prevStroke = g2.getStroke();
+        try
+        {
+            g2.clip(dataArea);
+            g2.setComposite(AlphaComposite.SrcOver);
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            g2.setPaint(BAND_FILL_COLOR);
+            g2.fill(fillPath);
+
+            g2.setPaint(BAND_EDGE_COLOR);
+            g2.setStroke(BAND_EDGE_STROKE);
+            g2.draw(upperPath);
+            g2.draw(lowerPath);
+        }
+        finally
+        {
+            g2.setClip(prevClip);
+            g2.setComposite(prevComposite);
+            g2.setStroke(prevStroke);
+            if (prevAa != null)
+            {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+            }
+        }
+    }
+
+    private void drawDensityField(final Graphics2D g2, final Rectangle2D dataArea, final ValueAxis domainAxis,
+                                  final ValueAxis rangeAxis, final RectangleEdge domainEdge, final RectangleEdge rangeEdge,
+                                  final TimeSeries ts, final int itemCount)
+    {
         final double dataMinX = dataArea.getMinX();
         final double dataW = dataArea.getWidth();
 
-        final int nx = computeColumnCount(ts, domainAxis);
+        long totalSamples = 0L;
+        for (int i = 0; i < itemCount; i++)
+        {
+            final TimeSeriesDataItem dataItem = ts.getDataItem(i);
+            if (dataItem instanceof IntMinMaxTimeSeriesDataItem intItem)
+            {
+                totalSamples += intItem.getMinMaxValue().getValueCount();
+            }
+            else if (dataItem instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+            {
+                totalSamples += doubleItem.getMinMaxValue().getValueCount();
+            }
+            else if (dataItem.getValue() != null)
+            {
+                totalSamples += 1L;
+            }
+        }
+
+        final int bucketBound = computeColumnCount(ts, domainAxis);
+        final int volumeBound = Math.clamp((int) (totalSamples / 200L), 24, MAX_NX);
+        final int nx = Math.max(4, Math.min(bucketBound, volumeBound));
         final float[][] colCounts = new float[nx][NY];
         final long[] colTotals = new long[nx];
 
@@ -167,6 +334,30 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             }
         }
 
+        // Pass 1: vertical [0.22, 0.56, 0.22] smoothing per populated column
+        final double[][] relVert = new double[nx][NY];
+        for (int tx = 0; tx < nx; tx++)
+        {
+            final long colTot = colTotals[tx];
+            if (colTot <= 0L)
+            {
+                continue;
+            }
+
+            final float[] counts = colCounts[tx];
+            for (int yIdx = 0; yIdx < NY; yIdx++)
+            {
+                final double wMid = 0.56;
+                final double wUp = yIdx > 0 ? 0.22 : 0.0;
+                final double wDn = yIdx < NY - 1 ? 0.22 : 0.0;
+                final double sm = (wMid * counts[yIdx] +
+                                   (yIdx > 0 ? wUp * counts[yIdx - 1] : 0.0) +
+                                   (yIdx < NY - 1 ? wDn * counts[yIdx + 1] : 0.0)) / (wMid + wUp + wDn);
+                relVert[tx][yIdx] = sm / colTot;
+            }
+        }
+
+        // Pass 2: horizontal [0.22, 0.56, 0.22] smoothing across populated neighbors + noise-floor subtraction
         final BufferedImage img = new BufferedImage(nx, NY, BufferedImage.TYPE_INT_ARGB);
         boolean hasAnyDensityPixel = false;
         for (int tx = 0; tx < nx; tx++)
@@ -177,18 +368,18 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
                 continue;
             }
 
+            final double wMid = 0.56;
+            final double wLeft = (tx > 0 && colTotals[tx - 1] > 0L) ? 0.22 : 0.0;
+            final double wRight = (tx < nx - 1 && colTotals[tx + 1] > 0L) ? 0.22 : 0.0;
+            final double wSum = wMid + wLeft + wRight;
             final double relFloor = runtimeMode ? Math.max(0.006, 0.85 / colTot) : 0.01;
-            final float[] counts = colCounts[tx];
+
             for (int yIdx = 0; yIdx < NY; yIdx++)
             {
-                final double wMid = 0.56;
-                final double wUp = yIdx > 0 ? 0.22 : 0.0;
-                final double wDn = yIdx < NY - 1 ? 0.22 : 0.0;
-                final double sm = (wMid * counts[yIdx] +
-                                   (yIdx > 0 ? wUp * counts[yIdx - 1] : 0.0) +
-                                   (yIdx < NY - 1 ? wDn * counts[yIdx + 1] : 0.0)) / (wMid + wUp + wDn);
-
-                final double relEff = Math.max(0.0, (sm / colTot) - relFloor);
+                final double relSm = (wMid * relVert[tx][yIdx] +
+                                      (wLeft > 0.0 ? wLeft * relVert[tx - 1][yIdx] : 0.0) +
+                                      (wRight > 0.0 ? wRight * relVert[tx + 1][yIdx] : 0.0)) / wSum;
+                final double relEff = Math.max(0.0, relSm - relFloor);
                 if (relEff <= 0.0)
                 {
                     continue;
@@ -204,32 +395,26 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             }
         }
 
+        if (!hasAnyDensityPixel)
+        {
+            return;
+        }
+
         final Shape prevClip = g2.getClip();
         final Object prevInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
         final Composite prevComposite = g2.getComposite();
-        final Stroke prevStroke = g2.getStroke();
         try
         {
             g2.clip(dataArea);
-
-            if (hasAnyDensityPixel)
-            {
-                g2.setComposite(AlphaComposite.SrcOver);
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(img, (int) Math.floor(dataMinX), (int) Math.floor(dataArea.getMinY()),
-                             (int) Math.ceil(dataW), (int) Math.ceil(dataArea.getHeight()), null);
-            }
-
-            if (runtimeMode && itemCount >= 2 && dataset instanceof MinMaxTimeSeriesCollection mmDataset)
-            {
-                drawFloorEnvelope(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, mmDataset, series, itemCount);
-            }
+            g2.setComposite(AlphaComposite.SrcOver);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(img, (int) Math.floor(dataMinX), (int) Math.floor(dataArea.getMinY()),
+                         (int) Math.ceil(dataW), (int) Math.ceil(dataArea.getHeight()), null);
         }
         finally
         {
             g2.setClip(prevClip);
             g2.setComposite(prevComposite);
-            g2.setStroke(prevStroke);
             if (prevInterp != null)
             {
                 g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, prevInterp);
@@ -269,85 +454,6 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         return Math.clamp((int) Math.round(estBuckets / 12.0), 12, MAX_NX);
     }
 
-    private static void drawFloorEnvelope(final Graphics2D g2, final Rectangle2D dataArea, final ValueAxis domainAxis,
-                                          final ValueAxis rangeAxis, final RectangleEdge domainEdge, final RectangleEdge rangeEdge,
-                                          final MinMaxTimeSeriesCollection dataset, final int series, final int itemCount)
-    {
-        final double[] mins = new double[itemCount];
-        for (int i = 0; i < itemCount; i++)
-        {
-            mins[i] = dataset.getStartYValue(series, i);
-        }
-
-        final double[] minRaw = new double[itemCount];
-        for (int k = 0; k < itemCount; k++)
-        {
-            double loMin = Double.POSITIVE_INFINITY;
-            for (int rLim = 6; rLim <= 28; rLim += 11)
-            {
-                final int loIdx = Math.max(0, k - rLim);
-                final int hiIdx = Math.min(itemCount - 1, k + rLim);
-                for (int d = loIdx; d <= hiIdx; d++)
-                {
-                    if (Double.isFinite(mins[d]) && mins[d] < loMin)
-                    {
-                        loMin = mins[d];
-                    }
-                }
-                if (loMin < Double.POSITIVE_INFINITY)
-                {
-                    break;
-                }
-            }
-            minRaw[k] = loMin < Double.POSITIVE_INFINITY ? loMin : 0.0;
-        }
-
-        final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
-        final Path2D path = new Path2D.Double();
-        boolean started = false;
-
-        for (int m = 0; m < itemCount; m++)
-        {
-            double sum = 0.0;
-            int cnt = 0;
-            for (int d = Math.max(0, m - 2); d <= Math.min(itemCount - 1, m + 2); d++)
-            {
-                sum += minRaw[d];
-                cnt++;
-            }
-            double smoothed = sum / Math.max(1, cnt);
-            double env = Double.isFinite(mins[m]) ? Math.min(smoothed, mins[m]) : smoothed;
-            if (logAxis && env < MIN_LOG_VALUE)
-            {
-                env = MIN_LOG_VALUE;
-            }
-
-            final double x = domainAxis.valueToJava2D(dataset.getXValue(series, m), dataArea, domainEdge);
-            final double y = rangeAxis.valueToJava2D(env, dataArea, rangeEdge);
-            if (!Double.isFinite(x) || !Double.isFinite(y))
-            {
-                continue;
-            }
-
-            if (!started)
-            {
-                path.moveTo(x, y);
-                started = true;
-            }
-            else
-            {
-                path.lineTo(x, y);
-            }
-        }
-
-        if (started)
-        {
-            g2.setPaint(FLOOR_LINE_COLOR);
-            g2.setStroke(FLOOR_LINE_STROKE);
-            g2.draw(path);
-        }
-    }
-
     @Override
     public LegendItem getLegendItem(final int datasetIndex, final int series)
     {
@@ -356,7 +462,8 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             return null;
         }
 
-        final LegendItem item = new LegendItem("Density", null, null, null,
+        final String label = highVolumeDensity ? LEGEND_LABEL_DENSITY : LEGEND_LABEL_IQR;
+        final LegendItem item = new LegendItem(label, null, null, null,
                                                new Rectangle2D.Double(-5.0, -4.0, 10.0, 8.0),
                                                LEGEND_FILL, LEGEND_STROKE, LEGEND_OUTLINE);
         final XYPlot plot = getPlot();

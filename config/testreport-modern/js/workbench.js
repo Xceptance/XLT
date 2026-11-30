@@ -1653,7 +1653,7 @@
         var unit = cfg.sparkUnit !== undefined ? cfg.sparkUnit : (cfg.entityLabel === "Custom Value" ? "" : " ms");
         var pctKey = pickRepresentativePercentile(configuredPcts);
         var pctVal = pctKey ? getItemPercentile(it, pctKey) : undefined;
-        if (it.cph !== undefined) stats.push('<span class="stream-stat-item">1/h: <strong style="color:var(--brand-blue);">' + fmtInt(it.cph) + '</strong></span>');
+        if (it.count !== undefined) stats.push('<span class="stream-stat-item">Total: <strong style="color:var(--brand-blue);">' + fmtInt(it.count) + '</strong></span>');
         if (it.rate !== undefined) stats.push('<span class="stream-stat-item">1/s: <strong>' + fmtDec(it.rate, 2) + '</strong></span>');
         if (it.mean !== undefined) stats.push('<span class="stream-stat-item">Mean: <strong>' + ((cfg.meanDecimals && cfg.meanDecimals > 0) ? fmtDec(it.mean, cfg.meanDecimals) : fmtInt(it.mean)) + unit + '</strong></span>');
         if (pctVal !== undefined) stats.push('<span class="stream-stat-item">P' + escHtml(pctKey) + ': <strong>' + (cfg.percentileDecimals > 0 ? fmtDec(pctVal, cfg.percentileDecimals) : fmtInt(pctVal)) + unit + '</strong></span>');

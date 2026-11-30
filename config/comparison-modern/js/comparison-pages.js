@@ -756,7 +756,7 @@
 
       trafficChart.setOption({
         animationDuration: 180,
-        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
+        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
         tooltip: {
           trigger: "axis",
           backgroundColor: pal.tipBg,
@@ -832,7 +832,7 @@
           type: "text",
           left: "center",
           top: "middle",
-          style: { text: "Select one or more series above to plot", fill: pal.muted, fontSize: 12, fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" }
+          style: { text: "Select one or more series above to plot", fill: pal.muted, fontSize: 12, fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' }
         }]
       }, true);
     }
@@ -858,7 +858,7 @@
 
         codesChart.setOption({
           animationDuration: 180,
-          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
+          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
           tooltip: {
             trigger: "axis",
             axisPointer: { type: "shadow" },
@@ -918,7 +918,7 @@
         });
         codesChart.setOption({
           animationDuration: 180,
-          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
+          textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
           tooltip: {
             trigger: "axis",
             backgroundColor: pal.tipBg,
@@ -977,7 +977,7 @@
 
       codesChart.setOption({
         animationDuration: 180,
-        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
+        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
         tooltip: {
           trigger: "axis",
           axisPointer: { type: "shadow" },
@@ -1071,7 +1071,7 @@
 
       mixChart.setOption({
         animationDuration: 180,
-        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || "Roboto, sans-serif" },
+        textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
         tooltip: {
           trigger: "axis",
           axisPointer: { type: "shadow" },

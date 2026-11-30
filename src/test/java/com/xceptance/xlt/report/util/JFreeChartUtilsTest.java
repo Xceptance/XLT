@@ -15,6 +15,7 @@
  */
 package com.xceptance.xlt.report.util;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.geom.Ellipse2D;
@@ -23,6 +24,7 @@ import java.util.Date;
 
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.LegendItem;
+import org.jfree.chart.LegendItemCollection;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.block.BlockBorder;
 import org.jfree.chart.block.LineBorder;
@@ -503,9 +505,11 @@ public class JFreeChartUtilsTest
 
         Assert.assertFalse(fixture.runtimePlot.isOutlineVisible());
         Assert.assertTrue(fixture.runtimePlot.isDomainGridlinesVisible());
-        Assert.assertEquals(new Color(0xCBD5E1), fixture.runtimePlot.getDomainGridlinePaint());
+        Assert.assertEquals(new Color(0xE2E8F0), fixture.runtimePlot.getDomainGridlinePaint());
         Assert.assertTrue(fixture.runtimePlot.isRangeGridlinesVisible());
-        Assert.assertEquals(new Color(0xCBD5E1), fixture.runtimePlot.getRangeGridlinePaint());
+        Assert.assertEquals(new Color(0xE2E8F0), fixture.runtimePlot.getRangeGridlinePaint());
+        Assert.assertNull("Modern gridlines should be continuous to stay distinct from dots",
+                           ((BasicStroke) fixture.runtimePlot.getRangeGridlineStroke()).getDashArray());
         Assert.assertTrue(fixture.runtimePlot.isRangeZeroBaselineVisible());
         Assert.assertEquals(new Color(0x94A3B8), fixture.runtimePlot.getRangeZeroBaselinePaint());
         Assert.assertEquals(new Color(0x1E293B), fixture.runtimePlot.getRangeAxis().getLabelPaint());
@@ -529,9 +533,17 @@ public class JFreeChartUtilsTest
         Assert.assertTrue(dotLegendItem.getShape() instanceof Ellipse2D);
 
         final ModernDensityRenderer densityRenderer = (ModernDensityRenderer) fixture.runtimePlot.getRenderer(3);
+        Assert.assertFalse("Low-volume sample fixture should use crisp P25–P75 band", densityRenderer.isHighVolumeDensity());
         final LegendItem densityLegendItem = densityRenderer.getLegendItem(3, 0);
         Assert.assertNotNull(densityLegendItem);
-        Assert.assertEquals("Density", densityLegendItem.getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, densityLegendItem.getLabel());
+
+        final LegendItemCollection runtimeLegend = fixture.runtimePlot.getLegendItems();
+        Assert.assertEquals(4, runtimeLegend.getItemCount());
+        Assert.assertEquals("Runtime Average (5%)", runtimeLegend.get(0).getLabel());
+        Assert.assertEquals("P95 (5%)", runtimeLegend.get(1).getLabel());
+        Assert.assertEquals("Outliers", runtimeLegend.get(2).getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, runtimeLegend.get(3).getLabel());
 
         Assert.assertFalse(fixture.histogramPlot.isOutlineVisible());
         Assert.assertFalse(fixture.histogramPlot.isDomainGridlinesVisible());
@@ -543,7 +555,7 @@ public class JFreeChartUtilsTest
         Assert.assertTrue(histRenderer.isDrawBarOutline());
 
         Assert.assertTrue(fixture.errorPlot.isDomainGridlinesVisible());
-        Assert.assertEquals(new Color(0xCBD5E1), fixture.errorPlot.getDomainGridlinePaint());
+        Assert.assertEquals(new Color(0xE2E8F0), fixture.errorPlot.getDomainGridlinePaint());
         Assert.assertEquals(new Color(0xDC2626), fixture.errorPlot.getRenderer(0).getSeriesPaint(0));
         Assert.assertEquals(Color.WHITE.getRGB(), image.getRGB(2, 2));
         // Top-right corner has plain gray (#94A3B8) XLT watermark text on white background (no pill fill)
@@ -676,23 +688,26 @@ public class JFreeChartUtilsTest
         {
             JFreeChartUtils.setModernChartStyle(modern);
 
+            final String expectedMediumFont = modern ? "Roboto Condensed Medium" : "Roboto Medium";
+            final String expectedRegularFont = modern ? "Roboto Condensed" : "Roboto Regular";
+
             final XltChartTheme theme = new XltChartTheme(modern);
-            assertBundledRobotoFont("extraLargeFont", theme.getExtraLargeFont(), "Roboto Medium");
-            assertBundledRobotoFont("largeFont", theme.getLargeFont(), "Roboto Regular");
-            assertBundledRobotoFont("regularFont", theme.getRegularFont(), "Roboto Regular");
-            assertBundledRobotoFont("smallFont", theme.getSmallFont(), "Roboto Regular");
+            assertBundledRobotoFont("extraLargeFont", theme.getExtraLargeFont(), expectedMediumFont);
+            assertBundledRobotoFont("largeFont", theme.getLargeFont(), expectedRegularFont);
+            assertBundledRobotoFont("regularFont", theme.getRegularFont(), expectedRegularFont);
+            assertBundledRobotoFont("smallFont", theme.getSmallFont(), expectedRegularFont);
 
             final CombinedChartFixture fixture = createSampleCombinedChart();
             JFreeChartUtils.renderChart(fixture.chart, 700, 400);
 
-            assertBundledRobotoFont("chart title", fixture.chart.getTitle().getFont(), "Roboto Medium");
-            assertBundledRobotoFont("legend", fixture.chart.getLegend().getItemFont(), "Roboto Regular");
-            assertBundledRobotoFont("outerPlot noDataMessage", fixture.chart.getPlot().getNoDataMessageFont(), "Roboto Regular");
-            assertBundledRobotoFont("runtimePlot noDataMessage", fixture.runtimePlot.getNoDataMessageFont(), "Roboto Regular");
-            assertBundledRobotoFont("runtimePlot range label", fixture.runtimePlot.getRangeAxis().getLabelFont(), "Roboto Regular");
-            assertBundledRobotoFont("runtimePlot range tick", fixture.runtimePlot.getRangeAxis().getTickLabelFont(), "Roboto Regular");
-            assertBundledRobotoFont("errorPlot noDataMessage", fixture.errorPlot.getNoDataMessageFont(), "Roboto Regular");
-            assertBundledRobotoFont("histogramPlot noDataMessage", fixture.histogramPlot.getNoDataMessageFont(), "Roboto Regular");
+            assertBundledRobotoFont("chart title", fixture.chart.getTitle().getFont(), expectedMediumFont);
+            assertBundledRobotoFont("legend", fixture.chart.getLegend().getItemFont(), expectedRegularFont);
+            assertBundledRobotoFont("outerPlot noDataMessage", fixture.chart.getPlot().getNoDataMessageFont(), expectedRegularFont);
+            assertBundledRobotoFont("runtimePlot noDataMessage", fixture.runtimePlot.getNoDataMessageFont(), expectedRegularFont);
+            assertBundledRobotoFont("runtimePlot range label", fixture.runtimePlot.getRangeAxis().getLabelFont(), expectedRegularFont);
+            assertBundledRobotoFont("runtimePlot range tick", fixture.runtimePlot.getRangeAxis().getTickLabelFont(), expectedRegularFont);
+            assertBundledRobotoFont("errorPlot noDataMessage", fixture.errorPlot.getNoDataMessageFont(), expectedRegularFont);
+            assertBundledRobotoFont("histogramPlot noDataMessage", fixture.histogramPlot.getNoDataMessageFont(), expectedRegularFont);
 
             final DefaultCategoryDataset catDataset = new DefaultCategoryDataset();
             catDataset.addValue(120, "Mean", "Run 1");
@@ -702,13 +717,13 @@ public class JFreeChartUtilsTest
             final JFreeChart catChart = JFreeChartUtils.createChart("Trend Chart", catPlot);
             JFreeChartUtils.renderChart(catChart, 600, 300);
 
-            assertBundledRobotoFont("category title", catChart.getTitle().getFont(), "Roboto Medium");
-            assertBundledRobotoFont("category legend", catChart.getLegend().getItemFont(), "Roboto Regular");
-            assertBundledRobotoFont("category noDataMessage", catPlot.getNoDataMessageFont(), "Roboto Regular");
-            assertBundledRobotoFont("category axis label", catAxis.getLabelFont(), "Roboto Regular");
-            assertBundledRobotoFont("category axis tick", catAxis.getTickLabelFont(), "Roboto Regular");
-            assertBundledRobotoFont("category range label", valAxis.getLabelFont(), "Roboto Regular");
-            assertBundledRobotoFont("category range tick", valAxis.getTickLabelFont(), "Roboto Regular");
+            assertBundledRobotoFont("category title", catChart.getTitle().getFont(), expectedMediumFont);
+            assertBundledRobotoFont("category legend", catChart.getLegend().getItemFont(), expectedRegularFont);
+            assertBundledRobotoFont("category noDataMessage", catPlot.getNoDataMessageFont(), expectedRegularFont);
+            assertBundledRobotoFont("category axis label", catAxis.getLabelFont(), expectedRegularFont);
+            assertBundledRobotoFont("category axis tick", catAxis.getTickLabelFont(), expectedRegularFont);
+            assertBundledRobotoFont("category range label", valAxis.getLabelFont(), expectedRegularFont);
+            assertBundledRobotoFont("category range tick", valAxis.getTickLabelFont(), expectedRegularFont);
         }
     }
 
@@ -829,7 +844,82 @@ public class JFreeChartUtilsTest
         Assert.assertTrue(plot.getRenderer(2) instanceof ModernOutliersRenderer);
         Assert.assertEquals("Min/Max", plot.getRenderer(2).getLegendItem(2, 0).getLabel());
         Assert.assertTrue(plot.getRenderer(3) instanceof ModernDensityRenderer);
-        Assert.assertEquals("Density", plot.getRenderer(3).getLegendItem(3, 0).getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, plot.getRenderer(3).getLegendItem(3, 0).getLabel());
+
+        final LegendItemCollection legend = plot.getLegendItems();
+        Assert.assertEquals(3, legend.getItemCount());
+        Assert.assertEquals("Min/Max", legend.get(1).getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, legend.get(2).getLabel());
+    }
+
+    /**
+     * Verifies that modern core rendering adapts by sample volume (crisp {@code P25–P75} band for lower-volume series,
+     * smooth 2D {@code Density} field for high-volume series) and flags genuine low outliers via Tukey's lower fence
+     * without flagging normal floor buckets.
+     */
+    @Test
+    public void testModernAdaptiveDensitySwitchesBySampleVolumeAndFlagsLowOutliers()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(5);
+
+        // 1) Lower-volume runtime series (~800 samples across 80 buckets, cluster 350–450 ms, plus one 140 ms low outlier)
+        final IntMinMaxValueSet lowVolSet = new IntMinMaxValueSet(100);
+        for (int i = 0; i < 80; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int k = 0; k < 10; k++)
+            {
+                lowVolSet.addOrUpdateValue(t, 350 + k * 10);
+            }
+            if (i == 40)
+            {
+                lowVolSet.addOrUpdateValue(t, 140);
+            }
+            if (i == 60)
+            {
+                lowVolSet.addOrUpdateValue(t, 1500);
+            }
+        }
+        final TimeSeries lowSeries = JFreeChartUtils.toMinMaxTimeSeries(lowVolSet, "Runtime");
+        final TimeSeries lowAvg = JFreeChartUtils.createChartMovingAverageTimeSeries(lowSeries, maConfig);
+        final XYPlot lowPlot = JFreeChartUtils.createLinePlot(lowSeries, lowAvg, maConfig,
+                                                              JFreeChartUtils.createTimeAxis(100_000L, 180_000L), "Runtime [ms]", true,
+                                                              true, ChartScale.LINEAR, -1);
+
+        final ModernDensityRenderer lowDensity = (ModernDensityRenderer) lowPlot.getRenderer(3);
+        Assert.assertFalse("Low-volume series should render crisp P25–P75 band", lowDensity.isHighVolumeDensity());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, lowPlot.getLegendItems().get(3).getLabel());
+
+        final ModernOutliersRenderer lowOutliers = (ModernOutliersRenderer) lowPlot.getRenderer(2);
+        Assert.assertTrue("Genuine fast anomaly (140 ms) should fall below Tukey lower fence",
+                          140.0 < lowOutliers.getLowerThresholds()[40]);
+        Assert.assertFalse("Normal minimum (350 ms) should not trigger false bottom outlier",
+                           350.0 < lowOutliers.getLowerThresholds()[20]);
+        Assert.assertTrue("High spike (1500 ms) should exceed P95 threshold",
+                          1500.0 > lowOutliers.getUpperThresholds()[60]);
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Low Vol", lowPlot), 900, 300).getWidth());
+
+        // 2) High-volume runtime series (12,000 samples across 100 buckets -> 120 samples/bucket -> 2D Density)
+        final IntMinMaxValueSet highVolSet = new IntMinMaxValueSet(100);
+        for (int i = 0; i < 100; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int k = 0; k < 120; k++)
+            {
+                highVolSet.addOrUpdateValue(t, 200 + (k % 20) * 15);
+            }
+        }
+        final TimeSeries highSeries = JFreeChartUtils.toMinMaxTimeSeries(highVolSet, "Runtime");
+        final TimeSeries highAvg = JFreeChartUtils.createChartMovingAverageTimeSeries(highSeries, maConfig);
+        final XYPlot highPlot = JFreeChartUtils.createLinePlot(highSeries, highAvg, maConfig,
+                                                               JFreeChartUtils.createTimeAxis(100_000L, 200_000L), "Runtime [ms]", true,
+                                                               true, ChartScale.LINEAR, -1);
+
+        final ModernDensityRenderer highDensity = (ModernDensityRenderer) highPlot.getRenderer(3);
+        Assert.assertTrue("High-volume series should render smooth 2D Density", highDensity.isHighVolumeDensity());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_DENSITY, highPlot.getLegendItems().get(3).getLabel());
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("High Vol", highPlot), 900, 300).getWidth());
     }
 
     /**
@@ -927,6 +1017,7 @@ public class JFreeChartUtilsTest
         final XYIntervalSeriesCollection classicDs = (XYIntervalSeriesCollection) classicHistPlot.getDataset();
         Assert.assertEquals(1.0, classicDs.getEndXValue(0, 0), 0.001);
         Assert.assertEquals(100.0, classicDs.getEndXValue(0, 1), 0.001);
+        Assert.assertEquals(1, classicHistPlot.getLegendItems().getItemCount());
 
         JFreeChartUtils.setModernChartStyle(true);
         final XYPlot modernHistPlot = JFreeChartUtils.createHistogramPlot(rawHist, new Range(0.0, 100.0), ChartScale.LINEAR, -1);
@@ -935,6 +1026,8 @@ public class JFreeChartUtilsTest
         Assert.assertEquals(1.0, modernDs.getEndXValue(0, 0), 0.001);
         Assert.assertEquals(10.0, modernDs.getEndXValue(0, 1), 0.001);
         Assert.assertTrue(modernHistPlot.getRenderer(0) instanceof ModernHistogramBarRenderer);
+        Assert.assertEquals("Modern marginal side histogram should be omitted from legend",
+                            0, modernHistPlot.getLegendItems().getItemCount());
 
         // Request interval histogram chart via createBarPlot keeps ModernThinBarRenderer's interval delegation working
         final XYIntervalSeriesCollection reqHistDs = new XYIntervalSeriesCollection();

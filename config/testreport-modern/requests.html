@@ -398,13 +398,12 @@
           { key: "bandwidth", label: "Bandwidth", columns: reqBandwidthColumns, defaultSort: { key: "name", dir: "ascending" } }
         ],
         renderWbKpis: function (item, escFn, fInt, fDec) {
-          var distinctStr = item.distinctUrls ? (' • Distinct: ' + fInt(item.distinctUrls) + ' URLs') : '';
           var pKey = wb.pickRepresentativePercentile(pcts);
           var pVal = pKey ? wb.getItemPercentile(item, pKey) : undefined;
           return (
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Hourly Hits</span><span class="wb-kpi-val">' + fInt(item.cph) + ' /h' + distinctStr + '</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Total</span><span class="wb-kpi-val">' + fInt(item.count) + '</span></div>' +
             '<div class="wb-kpi-item"><span class="wb-kpi-label">Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean Latency</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
             (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + '</span><span class="wb-kpi-val">' + fInt(pVal) + ' ms</span></div>' : '') +
             (item.ttfb !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">TTFB / Receive</span><span class="wb-kpi-val">' + fInt(item.ttfb || 0) + ' / ' + fInt(item.recv || 0) + ' ms</span></div>' : '')
           );

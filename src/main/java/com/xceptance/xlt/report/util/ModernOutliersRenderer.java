@@ -17,6 +17,7 @@ package com.xceptance.xlt.report.util;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Rectangle2D;
@@ -36,36 +37,53 @@ import org.jfree.data.xy.IntervalXYDataset;
 import org.jfree.data.xy.XYDataset;
 
 /**
- * Renders light, needle-free extreme dots in modern charts:
+ * Renders crisp, needle-free extreme dots in modern charts:
  * <ul>
- * <li>On runtime plots: draws a light cool-slate dot ONLY for buckets whose exact maximum exceeds the active moving
- * percentile threshold (eliminating any sub-percentile scatter band and vertical needles).</li>
- * <li>On non-runtime density plots (e.g. Concurrent Users, Requests/s, Bytes/s): draws light cool-slate min and max
- * boundary dots without vertical stems.</li>
+ * <li>On runtime plots: draws a slate circle for buckets whose exact maximum exceeds the active moving percentile
+ * threshold, and for buckets whose exact minimum drops below Tukey's lower fence (genuine fast outliers without false
+ * bottom stubble).</li>
+ * <li>On non-runtime plots (e.g. Concurrent Users, Requests/s, Bytes/s): draws slate min and max boundary dots without
+ * vertical stems.</li>
  * </ul>
  */
 final class ModernOutliersRenderer extends AbstractXYItemRenderer
 {
     private static final long serialVersionUID = 1L;
 
-    static final Color OUTLIER_DOT_COLOR = new Color(100, 116, 139, 97);
+    static final Color OUTLIER_DOT_COLOR = new Color(51, 65, 85, 176);
 
-    private static final Color LEGEND_DOT_COLOR = new Color(100, 116, 139, 190);
+    private static final Color NON_RUNTIME_DOT_COLOR = new Color(51, 65, 85, 152);
+
+    private static final Color LEGEND_DOT_COLOR = new Color(51, 65, 85, 225);
 
     private static final double MIN_LOG_VALUE = 1.0e-8;
 
     private final boolean runtimeMode;
 
-    private final double[] thresholds;
+    private final double[] upperThresholds;
+
+    private final double[] lowerThresholds;
 
     private final String legendLabel;
 
-    ModernOutliersRenderer(final boolean runtimeMode, final double[] thresholds, final String legendLabel)
+    ModernOutliersRenderer(final boolean runtimeMode, final double[] upperThresholds, final double[] lowerThresholds,
+                           final String legendLabel)
     {
         this.runtimeMode = runtimeMode;
-        this.thresholds = thresholds;
+        this.upperThresholds = upperThresholds;
+        this.lowerThresholds = lowerThresholds;
         this.legendLabel = legendLabel;
-        setSeriesPaint(0, OUTLIER_DOT_COLOR);
+        setSeriesPaint(0, runtimeMode ? OUTLIER_DOT_COLOR : NON_RUNTIME_DOT_COLOR);
+    }
+
+    double[] getUpperThresholds()
+    {
+        return upperThresholds;
+    }
+
+    double[] getLowerThresholds()
+    {
+        return lowerThresholds;
     }
 
     @Override
@@ -86,12 +104,23 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
             return;
         }
 
+        final double yMin = (dataset instanceof IntervalXYDataset intervalDs) ? intervalDs.getStartYValue(series, item) : Double.NaN;
+
+        final boolean drawMax;
+        final boolean drawMin;
         if (runtimeMode)
         {
-            if (thresholds == null || item >= thresholds.length || !(yMax > thresholds[item]))
+            drawMax = upperThresholds != null && item < upperThresholds.length && yMax > upperThresholds[item];
+            drawMin = lowerThresholds != null && item < lowerThresholds.length && Double.isFinite(yMin) && yMin < lowerThresholds[item];
+            if (!drawMax && !drawMin)
             {
                 return;
             }
+        }
+        else
+        {
+            drawMax = true;
+            drawMin = Double.isFinite(yMin);
         }
 
         final RectangleEdge domainEdge = plot.getDomainAxisEdge();
@@ -104,31 +133,48 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
             return;
         }
 
-        final double clampedMax = (logAxis && yMax < MIN_LOG_VALUE) ? MIN_LOG_VALUE : yMax;
-        final double cyMax = rangeAxis.valueToJava2D(clampedMax, dataArea, rangeEdge);
-
-        final double dotSize = runtimeMode ? 1.75 : 1.65;
+        final double dotSize = runtimeMode ? 2.25 : 2.0;
         final double half = dotSize / 2.0;
 
-        g2.setPaint(getItemPaint(series, item));
-
-        if (Double.isFinite(cyMax) && cyMax >= dataArea.getMinY() && cyMax <= dataArea.getMaxY())
+        final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        final Object prevStrokeCtrl = g2.getRenderingHint(RenderingHints.KEY_STROKE_CONTROL);
+        try
         {
-            g2.fill(new Rectangle2D.Double(cx - half, cyMax - half, dotSize, dotSize));
-        }
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g2.setPaint(getItemPaint(series, item));
 
-        if (!runtimeMode && dataset instanceof IntervalXYDataset intervalDs)
-        {
-            final double yMin = intervalDs.getStartYValue(series, item);
-            if (Double.isFinite(yMin))
+            double cyMax = Double.NaN;
+            if (drawMax)
+            {
+                final double clampedMax = (logAxis && yMax < MIN_LOG_VALUE) ? MIN_LOG_VALUE : yMax;
+                cyMax = rangeAxis.valueToJava2D(clampedMax, dataArea, rangeEdge);
+                if (Double.isFinite(cyMax) && cyMax >= dataArea.getMinY() && cyMax <= dataArea.getMaxY())
+                {
+                    g2.fill(new Ellipse2D.Double(cx - half, cyMax - half, dotSize, dotSize));
+                }
+            }
+
+            if (drawMin)
             {
                 final double clampedMin = (logAxis && yMin < MIN_LOG_VALUE) ? MIN_LOG_VALUE : yMin;
                 final double cyMin = rangeAxis.valueToJava2D(clampedMin, dataArea, rangeEdge);
                 if (Double.isFinite(cyMin) && cyMin >= dataArea.getMinY() && cyMin <= dataArea.getMaxY() &&
-                    Math.abs(cyMin - cyMax) > 1.0)
+                    (!drawMax || !Double.isFinite(cyMax) || Math.abs(cyMin - cyMax) > 1.0))
                 {
-                    g2.fill(new Rectangle2D.Double(cx - half, cyMin - half, dotSize, dotSize));
+                    g2.fill(new Ellipse2D.Double(cx - half, cyMin - half, dotSize, dotSize));
                 }
+            }
+        }
+        finally
+        {
+            if (prevAa != null)
+            {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+            }
+            if (prevStrokeCtrl != null)
+            {
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, prevStrokeCtrl);
             }
         }
     }
@@ -141,7 +187,7 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
             return null;
         }
 
-        final Shape circle = new Ellipse2D.Double(-2.2, -2.2, 4.4, 4.4);
+        final Shape circle = new Ellipse2D.Double(-2.5, -2.5, 5.0, 5.0);
         final LegendItem item = new LegendItem(legendLabel, null, null, null, circle, LEGEND_DOT_COLOR);
         final XYPlot plot = getPlot();
         if (plot != null)

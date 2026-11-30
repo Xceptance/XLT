@@ -39,8 +39,8 @@ import com.xceptance.xlt.report.ReportGeneratorConfiguration;
 import com.xceptance.xlt.report.util.JFreeChartUtils;
 
 /**
- * Verifies subplot collapsing and zero-error handling in {@link ActionDataProcessor} and
- * {@link TransactionDataProcessor} when modern chart styling is active while classic mode preserves all subplots.
+ * Verifies consistent error and event subplot layout in {@link ActionDataProcessor} and
+ * {@link TransactionDataProcessor} across both modern and classic chart styles, including when counts are zero.
  */
 public class ModernTimerChartTest
 {
@@ -60,7 +60,7 @@ public class ModernTimerChartTest
     }
 
     @Test
-    public void actionZeroErrorSubplotCollapsedInModernModeOnly() throws IOException
+    public void actionErrorSubplotAlwaysPresentInClassicAndModernMode() throws IOException
     {
         final ReportGeneratorConfiguration config = createConfig();
         final ActionsReportProvider provider = new ActionsReportProvider();
@@ -90,18 +90,18 @@ public class ModernTimerChartTest
                                                                                    classicErrSeries, -1);
         assertSubplotCounts(classicChart, 2, 2);
 
-        // Modern mode collapses the empty Errors subplot (left: Runtime, right: Distribution)
+        // Modern mode also keeps the Errors subplot when there are zero errors for visual consistency
         JFreeChartUtils.setModernChartStyle(true);
         final TimeSeries modernErrSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(processor.getErrorsPerSecondValueSet(),
                                                                                         config.getChartWidth(), START_TIME, END_TIME,
                                                                                         "Errors");
         final JFreeChart modernZeroErrChart = processor.createResponseTimeAndErrorsChart("HomePage", runtimeSeries, avgSeries, histSeries,
                                                                                          modernErrSeries, -1);
-        assertSubplotCounts(modernZeroErrChart, 1, 1);
+        assertSubplotCounts(modernZeroErrChart, 2, 2);
         JFreeChartUtils.saveChart(modernZeroErrChart, "HomePage_ZeroErr", config.getChartDirectory(), 900, 300);
         Assert.assertTrue(new File(config.getChartDirectory(), "HomePage_ZeroErr.webp").isFile());
 
-        // Adding a failure restores the error subplot in modern mode
+        // Adding a failure keeps the same 2-subplot structure
         final TimeSeries nonEmptyErrors = new TimeSeries("Errors/s");
         nonEmptyErrors.add(new Second(new Date(START_TIME + 30_000L)), 2);
         final JFreeChart modernWithErrChart = processor.createResponseTimeAndErrorsChart("HomePage", runtimeSeries, avgSeries, histSeries,
@@ -110,7 +110,7 @@ public class ModernTimerChartTest
     }
 
     @Test
-    public void transactionZeroErrorAndEventSubplotsCollapsedInModernModeOnly() throws IOException
+    public void transactionErrorAndEventSubplotsAlwaysPresentInClassicAndModernMode() throws IOException
     {
         final ReportGeneratorConfiguration config = createConfig();
         final TransactionsReportProvider provider = new TransactionsReportProvider();
@@ -137,14 +137,14 @@ public class ModernTimerChartTest
                                                                                    new TimeSeries("Errors/s"), -1);
         assertSubplotCounts(classicChart, 4, 4);
 
-        // Modern mode with 0 errors and 0 events collapses down to 1 (Runtime + Distribution)
+        // Modern mode with 0 errors and 0 events keeps all 4 subplots for consistent chart layout
         JFreeChartUtils.setModernChartStyle(true);
         final JFreeChart modernCleanChart = processor.createResponseTimeAndErrorsChart("TOrder", runtimeSeries, avgSeries, histSeries,
                                                                                        new TimeSeries("Errors/s"), -1);
-        assertSubplotCounts(modernCleanChart, 1, 1);
+        assertSubplotCounts(modernCleanChart, 4, 4);
         JFreeChartUtils.saveChart(modernCleanChart, "TOrder_Clean", config.getChartDirectory(), 900, 450);
 
-        // With errors present (>0) and 0 events: 3 subplots (Runtime, Errors, Errors [%])
+        // With errors present (>0) and 0 events: still 4 subplots
         final TransactionData failedTxn = new TransactionData("TOrder");
         failedTxn.setTime(START_TIME + 45_000L);
         failedTxn.setRunTime(400);
@@ -155,10 +155,10 @@ public class ModernTimerChartTest
         nonEmptyErrors.add(new Second(new Date(START_TIME + 45_000L)), 1);
         final JFreeChart modernErrOnlyChart = processor.createResponseTimeAndErrorsChart("TOrder", runtimeSeries, avgSeries, histSeries,
                                                                                          nonEmptyErrors, -1);
-        assertSubplotCounts(modernErrOnlyChart, 3, 3);
+        assertSubplotCounts(modernErrOnlyChart, 4, 4);
         JFreeChartUtils.saveChart(modernErrOnlyChart, "TOrder_ErrOnly", config.getChartDirectory(), 900, 450);
 
-        // Adding an event restores Events too (all 4 subplots)
+        // Adding an event keeps all 4 subplots
         final EventData ev = new EventData("SlowCheckout");
         ev.setTime(START_TIME + 60_000L);
         ev.setTestCaseName("TOrder");

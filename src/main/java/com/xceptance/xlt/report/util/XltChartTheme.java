@@ -81,6 +81,14 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final Font FONT_SMALL;
 
+    private static final Font MODERN_FONT_EXTRA_LARGE;
+
+    private static final Font MODERN_FONT_LARGE;
+
+    private static final Font MODERN_FONT_REGULAR;
+
+    private static final Font MODERN_FONT_SMALL;
+
     private static final LineBorder LEGEND_BORDER = new LineBorder(_DEFAULT_OUTLINE_PAINT, _DEFAULT_OUTLINE_STROKE,
                                                                    new RectangleInsets(1, 1, 1, 1));
 
@@ -109,15 +117,11 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final Color MODERN_TICK_LABEL_PAINT = new Color(0x334155);
 
-    private static final Color MODERN_GRID_LINE_PAINT = new Color(0xCBD5E1);
+    private static final Color MODERN_GRID_LINE_PAINT = new Color(0xE2E8F0);
 
     private static final Color MODERN_BASELINE_PAINT = new Color(0x94A3B8);
 
-    private static final Stroke MODERN_GRID_LINE_STROKE = new BasicStroke(1.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10.0f,
-                                                                         new float[]
-                                                                             {
-                                                                                 3.0f, 3.0f
-                                                                             }, 0.0f);
+    private static final Stroke MODERN_GRID_LINE_STROKE = new BasicStroke(0.75f);
 
     private static final Stroke MODERN_BASELINE_STROKE = new BasicStroke(1.0f);
 
@@ -132,7 +136,7 @@ public class XltChartTheme extends StandardChartTheme
     // Modern data series palette
     private static final Color MODERN_COLOR_MOVING_AVERAGE = new Color(0x1D4ED8);
 
-    private static final Color MODERN_COLOR_DOTS = new Color(168, 168, 168, 190);
+    private static final Color MODERN_COLOR_DOTS = new Color(51, 65, 85, 176);
 
     private static final Color MODERN_COLOR_LINE = new Color(0x64748B);
 
@@ -158,7 +162,7 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final Stroke MODERN_HISTOGRAM_OUTLINE_STROKE = new BasicStroke(0.75f);
 
-    private static final Stroke MODERN_MOVING_AVERAGE_STROKE = new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final Stroke MODERN_MOVING_AVERAGE_STROKE = new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
     private static final Stroke MODERN_ERROR_LINE_STROKE = new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
@@ -199,11 +203,41 @@ public class XltChartTheme extends StandardChartTheme
             smallFont = new Font("SansSerif", Font.PLAIN, 10);
         }
 
-        // initialize font constants
+        // initialize classic font constants
         FONT_EXTRA_LARGE = extraLargeFont;
         FONT_LARGE = largeFont;
         FONT_REGULAR = regularFont;
         FONT_SMALL = smallFont;
+
+        Font modernExtraLargeFont;
+        Font modernLargeFont;
+        Font modernRegularFont;
+        Font modernSmallFont;
+
+        try
+        {
+            final Font modernBoldFont = loadFont("RobotoCondensed-Medium.ttf");
+            final Font modernPlainFont = loadFont("RobotoCondensed-Regular.ttf");
+
+            modernExtraLargeFont = modernBoldFont.deriveFont(13.5f);
+            modernLargeFont = modernPlainFont.deriveFont(12f);
+            modernRegularFont = modernPlainFont.deriveFont(12f);
+            modernSmallFont = modernPlainFont.deriveFont(10.5f);
+        }
+        catch (final Exception e)
+        {
+            LOG.error("Failed to load modern condensed chart text font", e);
+
+            modernExtraLargeFont = new Font("SansSerif", Font.BOLD, 12);
+            modernLargeFont = new Font("SansSerif", Font.PLAIN, 12);
+            modernRegularFont = new Font("SansSerif", Font.PLAIN, 12);
+            modernSmallFont = new Font("SansSerif", Font.PLAIN, 10);
+        }
+
+        MODERN_FONT_EXTRA_LARGE = modernExtraLargeFont;
+        MODERN_FONT_LARGE = modernLargeFont;
+        MODERN_FONT_REGULAR = modernRegularFont;
+        MODERN_FONT_SMALL = modernSmallFont;
     }
 
     /**
@@ -286,10 +320,10 @@ public class XltChartTheme extends StandardChartTheme
         this.modern = modern;
 
         // text settings
-        setExtraLargeFont(FONT_EXTRA_LARGE);
-        setLargeFont(FONT_LARGE);
-        setRegularFont(FONT_REGULAR);
-        setSmallFont(FONT_SMALL);
+        setExtraLargeFont(modern ? MODERN_FONT_EXTRA_LARGE : FONT_EXTRA_LARGE);
+        setLargeFont(modern ? MODERN_FONT_LARGE : FONT_LARGE);
+        setRegularFont(modern ? MODERN_FONT_REGULAR : FONT_REGULAR);
+        setSmallFont(modern ? MODERN_FONT_SMALL : FONT_SMALL);
 
         if (modern)
         {
@@ -615,7 +649,7 @@ public class XltChartTheme extends StandardChartTheme
 
         super.applyToValueAxis(axis);
 
-        axis.setTickLabelFont(FONT_SMALL);
+        axis.setTickLabelFont(getSmallFont());
 
         if (modern)
         {

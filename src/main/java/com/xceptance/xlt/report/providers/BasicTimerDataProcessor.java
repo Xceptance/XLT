@@ -293,7 +293,6 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
     {
         final ChartScale chartScale = ((ReportGeneratorConfiguration) getConfiguration()).getChartScale();
         final boolean modern = JFreeChartUtils.isModernChartStyle();
-        final boolean showErrorPlot = !modern || JFreeChartUtils.hasPositiveValues(errorsSeries);
         Range responseTimeRange = null;
 
         // create outer combined plot
@@ -315,20 +314,17 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
             leftCombinedPlot.add(responseTimePlot, 3);
 
-            // add error plot (collapsed in modern mode when there are zero errors)
-            if (showErrorPlot)
+            // always include the error plot so all timer charts share a consistent layout
+            final String errorAxisTitle = modern ? String.valueOf(errorsSeries.getKey()) : "Errors";
+            final XYPlot errorPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorsSeries), null, errorAxisTitle,
+                                                                   JFreeChartUtils.COLOR_ERROR);
+            if (modern && !(this instanceof TransactionDataProcessor))
             {
-                final String errorAxisTitle = modern ? String.valueOf(errorsSeries.getKey()) : "Errors";
-                final XYPlot errorPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorsSeries), null, errorAxisTitle,
-                                                                       JFreeChartUtils.COLOR_ERROR);
-                if (modern && !(this instanceof TransactionDataProcessor))
-                {
-                    JFreeChartUtils.addErrorRatePerMinuteOverlay(errorPlot, errorsPerSecondValueSet, minMaxValueSetSize, getStartTime(),
-                                                                 getEndTime(), getCommonMovingAverageConfig(), false);
-                }
-
-                leftCombinedPlot.add(errorPlot, 1);
+                JFreeChartUtils.addErrorRatePerMinuteOverlay(errorPlot, errorsPerSecondValueSet, minMaxValueSetSize, getStartTime(),
+                                                             getEndTime(), getCommonMovingAverageConfig(), false);
             }
+
+            leftCombinedPlot.add(errorPlot, 1);
 
             // remember response time range as we need it for the histogram as well
             responseTimeRange = responseTimePlot.getRangeAxis().getRange();
@@ -350,22 +346,13 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
             rightCombinedPlot.add(histogramPlot, 3);
 
             // add spacer plot matching the error subplot
-            if (showErrorPlot)
-            {
-                final XYPlot spacerPlot = JFreeChartUtils.createSpacerPlot();
+            final XYPlot spacerPlot = JFreeChartUtils.createSpacerPlot();
 
-                rightCombinedPlot.add(spacerPlot, 1);
-            }
+            rightCombinedPlot.add(spacerPlot, 1);
         }
 
         // finally create the chart
-        final JFreeChart jfreechart = JFreeChartUtils.createChart(chartTitle, outerCombinedPlot);
-        if (!showErrorPlot && modern && !(this instanceof TransactionDataProcessor))
-        {
-            JFreeChartUtils.markZeroErrorsBadge(jfreechart);
-        }
-
-        return jfreechart;
+        return JFreeChartUtils.createChart(chartTitle, outerCombinedPlot);
     }
 
     /**

@@ -761,6 +761,7 @@ public final class JFreeChartUtils
         if (modern)
         {
             barRenderer.setSeriesPaint(0, COLOR_HISTOGRAM);
+            barRenderer.setSeriesVisibleInLegend(0, false);
         }
         barRenderer.setUseYInterval(true);
 
@@ -967,7 +968,7 @@ public final class JFreeChartUtils
             if (movingAverageSeries != null)
             {
                 final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
-                movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
                 plot.setRenderer(nextSlot, movingAverageLineRenderer);
                 plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
@@ -976,12 +977,11 @@ public final class JFreeChartUtils
 
             final MovingAverageConfiguration effectiveMaConfig = (movingAverageConfig != null) ? movingAverageConfig
                                                                                                : inferMovingAverageConfig(movingAverageSeries);
-            final MinMaxTimeSeriesCollection mmCollection = new MinMaxTimeSeriesCollection(series);
 
             if (isRuntimePlot)
             {
                 final double activePct = modernRuntimePercentile;
-                final MovingPercentileResult pctResult = computeMovingPercentile(series, effectiveMaConfig, activePct);
+                final MovingPercentileResult pctResult = computeMovingPercentile(series, effectiveMaConfig, activePct, activePct > 0.0);
 
                 // Configurable moving percentile curve (e.g. P95 or P99), or omitted if disabled
                 if (pctResult.percentileSeries != null)
@@ -1005,15 +1005,17 @@ public final class JFreeChartUtils
                     nextSlot++;
                 }
 
-                // Light, needle-free extreme outliers strictly above percentile threshold
+                // Crisp, needle-free high (> percentile) and genuine low outliers (separate dataset instances so
+                // XYPlot.getLegendItems resolves each slot's own renderer)
                 final String outlierLabel = (activePct > 0.0) ? "Outliers" : "Outliers (>P95)";
-                plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.outlierThresholds, outlierLabel));
-                plot.setDataset(nextSlot, mmCollection);
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.upperThresholds, pctResult.lowerThresholds,
+                                                                      outlierLabel));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
                 nextSlot++;
 
-                // Noise-floored 2D sample density field + subtle Min floor (drawn first at bottom)
-                plot.setRenderer(nextSlot, new ModernDensityRenderer(true));
-                plot.setDataset(nextSlot, mmCollection);
+                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
+                plot.setRenderer(nextSlot, new ModernDensityRenderer(true, pctResult.highVolumeDensity, pctResult.p25, pctResult.p75));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
             }
             else
             {
@@ -1022,14 +1024,17 @@ public final class JFreeChartUtils
                     nextSlot = 2;
                 }
 
-                // Needle-free light Min/Max boundary dots
-                plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, "Min/Max"));
-                plot.setDataset(nextSlot, mmCollection);
+                final MovingPercentileResult bandResult = computeMovingPercentile(series, effectiveMaConfig, 0.0, false);
+
+                // Needle-free Min/Max boundary dots
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, null, "Min/Max"));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
                 nextSlot++;
 
-                // Noise-floored 2D sample density field
-                plot.setRenderer(nextSlot, new ModernDensityRenderer(false));
-                plot.setDataset(nextSlot, mmCollection);
+                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
+                plot.setRenderer(nextSlot,
+                                 new ModernDensityRenderer(false, bandResult.highVolumeDensity, bandResult.p25, bandResult.p75));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
             }
         }
         else
@@ -1367,43 +1372,87 @@ public final class JFreeChartUtils
         return MovingAverageConfiguration.createPercentageConfig(5);
     }
 
+    static final long MIN_DENSITY_TOTAL_SAMPLES = 10_000L;
+
+    static final double MIN_DENSITY_AVG_SAMPLES_PER_BUCKET = 15.0;
+
     private static final class MovingPercentileResult
     {
         private final TimeSeries percentileSeries;
 
-        private final double[] outlierThresholds;
+        private final double[] upperThresholds;
 
-        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] outlierThresholds)
+        private final double[] lowerThresholds;
+
+        private final double[] p25;
+
+        private final double[] p75;
+
+        private final boolean highVolumeDensity;
+
+        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] upperThresholds, final double[] lowerThresholds,
+                                       final double[] p25, final double[] p75, final boolean highVolumeDensity)
         {
             this.percentileSeries = percentileSeries;
-            this.outlierThresholds = outlierThresholds;
+            this.upperThresholds = upperThresholds;
+            this.lowerThresholds = lowerThresholds;
+            this.p25 = p25;
+            this.p75 = p75;
+            this.highVolumeDensity = highVolumeDensity;
         }
     }
 
     private static MovingPercentileResult computeMovingPercentile(final TimeSeries series, final MovingAverageConfiguration config,
-                                                                final double configuredPercentile)
+                                                                  final double configuredPercentile, final boolean emitSeries)
     {
         final int n = series.getItemCount();
-        final double[] thresholds = new double[n];
-        final boolean emitSeries = configuredPercentile > 0.0;
-        final double effectivePct = emitSeries ? configuredPercentile : DEFAULT_MODERN_RUNTIME_PERCENTILE;
+        final double[] upperThresholds = new double[n];
+        final double[] lowerThresholds = new double[n];
+        final double[] p25 = new double[n];
+        final double[] p75 = new double[n];
+        Arrays.fill(lowerThresholds, java.lang.Double.NEGATIVE_INFINITY);
+
+        final double effectivePct = (configuredPercentile > 0.0) ? configuredPercentile : DEFAULT_MODERN_RUNTIME_PERCENTILE;
         final String pctLabel = "P" + ReportUtils.formatValue(effectivePct) + " (" + config.getName() + ")";
         final TimeSeries pctSeries = emitSeries ? new TimeSeries(pctLabel) : null;
 
         if (n == 0)
         {
-            return new MovingPercentileResult(pctSeries, thresholds);
+            return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, false);
         }
 
         final long[] times = new long[n];
+        long totalSamples = 0L;
+        int populatedBuckets = 0;
+        boolean hasDoubleMinMax = false;
         for (int i = 0; i < n; i++)
         {
-            times[i] = series.getTimePeriod(i).getFirstMillisecond();
+            final TimeSeriesDataItem item = series.getDataItem(i);
+            times[i] = item.getPeriod().getFirstMillisecond();
+            final long vc = extractSampleCount(item);
+            if (vc > 0L)
+            {
+                totalSamples += vc;
+                populatedBuckets++;
+            }
+            if (item instanceof DoubleMinMaxTimeSeriesDataItem)
+            {
+                hasDoubleMinMax = true;
+            }
         }
+
+        final boolean highVolumeDensity = populatedBuckets > 0 && totalSamples >= MIN_DENSITY_TOTAL_SAMPLES &&
+                                          ((double) totalSamples / populatedBuckets) >= MIN_DENSITY_AVG_SAMPLES_PER_BUCKET;
 
         final long halfWindowMs = computeHalfWindowMs(times, config);
         final long minT = times[0];
         final long maxT = times[n - 1];
+
+        if (hasDoubleMinMax)
+        {
+            computeDoubleSeriesBand(series, times, halfWindowMs, minT, maxT, p25, p75);
+            return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
+        }
 
         final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
         long totalCount = 0L;
@@ -1430,8 +1479,25 @@ public final class JFreeChartUtils
 
             final TimeSeriesDataItem item = series.getDataItem(i);
             final double fallback = extractBucketMax(item);
+            final double fallbackMid = item.getValue() != null ? item.getValue().doubleValue() : fallback;
+            final double q25 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.25, fallbackMid);
+            final double q75 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.75, fallbackMid);
             final double pctVal = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, effectivePct / 100.0, fallback);
-            thresholds[i] = (totalCount <= 1L) ? fallback : pctVal;
+
+            p25[i] = q25;
+            p75[i] = Math.max(q25, q75);
+            upperThresholds[i] = (totalCount <= 1L) ? fallback : pctVal;
+
+            if (totalCount >= 20L)
+            {
+                final double q05 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.05, q25);
+                final double iqr = Math.max(0.0, p75[i] - p25[i]);
+                final double fence = Math.min(q05, p25[i] - 1.5 * iqr);
+                if (fence > 0.0)
+                {
+                    lowerThresholds[i] = fence;
+                }
+            }
 
             if (pctSeries != null)
             {
@@ -1439,7 +1505,105 @@ public final class JFreeChartUtils
             }
         }
 
-        return new MovingPercentileResult(pctSeries, thresholds);
+        return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
+    }
+
+    private static long extractSampleCount(final TimeSeriesDataItem item)
+    {
+        if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            return intItem.getMinMaxValue().getValueCount();
+        }
+        if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+        {
+            return doubleItem.getMinMaxValue().getValueCount();
+        }
+        return item.getValue() != null ? 1L : 0L;
+    }
+
+    private static void computeDoubleSeriesBand(final TimeSeries series, final long[] times, final long halfWindowMs, final long minT,
+                                                final long maxT, final double[] p25, final double[] p75)
+    {
+        final int n = times.length;
+        int left = 0;
+        int right = -1;
+        double[] scratch = new double[64];
+
+        for (int i = 0; i < n; i++)
+        {
+            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
+            final long tLo = times[i] - rMs;
+            final long tHi = times[i] + rMs;
+
+            while (right + 1 < n && times[right + 1] <= tHi)
+            {
+                right++;
+            }
+            while (left < right && times[left] < tLo)
+            {
+                left++;
+            }
+
+            int count = 0;
+            for (int k = left; k <= right; k++)
+            {
+                final TimeSeriesDataItem item = series.getDataItem(k);
+                if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+                {
+                    final double[] vals = doubleItem.getMinMaxValue().getValues();
+                    if (count + vals.length > scratch.length)
+                    {
+                        scratch = Arrays.copyOf(scratch, Math.max(scratch.length * 2, count + vals.length));
+                    }
+                    for (final double v : vals)
+                    {
+                        if (java.lang.Double.isFinite(v))
+                        {
+                            scratch[count++] = v;
+                        }
+                    }
+                }
+                else if (item.getValue() != null)
+                {
+                    final double v = item.getValue().doubleValue();
+                    if (java.lang.Double.isFinite(v))
+                    {
+                        if (count + 1 > scratch.length)
+                        {
+                            scratch = Arrays.copyOf(scratch, scratch.length * 2);
+                        }
+                        scratch[count++] = v;
+                    }
+                }
+            }
+
+            if (count > 0)
+            {
+                Arrays.sort(scratch, 0, count);
+                p25[i] = pickSortedQuantile(scratch, count, 0.25);
+                p75[i] = pickSortedQuantile(scratch, count, 0.75);
+            }
+            else
+            {
+                final Number v = series.getValue(i);
+                final double fallback = v != null ? v.doubleValue() : 0.0;
+                p25[i] = fallback;
+                p75[i] = fallback;
+            }
+        }
+    }
+
+    private static double pickSortedQuantile(final double[] sorted, final int count, final double fraction)
+    {
+        if (count == 1)
+        {
+            return sorted[0];
+        }
+        final double pos = Math.clamp(fraction * (count - 1), 0.0, count - 1);
+        final int lo = (int) Math.floor(pos);
+        final int hi = Math.min(count - 1, lo + 1);
+        final double t = pos - lo;
+        return sorted[lo] + t * (sorted[hi] - sorted[lo]);
     }
 
     private static long adjustPercentilePool(final TimeSeriesDataItem item, final long[] pooledBins, final int sign)

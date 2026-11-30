@@ -20,7 +20,7 @@
 (function () {
   "use strict";
 
-  var CHART_FONT_FAMILY = "Roboto, sans-serif";
+  var CHART_FONT_FAMILY = '"Roboto Condensed", Roboto, sans-serif';
   var UI = window.XLT_UI || {};
   var esc = UI.esc || function (s) {
     return String(s == null ? "" : s)

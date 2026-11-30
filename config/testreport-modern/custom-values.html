@@ -372,11 +372,11 @@
           var pKey = wb.pickRepresentativePercentile(pcts);
           var pVal = pKey ? wb.getItemPercentile(item, pKey) : undefined;
           return (
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Hourly Samples</span><span class="wb-kpi-val">' + fInt(item.cph) + ' /h</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Sampling Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean Value</span><span class="wb-kpi-val">' + fDec(item.mean, 2) + '</span></div>' +
-            (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + ' Value</span><span class="wb-kpi-val">' + fDec(pVal, 1) + '</span></div>' : '') +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max Value</span><span class="wb-kpi-val">' + fDec(item.max, 1) + '</span></div>'
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Total</span><span class="wb-kpi-val">' + fInt(item.count) + '</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean</span><span class="wb-kpi-val">' + fDec(item.mean, 2) + '</span></div>' +
+            (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + '</span><span class="wb-kpi-val">' + fDec(pVal, 1) + '</span></div>' : '') +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max</span><span class="wb-kpi-val">' + fDec(item.max, 1) + '</span></div>'
           );
         },
         renderDrawer: function (item, escFn, fInt, fDec) {

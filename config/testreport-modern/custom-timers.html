@@ -315,11 +315,11 @@
           var pKey = wb.pickRepresentativePercentile(pcts);
           var pVal = pKey ? wb.getItemPercentile(item, pKey) : undefined;
           return (
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Hourly Executions</span><span class="wb-kpi-val">' + fInt(item.cph) + ' /h</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Execution Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean Runtime</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
-            (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + ' Latency</span><span class="wb-kpi-val">' + fInt(pVal) + ' ms</span></div>' : '') +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max Latency</span><span class="wb-kpi-val">' + fInt(item.max) + ' ms</span></div>'
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Total</span><span class="wb-kpi-val">' + fInt(item.count) + '</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
+            (pKey && pVal !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + escFn(pKey) + '</span><span class="wb-kpi-val">' + fInt(pVal) + ' ms</span></div>' : '') +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max</span><span class="wb-kpi-val">' + fInt(item.max) + ' ms</span></div>'
           );
         },
         renderDrawer: function (item, escFn, fInt, fDec) {

@@ -191,12 +191,10 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
 
         final int minMaxValueSetSize = getChartWidth();
         final boolean modern = JFreeChartUtils.isModernChartStyle();
-        final boolean hasErrors = JFreeChartUtils.hasPositiveValues(errorsSeries);
 
         /*
-         * Error Rate (omitted in modern mode when there are zero errors)
+         * Error Rate (always included for consistent chart layout)
          */
-        if (!modern || hasErrors)
         {
             // generate the error rate time series
             final TimeSeries errorRateTimeSeries = JFreeChartUtils.calculateRateTimeSeries(getErrorsPerSecondValueSet(),
@@ -223,18 +221,13 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
             leftCombinedPlot.add(errorRatePlot, 1);
             rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
         }
-        else
-        {
-            JFreeChartUtils.markZeroErrorsBadge(chart);
-        }
 
         /*
-         * Events (omitted in modern mode when there are zero events)
+         * Events (always included for consistent chart layout)
          */
-        final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(eventsPerSecond, minMaxValueSetSize,
-                                                                                                getStartTime(), getEndTime(), "Events");
-        if (!modern || JFreeChartUtils.hasPositiveValues(eventsPerSecondTimeSeries))
         {
+            final TimeSeries eventsPerSecondTimeSeries = JFreeChartUtils.toAccumulatedBarTimeSeries(eventsPerSecond, minMaxValueSetSize,
+                                                                                                    getStartTime(), getEndTime(), "Events");
             final TimeSeriesCollection eventsPerSecondTimeSeriesCollection = new TimeSeriesCollection(eventsPerSecondTimeSeries);
 
             // create the event plot

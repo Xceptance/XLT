@@ -338,11 +338,11 @@ xlt.clientperformance.recording = true</pre>
         renderWbKpis: function (item, esc, fInt, fDec) {
           var pv = pKey ? wb.getItemPercentile(item, pKey) : undefined;
           return (
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Hourly Samples</span><span class="wb-kpi-val">' + fInt(item.cph) + ' /h</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Total</span><span class="wb-kpi-val">' + fInt(item.count) + '</span></div>' +
             '<div class="wb-kpi-item"><span class="wb-kpi-label">Rate</span><span class="wb-kpi-val">' + fDec(item.rate, 2) + ' /s</span></div>' +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean Duration</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Mean</span><span class="wb-kpi-val">' + fInt(item.mean) + ' ms</span></div>' +
             (pKey && pv !== undefined ? '<div class="wb-kpi-item"><span class="wb-kpi-label">P' + esc(pKey) + '</span><span class="wb-kpi-val">' + fInt(pv) + ' ms</span></div>' : '') +
-            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max Duration</span><span class="wb-kpi-val">' + fInt(item.max) + ' ms</span></div>'
+            '<div class="wb-kpi-item"><span class="wb-kpi-label">Max</span><span class="wb-kpi-val">' + fInt(item.max) + ' ms</span></div>'
           );
         },
         renderDrawer: function (item, esc, fInt, fDec) {
