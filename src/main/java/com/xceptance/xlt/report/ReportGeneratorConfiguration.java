@@ -211,6 +211,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_CHARTS_RUNTIME_PERCENTILE = PROP_CHARTS_PREFIX + "runtimePercentile";
 
+    static final String PROP_CHARTS_AUTO_SPLIT_OUTLIERS = PROP_CHARTS_PREFIX + "autoSplitOutliers";
+
     private static final String PROP_DATA_RECORD_CLASSES_PREFIX = PROP_PREFIX + "dataRecords.";
 
     private static final String PROP_REPORT_PROVIDER_CLASSES_PREFIX = PROP_PREFIX + "providers.";
@@ -295,6 +297,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     private final double chartsScaleFactor;
 
     private final double chartsRuntimePercentile;
+
+    private final double chartsAutoSplitOutliersRatio;
 
     private final MovingAverageConfiguration commonMovingAverage;
 
@@ -598,9 +602,10 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
         chartsCompressionFactor = (float) getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5f);
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
-        chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
+        chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 400);
         chartsScaleFactor = readChartScaleFactor();
         chartsRuntimePercentile = readChartRuntimePercentile();
+        chartsAutoSplitOutliersRatio = readChartAutoSplitOutliersRatio();
         commonMovingAverage = readCommonMovingAverageConfiguration(MovingAverageConfiguration.createPercentageConfig(5));
         additionalMovingAverages = readAdditionalMovingAverageConfigurations(new ArrayList<>());
 
@@ -849,6 +854,70 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     public double getChartRuntimePercentile()
     {
         return chartsRuntimePercentile;
+    }
+
+    /**
+     * Reads and validates the automatic outlier split-axis setting for modern linear runtime charts.
+     *
+     * @return split trigger ratio ({@code > 1.0}) when enabled, or {@code 0.0} when disabled
+     */
+    private double readChartAutoSplitOutliersRatio()
+    {
+        try
+        {
+            final String rawValue = getStringProperty(PROP_CHARTS_AUTO_SPLIT_OUTLIERS, null);
+            if (rawValue == null)
+            {
+                return JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO;
+            }
+
+            final String trimmed = rawValue.trim();
+            if (trimmed.isEmpty() || "false".equalsIgnoreCase(trimmed) || "off".equalsIgnoreCase(trimmed) ||
+                "none".equalsIgnoreCase(trimmed) || "no".equalsIgnoreCase(trimmed))
+            {
+                return 0.0;
+            }
+            if ("true".equalsIgnoreCase(trimmed) || "on".equalsIgnoreCase(trimmed) || "auto".equalsIgnoreCase(trimmed) ||
+                "yes".equalsIgnoreCase(trimmed))
+            {
+                return JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO;
+            }
+
+            final double ratio = Double.parseDouble(trimmed);
+            if (ratio == 0.0 && !trimmed.startsWith("-"))
+            {
+                return 0.0;
+            }
+            if (!Double.isFinite(ratio) || ratio <= 1.0)
+            {
+                throw new IllegalArgumentException(String.format("Value '%s' must be true, false, 0, or a finite ratio > 1.0", rawValue));
+            }
+            return ratio;
+        }
+        catch (final Exception e)
+        {
+            throw new XltException("Failed to parse chart auto-split outliers setting: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Returns the compression ratio threshold for automatic outlier split axes on modern linear runtime charts.
+     *
+     * @return compression ratio ({@code > 1.0}, default: 2.5), or {@code 0.0} when disabled
+     */
+    public double getChartAutoSplitOutliersRatio()
+    {
+        return chartsAutoSplitOutliersRatio;
+    }
+
+    /**
+     * Returns whether automatic outlier split axes are enabled for modern linear runtime charts.
+     *
+     * @return {@code true} if enabled, {@code false} if disabled
+     */
+    public boolean isChartAutoSplitOutliersEnabled()
+    {
+        return chartsAutoSplitOutliersRatio > 0.0;
     }
 
     /**

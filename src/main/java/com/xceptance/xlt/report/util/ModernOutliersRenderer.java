@@ -52,6 +52,8 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
 
     static final Color OUTLIER_DOT_COLOR = new Color(51, 65, 85, 176);
 
+    private static final Color UPPER_OUTLIER_DOT_COLOR = new Color(30, 41, 59, 196);
+
     private static final Color NON_RUNTIME_DOT_COLOR = new Color(51, 65, 85, 152);
 
     private static final Color LEGEND_DOT_COLOR = new Color(51, 65, 85, 225);
@@ -135,6 +137,7 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
 
         final double dotSize = runtimeMode ? 2.25 : 2.0;
         final double half = dotSize / 2.0;
+        final ModernSplitRangeAxis splitAxis = (rangeAxis instanceof ModernSplitRangeAxis sa) ? sa : null;
 
         final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         final Object prevStrokeCtrl = g2.getRenderingHint(RenderingHints.KEY_STROKE_CONTROL);
@@ -151,7 +154,18 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
                 cyMax = rangeAxis.valueToJava2D(clampedMax, dataArea, rangeEdge);
                 if (Double.isFinite(cyMax) && cyMax >= dataArea.getMinY() && cyMax <= dataArea.getMaxY())
                 {
-                    g2.fill(new Ellipse2D.Double(cx - half, cyMax - half, dotSize, dotSize));
+                    if (runtimeMode && splitAxis != null && yMax > splitAxis.getSplitValue())
+                    {
+                        final double upperSize = 2.35;
+                        final double upperHalf = upperSize / 2.0;
+                        g2.setPaint(UPPER_OUTLIER_DOT_COLOR);
+                        g2.fill(new Ellipse2D.Double(cx - upperHalf, cyMax - upperHalf, upperSize, upperSize));
+                        g2.setPaint(getItemPaint(series, item));
+                    }
+                    else
+                    {
+                        g2.fill(new Ellipse2D.Double(cx - half, cyMax - half, dotSize, dotSize));
+                    }
                 }
             }
 

@@ -21,6 +21,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.Rectangle2D.Double;
 import java.awt.geom.RoundRectangle2D;
@@ -57,6 +58,7 @@ import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.block.RectangleConstraint;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
+import org.jfree.chart.plot.CombinedRangeXYPlot;
 import org.jfree.chart.plot.DatasetRenderingOrder;
 import org.jfree.chart.plot.Marker;
 import org.jfree.chart.plot.Plot;
@@ -306,6 +308,36 @@ public final class JFreeChartUtils
     private static final Color MODERN_ZERO_ERR_BORDER = new Color(0xA7F3D0);
 
     private static final Color MODERN_ZERO_ERR_TEXT = new Color(0x047857);
+
+    private static final Color MODERN_SPLIT_BADGE_BG = new Color(0xFFFBEB);
+
+    private static final Color MODERN_SPLIT_BADGE_BORDER = new Color(245, 158, 11, 155);
+
+    private static final Color MODERN_SPLIT_BADGE_TEXT = new Color(0xB45309);
+
+    /**
+     * Default outlier compression ratio ({@code globalMax / splitValue}) above which modern linear runtime charts
+     * automatically activate a split linear + log-compressed outlier lane axis.
+     */
+    public static final double DEFAULT_MODERN_OUTLIER_SPLIT_RATIO = 2.5;
+
+    /**
+     * Active outlier compression ratio for automatic split-axis activation ({@code <= 0} disables automatic splitting).
+     */
+    private static volatile double modernOutlierSplitRatio = DEFAULT_MODERN_OUTLIER_SPLIT_RATIO;
+
+    private static final int MIN_SPLIT_TOTAL_SAMPLES = 10;
+
+    private static final int MIN_SPLIT_POPULATED_BUCKETS = 5;
+
+    private static final double MIN_SPLIT_GLOBAL_MAX = 20.0;
+
+    private static final double MAX_SPLIT_UPPER_TAIL_SHARE = 0.15;
+
+    private static final double[] SPLIT_NICE_MULTIPLIERS =
+        {
+            1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0
+        };
 
     private static final Pattern MOVING_AVG_SUFFIX_PATTERN = Pattern.compile("\\(([^)]+)\\)\\s*$");
 
@@ -734,11 +766,57 @@ public final class JFreeChartUtils
     public static XYPlot createHistogramPlot(final XYIntervalSeries histogramSeries, final Range range, final ChartScale chartScale,
                                              final int plotCappingValue)
     {
+        return createHistogramPlot(histogramSeries, range, null, null, chartScale, plotCappingValue);
+    }
+
+    /**
+     * Creates a histogram plot synchronized with a primary plot's range axis (including {@link ModernSplitRangeAxis}
+     * split linear + log-compressed geometry when active).
+     *
+     * @param histogramSeries
+     *            the default histogram series
+     * @param referenceRangeAxis
+     *            the primary plot's range axis
+     * @param sourceSeries
+     *            the primary runtime time series used to build high-resolution split-aligned bins when split
+     * @param chartScale
+     *            the chart scale to be used
+     * @param plotCappingValue
+     *            the value at which to cap the plot
+     * @return the plot
+     */
+    public static XYPlot createHistogramPlot(final XYIntervalSeries histogramSeries, final ValueAxis referenceRangeAxis,
+                                             final TimeSeries sourceSeries, final ChartScale chartScale, final int plotCappingValue)
+    {
+        final Range range = referenceRangeAxis.getRange();
+        return createHistogramPlot(histogramSeries, range, referenceRangeAxis, sourceSeries, chartScale, plotCappingValue);
+    }
+
+    private static XYPlot createHistogramPlot(final XYIntervalSeries histogramSeries, final Range range, final ValueAxis referenceRangeAxis,
+                                              final TimeSeries sourceSeries, final ChartScale chartScale, final int plotCappingValue)
+    {
         final boolean modern = modernChartStyle;
-        final XYIntervalSeries effectiveSeries = modern ? toSqrtHistogramSeries(histogramSeries) : histogramSeries;
+        final ModernSplitRangeAxis splitRef = (modern && referenceRangeAxis instanceof ModernSplitRangeAxis sa) ? sa : null;
+
+        final XYIntervalSeries baseSeries;
+        if (splitRef != null && sourceSeries != null)
+        {
+            final XYIntervalSeries splitSeries = buildSplitHistogramSeries(sourceSeries, splitRef,
+                                                                           histogramSeries.getKey() != null
+                                                                                                            ? histogramSeries.getKey()
+                                                                                                                             .toString()
+                                                                                                            : "Distribution");
+            baseSeries = (splitSeries != null) ? splitSeries : histogramSeries;
+        }
+        else
+        {
+            baseSeries = histogramSeries;
+        }
+
+        final XYIntervalSeries effectiveSeries = modern ? toSqrtHistogramSeries(baseSeries) : baseSeries;
 
         // adjust the series if necessary
-        if (chartScale == ChartScale.LOGARITHMIC)
+        if (chartScale == ChartScale.LOGARITHMIC && splitRef == null)
         {
             adjustSeriesForLogarithmicAxes(effectiveSeries);
         }
@@ -751,11 +829,6 @@ public final class JFreeChartUtils
         final ValueAxis domainAxis = new NumberAxis();
         domainAxis.setVisible(false);
 
-        // range axis
-        final NumberAxis rangeAxis = (chartScale == ChartScale.LOGARITHMIC) ? new LogarithmicAxis(null) : new NumberAxis();
-        rangeAxis.setVisible(false);
-        rangeAxis.setRange(range);
-
         // bar renderer
         final XYBarRenderer barRenderer = modern ? new ModernHistogramBarRenderer() : createBarRenderer(COLOR_HISTOGRAM);
         if (modern)
@@ -765,12 +838,50 @@ public final class JFreeChartUtils
         }
         barRenderer.setUseYInterval(true);
 
-        // plot
-        final XYPlot histogramPlot = new XYPlot(dataset, domainAxis, rangeAxis, barRenderer);
+        // range axis & plot
+        final XYPlot histogramPlot;
+        if (splitRef != null)
+        {
+            final ModernSplitRangeAxis mirrorAxis = splitRef.createInvisibleMirror();
+            histogramPlot = new ModernSplitXYPlot(dataset, domainAxis, mirrorAxis, barRenderer, true);
+        }
+        else
+        {
+            final NumberAxis rangeAxis = (chartScale == ChartScale.LOGARITHMIC) ? new LogarithmicAxis(null) : new NumberAxis();
+            rangeAxis.setVisible(false);
+            rangeAxis.setRange(range);
+            histogramPlot = new XYPlot(dataset, domainAxis, rangeAxis, barRenderer);
+        }
         histogramPlot.setDomainGridlinesVisible(false);
         capPlot(histogramPlot, plotCappingValue, true);
 
         return histogramPlot;
+    }
+
+    private static XYIntervalSeries buildSplitHistogramSeries(final TimeSeries sourceSeries, final ModernSplitRangeAxis splitAxis,
+                                                              final String seriesKey)
+    {
+        final int n = sourceSeries.getItemCount();
+        if (n == 0)
+        {
+            return null;
+        }
+
+        final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
+        long totalCount = 0L;
+        for (int i = 0; i < n; i++)
+        {
+            final TimeSeriesDataItem item = sourceSeries.getDataItem(i);
+            if (item instanceof IntMinMaxTimeSeriesDataItem)
+            {
+                totalCount += adjustPercentilePool(item, pooledBins, 1);
+            }
+        }
+        if (totalCount <= 0L)
+        {
+            return null;
+        }
+        return SampleCountHistogram.buildSplitHistogramSeries(seriesKey, pooledBins, splitAxis.getSplitValue(), splitAxis.getUpperMax());
     }
 
     private static XYIntervalSeries toSqrtHistogramSeries(final XYIntervalSeries source)
@@ -952,13 +1063,41 @@ public final class JFreeChartUtils
             }
         }
 
-        // response time axis
-        final NumberAxis rangeAxis = chartScale == ChartScale.LOGARITHMIC ? new LogarithmicAxis(rangeAxisTitle)
-                                                                          : new NumberAxis(rangeAxisTitle);
-        rangeAxis.setStandardTickUnits(NumberAxis.createIntegerTickUnits());
+        final MovingAverageConfiguration effectiveMaConfig = (modernChartStyle && showDots)
+                                                                                            ? ((movingAverageConfig != null)
+                                                                                                                             ? movingAverageConfig
+                                                                                                                             : inferMovingAverageConfig(movingAverageSeries))
+                                                                                            : null;
+        final double activePct = modernRuntimePercentile;
+        final MovingPercentileResult runtimePctResult = (modernChartStyle && showDots && isRuntimePlot)
+                                                                                                        ? computeMovingPercentile(series,
+                                                                                                                                  effectiveMaConfig,
+                                                                                                                                  activePct,
+                                                                                                                                  activePct > 0.0)
+                                                                                                        : null;
 
-        // response time plot
-        final XYPlot plot = new XYPlot(null, domainAxis, rangeAxis, null);
+        // Automatically activate split linear + log-compressed outlier axis when extreme outliers compress modern linear runtime plots
+        final ModernSplitRangeAxis splitAxis = (modernChartStyle && showDots && isRuntimePlot && chartScale == ChartScale.LINEAR &&
+                                                cappingValue <= 0 && modernOutlierSplitRatio > 0.0)
+                                                                                                    ? computeAutoSplitAxis(series,
+                                                                                                                           movingAverageSeries,
+                                                                                                                           runtimePctResult,
+                                                                                                                           rangeAxisTitle)
+                                                                                                    : null;
+
+        // response time axis & plot
+        final XYPlot plot;
+        if (splitAxis != null)
+        {
+            plot = new ModernSplitXYPlot(null, domainAxis, splitAxis, null, false);
+        }
+        else
+        {
+            final NumberAxis rangeAxis = chartScale == ChartScale.LOGARITHMIC ? new LogarithmicAxis(rangeAxisTitle)
+                                                                              : new NumberAxis(rangeAxisTitle);
+            rangeAxis.setStandardTickUnits(NumberAxis.createIntegerTickUnits());
+            plot = new XYPlot(null, domainAxis, rangeAxis, null);
+        }
 
         if (modernChartStyle && showDots)
         {
@@ -975,13 +1114,9 @@ public final class JFreeChartUtils
                 nextSlot++;
             }
 
-            final MovingAverageConfiguration effectiveMaConfig = (movingAverageConfig != null) ? movingAverageConfig
-                                                                                               : inferMovingAverageConfig(movingAverageSeries);
-
             if (isRuntimePlot)
             {
-                final double activePct = modernRuntimePercentile;
-                final MovingPercentileResult pctResult = computeMovingPercentile(series, effectiveMaConfig, activePct, activePct > 0.0);
+                final MovingPercentileResult pctResult = runtimePctResult;
 
                 // Configurable moving percentile curve (e.g. P95 or P99), or omitted if disabled
                 if (pctResult.percentileSeries != null)
@@ -2050,9 +2185,16 @@ public final class JFreeChartUtils
                 final int textY = 8 + ((18 - fontMetrics.getHeight()) / 2) + fontMetrics.getAscent();
                 g2d.drawString(MODERN_BRAND_TEXT, textX, textY);
 
+                int nextBadgeRightX = textX;
                 if (hasZeroErrorsBadge(chart))
                 {
-                    drawZeroErrorsBadge(g2d, theme, textX);
+                    nextBadgeRightX = drawZeroErrorsBadge(g2d, theme, nextBadgeRightX);
+                }
+
+                final ModernSplitRangeAxis splitAxis = findSplitRangeAxis(chart.getPlot());
+                if (splitAxis != null)
+                {
+                    drawSplitAxisBadge(g2d, theme, splitAxis, nextBadgeRightX);
                 }
             }
             else
@@ -2148,6 +2290,36 @@ public final class JFreeChartUtils
             throw new IllegalArgumentException(
                                                "The modern runtime percentile must be in (0, 100) or 0 to disable, but was: " + percentile);
         }
+    }
+
+    /**
+     * Sets the outlier compression ratio ({@code globalMax / splitValue}) above which modern linear runtime charts
+     * automatically activate a split linear + log-compressed outlier lane axis.
+     *
+     * @param ratio
+     *            compression ratio threshold ({@code > 1.0}), or {@code <= 0.0} to disable automatic split axes
+     */
+    public static void setModernOutlierSplitRatio(final double ratio)
+    {
+        if (ratio <= 0.0 || (java.lang.Double.isFinite(ratio) && ratio > 1.0))
+        {
+            modernOutlierSplitRatio = ratio;
+        }
+        else
+        {
+            throw new IllegalArgumentException(
+                                               "The modern outlier split ratio must be > 1.0 or <= 0 to disable, but was: " + ratio);
+        }
+    }
+
+    /**
+     * Returns the active outlier compression ratio threshold for automatic split-axis activation.
+     *
+     * @return split ratio threshold ({@code <= 0.0} when disabled)
+     */
+    public static double getModernOutlierSplitRatio()
+    {
+        return modernOutlierSplitRatio;
     }
 
     /**
@@ -2375,7 +2547,7 @@ public final class JFreeChartUtils
         return false;
     }
 
-    private static void drawZeroErrorsBadge(final Graphics2D g2d, final XltChartTheme theme, final int xltTextX)
+    private static int drawZeroErrorsBadge(final Graphics2D g2d, final XltChartTheme theme, final int rightAnchorX)
     {
         final Object prevAa = g2d.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         try
@@ -2386,7 +2558,7 @@ public final class JFreeChartUtils
             final String label = "0 errors";
             final int bw = fm.stringWidth(label) + 12;
             final int bh = 17;
-            final int bx = xltTextX - 10 - bw;
+            final int bx = rightAnchorX - 10 - bw;
             final int by = 6;
             final RoundRectangle2D pill = new RoundRectangle2D.Double(bx, by, bw, bh, 8.0, 8.0);
 
@@ -2399,6 +2571,7 @@ public final class JFreeChartUtils
             g2d.setColor(MODERN_ZERO_ERR_TEXT);
             final int ty = by + ((bh - fm.getHeight()) / 2) + fm.getAscent();
             g2d.drawString(label, bx + 6, ty);
+            return bx;
         }
         finally
         {
@@ -2407,6 +2580,259 @@ public final class JFreeChartUtils
                 g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
             }
         }
+    }
+
+    private static int drawSplitAxisBadge(final Graphics2D g2d, final XltChartTheme theme, final ModernSplitRangeAxis splitAxis,
+                                          final int rightAnchorX)
+    {
+        final Object prevAa = g2d.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        try
+        {
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2d.setFont(theme.getExtraLargeFont().deriveFont(10.5f));
+            final FontMetrics fm = g2d.getFontMetrics();
+            final String label = splitAxis.formatBadgeLabel();
+            final int iconW = 9;
+            final int iconGap = 4;
+            final int padX = 7;
+            final int bw = padX + iconW + iconGap + fm.stringWidth(label) + padX;
+            final int bh = 17;
+            final int bx = rightAnchorX - 10 - bw;
+            final int by = 6;
+            final RoundRectangle2D pill = new RoundRectangle2D.Double(bx, by, bw, bh, 8.0, 8.0);
+
+            g2d.setColor(MODERN_SPLIT_BADGE_BG);
+            g2d.fill(pill);
+            g2d.setColor(MODERN_SPLIT_BADGE_BORDER);
+            g2d.setStroke(new BasicStroke(1.0f));
+            g2d.draw(pill);
+
+            // Miniature torn-wave break icon linking the header badge directly to the paper tear
+            final double ix = bx + padX;
+            final double midY = by + bh * 0.5;
+            final Path2D.Double upperWave = new Path2D.Double();
+            upperWave.moveTo(ix, midY - 1.5);
+            upperWave.lineTo(ix + 2.5, midY - 3.2);
+            upperWave.lineTo(ix + 5.0, midY - 1.2);
+            upperWave.lineTo(ix + 7.5, midY - 2.9);
+            upperWave.lineTo(ix + iconW, midY - 1.5);
+
+            final Path2D.Double lowerWave = new Path2D.Double();
+            lowerWave.moveTo(ix, midY + 2.1);
+            lowerWave.lineTo(ix + 2.5, midY + 0.4);
+            lowerWave.lineTo(ix + 5.0, midY + 2.4);
+            lowerWave.lineTo(ix + 7.5, midY + 0.7);
+            lowerWave.lineTo(ix + iconW, midY + 2.1);
+
+            g2d.setColor(MODERN_SPLIT_BADGE_TEXT);
+            g2d.setStroke(new BasicStroke(1.05f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2d.draw(upperWave);
+            g2d.draw(lowerWave);
+
+            final int ty = by + ((bh - fm.getHeight()) / 2) + fm.getAscent();
+            g2d.drawString(label, bx + padX + iconW + iconGap, ty);
+            return bx;
+        }
+        finally
+        {
+            if (prevAa != null)
+            {
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+            }
+        }
+    }
+
+    /**
+     * Recursively locates the first visible {@link ModernSplitRangeAxis} inside a chart's plot hierarchy.
+     */
+    static ModernSplitRangeAxis findSplitRangeAxis(final Plot plot)
+    {
+        if (plot instanceof CombinedRangeXYPlot combinedRange)
+        {
+            for (final Object sub : combinedRange.getSubplots())
+            {
+                final ModernSplitRangeAxis found = findSplitRangeAxis((Plot) sub);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+        }
+        else if (plot instanceof CombinedDomainXYPlot combinedDomain)
+        {
+            for (final Object sub : combinedDomain.getSubplots())
+            {
+                final ModernSplitRangeAxis found = findSplitRangeAxis((Plot) sub);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+        }
+        else if (plot instanceof XYPlot xyPlot)
+        {
+            final ValueAxis axis = xyPlot.getRangeAxis();
+            if (axis instanceof ModernSplitRangeAxis splitAxis && axis.isVisible())
+            {
+                return splitAxis;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Evaluates whether extreme outliers severely compress a modern linear runtime plot and, if so, builds a
+     * {@link ModernSplitRangeAxis} placing all continuous curves and core density in the linear lower canvas and
+     * log-compressing the outlier tail above the torn break.
+     */
+    private static ModernSplitRangeAxis computeAutoSplitAxis(final TimeSeries series, final TimeSeries movingAverageSeries,
+                                                             final MovingPercentileResult pctResult, final String rangeAxisTitle)
+    {
+        final int n = series.getItemCount();
+        if (n == 0 || pctResult == null)
+        {
+            return null;
+        }
+
+        final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
+        long totalSamples = 0L;
+        int populatedBuckets = 0;
+        double globalMax = 0.0;
+
+        for (int i = 0; i < n; i++)
+        {
+            final TimeSeriesDataItem item = series.getDataItem(i);
+            if (item instanceof DoubleMinMaxTimeSeriesDataItem)
+            {
+                return null;
+            }
+            final long vc = extractSampleCount(item);
+            if (vc > 0L)
+            {
+                totalSamples += vc;
+                populatedBuckets++;
+            }
+            if (item instanceof IntMinMaxTimeSeriesDataItem)
+            {
+                adjustPercentilePool(item, pooledBins, 1);
+            }
+            final double bucketMax = extractBucketMax(item);
+            if (java.lang.Double.isFinite(bucketMax) && bucketMax > globalMax)
+            {
+                globalMax = bucketMax;
+            }
+        }
+
+        if (totalSamples < MIN_SPLIT_TOTAL_SAMPLES || populatedBuckets < MIN_SPLIT_POPULATED_BUCKETS || globalMax < MIN_SPLIT_GLOBAL_MAX)
+        {
+            return null;
+        }
+
+        // Use the 92nd percentile of each moving curve (rather than raw max) so a single extreme outlier inflating one
+        // 5% moving window does not defeat auto-splitting, while genuine sustained ramps/outages still keep linear scale.
+        double curveCeiling = 0.0;
+        curveCeiling = Math.max(curveCeiling, seriesQuantile(movingAverageSeries, 0.92));
+        if (pctResult.percentileSeries != null)
+        {
+            curveCeiling = Math.max(curveCeiling, seriesQuantile(pctResult.percentileSeries, 0.92));
+        }
+        else
+        {
+            curveCeiling = Math.max(curveCeiling, arrayQuantile(pctResult.upperThresholds, 0.92));
+        }
+        curveCeiling = Math.max(curveCeiling, arrayQuantile(pctResult.p75, 0.92));
+
+        if (curveCeiling <= 0.0)
+        {
+            return null;
+        }
+
+        final double globalP99 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalSamples, 0.99, curveCeiling);
+        final double tailAnchor = Math.min(globalP99, curveCeiling * 2.2);
+        final double coreTarget = Math.max(curveCeiling * 1.35, tailAnchor * 1.15);
+        final double splitValue = niceSplitRoundUp(Math.max(10.0, coreTarget));
+
+        if (globalMax < splitValue * modernOutlierSplitRatio)
+        {
+            return null;
+        }
+
+        // Guard against splitting genuinely bimodal distributions with a large upper mass
+        final long upperCount = SampleCountHistogram.countAbove(pooledBins, splitValue);
+        if ((upperCount / (double) totalSamples) > MAX_SPLIT_UPPER_TAIL_SHARE)
+        {
+            return null;
+        }
+
+        final double upperMax = Math.max(splitValue * 2.0, niceSplitRoundUp(globalMax * 1.08));
+        return new ModernSplitRangeAxis(rangeAxisTitle, splitValue, upperMax);
+    }
+
+    private static double seriesQuantile(final TimeSeries series, final double fraction)
+    {
+        if (series == null || series.getItemCount() == 0)
+        {
+            return 0.0;
+        }
+        final int n = series.getItemCount();
+        final double[] vals = new double[n];
+        int count = 0;
+        for (int i = 0; i < n; i++)
+        {
+            final Number v = series.getValue(i);
+            if (v != null && java.lang.Double.isFinite(v.doubleValue()))
+            {
+                vals[count++] = v.doubleValue();
+            }
+        }
+        if (count == 0)
+        {
+            return 0.0;
+        }
+        Arrays.sort(vals, 0, count);
+        return pickSortedQuantile(vals, count, fraction);
+    }
+
+    private static double arrayQuantile(final double[] source, final double fraction)
+    {
+        if (source == null || source.length == 0)
+        {
+            return 0.0;
+        }
+        final double[] vals = new double[source.length];
+        int count = 0;
+        for (final double v : source)
+        {
+            if (java.lang.Double.isFinite(v))
+            {
+                vals[count++] = v;
+            }
+        }
+        if (count == 0)
+        {
+            return 0.0;
+        }
+        Arrays.sort(vals, 0, count);
+        return pickSortedQuantile(vals, count, fraction);
+    }
+
+    private static double niceSplitRoundUp(final double value)
+    {
+        if (!java.lang.Double.isFinite(value) || value <= 0.0)
+        {
+            return 10.0;
+        }
+        final double exp = Math.floor(Math.log10(value));
+        final double base = Math.pow(10.0, exp);
+        final double norm = value / base;
+        for (final double m : SPLIT_NICE_MULTIPLIERS)
+        {
+            if (norm <= m + 1.0e-9)
+            {
+                return m * base;
+            }
+        }
+        return 10.0 * base;
     }
 
     private static final class ZeroErrorsBadgeTitle extends Title

@@ -405,7 +405,16 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         final Composite prevComposite = g2.getComposite();
         try
         {
-            g2.clip(dataArea);
+            if (rangeAxis instanceof ModernSplitRangeAxis splitAxis)
+            {
+                final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(dataArea);
+                g2.clip(new Rectangle2D.Double(dataArea.getMinX(), layout.yTearBottom, dataArea.getWidth(),
+                                               Math.max(0.0, dataArea.getMaxY() - layout.yTearBottom)));
+            }
+            else
+            {
+                g2.clip(dataArea);
+            }
             g2.setComposite(AlphaComposite.SrcOver);
             g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g2.drawImage(img, (int) Math.floor(dataMinX), (int) Math.floor(dataArea.getMinY()),

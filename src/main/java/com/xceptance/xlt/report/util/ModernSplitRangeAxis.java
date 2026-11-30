@@ -1,0 +1,550 @@
+/*
+ * Copyright (c) 2005-2026 Xceptance Software Technologies GmbH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.xceptance.xlt.report.util;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.Stroke;
+import java.awt.geom.Line2D;
+import java.awt.geom.Rectangle2D;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+import org.jfree.chart.axis.AxisState;
+import org.jfree.chart.axis.NumberAxis;
+import org.jfree.chart.axis.NumberTick;
+import org.jfree.chart.axis.TickType;
+import org.jfree.chart.axis.ValueTick;
+import org.jfree.chart.text.TextUtils;
+import org.jfree.chart.ui.RectangleEdge;
+import org.jfree.chart.ui.TextAnchor;
+
+/**
+ * Piecewise range axis for modern runtime charts when extreme outliers would otherwise compress the core distribution:
+ * <ul>
+ * <li>Lower segment ({@code [0, splitValue]}): linear scale occupying the main body of the plot so trends, percentiles,
+ * and density keep faithful proportions.</li>
+ * <li>Middle break zone: reserved gap rendered as a torn-paper break across the plot and axis spine.</li>
+ * <li>Upper segment ({@code (splitValue, upperMax]}): log-compressed outlier lane that separates spikes even across
+ * multiple orders of magnitude without distorting the core below.</li>
+ * </ul>
+ */
+final class ModernSplitRangeAxis extends NumberAxis
+{
+    private static final long serialVersionUID = 1L;
+
+    static final Color UPPER_ACCENT_COLOR = new Color(0xB45309);
+
+    static final Color UPPER_AXIS_SPINE_COLOR = new Color(217, 119, 6, 195);
+
+    private static final Color BREAK_SLASH_COLOR = new Color(0xD97706);
+
+    private static final Stroke BREAK_SLASH_STROKE = new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+
+    private static final double TEAR_FRACTION = 0.068;
+
+    private static final double MIN_TEAR_PX = 9.0;
+
+    private static final double MAX_TEAR_PX = 12.0;
+
+    private static final double UPPER_FRACTION = 0.27;
+
+    private static final double MIN_UPPER_PX = 26.0;
+
+    private static final double MAX_UPPER_FRACTION = 0.34;
+
+    private static final double UPPER_BOTTOM_CUSHION_PX = 2.5;
+
+    private static final double MIN_UPPER_TICK_GAP_PX = 13.5;
+
+    private static final double[] NICE_STEPS =
+        {
+            1.0, 2.0, 2.5, 5.0
+        };
+
+    private static final double[] UPPER_TIER_2 =
+        {
+            2.0, 5.0
+        };
+
+    private static final double[] UPPER_TIER_3 =
+        {
+            1.5, 3.0, 4.0, 6.0, 8.0
+        };
+
+    private final double splitValue;
+
+    private final double upperMax;
+
+    private final double logUpperSpan;
+
+    private final String unitSuffix;
+
+    /**
+     * Vertical pixel layout of the split axis for a given {@code dataArea}.
+     */
+    static final class SplitLayout
+    {
+        final double yTop;
+
+        final double yTearTop;
+
+        final double yTearBottom;
+
+        final double yBottom;
+
+        final double lowerPx;
+
+        final double tearPx;
+
+        final double upperPx;
+
+        final double upperUsableBottom;
+
+        final double upperUsableHeight;
+
+        private SplitLayout(final double yTop, final double yTearTop, final double yTearBottom, final double yBottom, final double lowerPx,
+                            final double tearPx, final double upperPx, final double upperUsableBottom, final double upperUsableHeight)
+        {
+            this.yTop = yTop;
+            this.yTearTop = yTearTop;
+            this.yTearBottom = yTearBottom;
+            this.yBottom = yBottom;
+            this.lowerPx = lowerPx;
+            this.tearPx = tearPx;
+            this.upperPx = upperPx;
+            this.upperUsableBottom = upperUsableBottom;
+            this.upperUsableHeight = upperUsableHeight;
+        }
+    }
+
+    ModernSplitRangeAxis(final String label, final double splitValue, final double upperMax)
+    {
+        super(label);
+        this.splitValue = Math.max(1.0, splitValue);
+        this.upperMax = Math.max(this.splitValue * 1.5, upperMax);
+        this.logUpperSpan = Math.log(this.upperMax / this.splitValue);
+        this.unitSuffix = extractUnitSuffix(label);
+
+        setAutoRange(false);
+        setRange(0.0, this.upperMax);
+        setStandardTickUnits(NumberAxis.createIntegerTickUnits());
+    }
+
+    double getSplitValue()
+    {
+        return splitValue;
+    }
+
+    double getUpperMax()
+    {
+        return upperMax;
+    }
+
+    /**
+     * Creates an invisible mirror axis with identical split geometry for the paired right-hand marginal histogram plot.
+     */
+    ModernSplitRangeAxis createInvisibleMirror()
+    {
+        final ModernSplitRangeAxis mirror = new ModernSplitRangeAxis(null, splitValue, upperMax);
+        mirror.setVisible(false);
+        return mirror;
+    }
+
+    /**
+     * Returns the compact top-right badge label describing the active split boundary and log compression.
+     */
+    String formatBadgeLabel()
+    {
+        final NumberFormat nf = NumberFormat.getIntegerInstance(Locale.US);
+        final String threshold = nf.format(Math.round(splitValue));
+        return unitSuffix.isEmpty() ? ("Split Y \u00B7 log > " + threshold) : ("Split Y \u00B7 log > " + threshold + " " + unitSuffix);
+    }
+
+    SplitLayout computeLayout(final Rectangle2D area)
+    {
+        final double yTop = area.getMinY();
+        final double yBottom = area.getMaxY();
+        final double h = Math.max(1.0, yBottom - yTop);
+
+        final double tearPx = Math.min(h * 0.20, Math.clamp(h * TEAR_FRACTION, MIN_TEAR_PX, MAX_TEAR_PX));
+        final double remaining = Math.max(1.0, h - tearPx);
+        final double maxUpper = remaining * MAX_UPPER_FRACTION;
+        final double upperPx = Math.min(maxUpper, Math.max(Math.min(MIN_UPPER_PX, maxUpper), remaining * UPPER_FRACTION));
+        final double lowerPx = Math.max(1.0, remaining - upperPx);
+
+        final double yTearBottom = yBottom - lowerPx;
+        final double yTearTop = yTearBottom - tearPx;
+        final double upperUsableBottom = Math.max(yTop + 1.0, yTearTop - UPPER_BOTTOM_CUSHION_PX);
+        final double upperUsableHeight = Math.max(1.0, upperUsableBottom - yTop);
+
+        return new SplitLayout(yTop, yTearTop, yTearBottom, yBottom, lowerPx, tearPx, upperPx, upperUsableBottom, upperUsableHeight);
+    }
+
+    @Override
+    protected void autoAdjustRange()
+    {
+        // Range bounds are fixed explicitly to [0, upperMax]
+    }
+
+    @Override
+    public double valueToJava2D(final double value, final Rectangle2D area, final RectangleEdge edge)
+    {
+        if (!RectangleEdge.isLeftOrRight(edge))
+        {
+            return super.valueToJava2D(value, area, edge);
+        }
+
+        final SplitLayout layout = computeLayout(area);
+        final double lower = getLowerBound();
+
+        if (value <= splitValue)
+        {
+            final double span = Math.max(1.0e-9, splitValue - lower);
+            final double frac = (value - lower) / span;
+            if (isInverted())
+            {
+                return layout.yTop + frac * layout.lowerPx;
+            }
+            return layout.yBottom - frac * layout.lowerPx;
+        }
+
+        final double logFrac = Math.log(value / splitValue) / logUpperSpan;
+        if (isInverted())
+        {
+            return layout.yBottom - (1.0 - logFrac) * layout.upperUsableHeight;
+        }
+        return layout.upperUsableBottom - logFrac * layout.upperUsableHeight;
+    }
+
+    @Override
+    public double java2DToValue(final double java2DValue, final Rectangle2D area, final RectangleEdge edge)
+    {
+        if (!RectangleEdge.isLeftOrRight(edge))
+        {
+            return super.java2DToValue(java2DValue, area, edge);
+        }
+
+        final SplitLayout layout = computeLayout(area);
+        final double lower = getLowerBound();
+
+        if (java2DValue >= layout.yTearBottom)
+        {
+            final double frac = (layout.yBottom - java2DValue) / layout.lowerPx;
+            return lower + frac * (splitValue - lower);
+        }
+        if (java2DValue <= layout.upperUsableBottom)
+        {
+            final double logFrac = (layout.upperUsableBottom - java2DValue) / layout.upperUsableHeight;
+            return splitValue * Math.exp(logFrac * logUpperSpan);
+        }
+        return splitValue;
+    }
+
+    @Override
+    protected List<ValueTick> refreshTicksVertical(final Graphics2D g2, final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        final List<ValueTick> ticks = new ArrayList<>();
+        final SplitLayout layout = computeLayout(dataArea);
+        final NumberFormat nf = NumberFormat.getIntegerInstance(Locale.US);
+        final TextAnchor anchor = (edge == RectangleEdge.LEFT) ? TextAnchor.CENTER_RIGHT : TextAnchor.CENTER_LEFT;
+
+        // 1) Lower linear zone ticks: evenly spaced from 0 up to splitValue inclusive
+        final double lowerStep = chooseLowerTickStep(splitValue, layout.lowerPx);
+        final int lowerIntervals = Math.max(1, (int) Math.round(splitValue / lowerStep));
+        for (int i = 0; i <= lowerIntervals; i++)
+        {
+            final double v = (i == lowerIntervals) ? splitValue : i * lowerStep;
+            ticks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
+        }
+
+        // 2) Upper log-compressed zone ticks: always upperMax plus non-overlapping clean intermediate ticks
+        final List<Double> upperTickValues = chooseUpperTickValues(layout, dataArea, edge);
+        for (final double v : upperTickValues)
+        {
+            ticks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
+        }
+
+        return ticks;
+    }
+
+    private double chooseLowerTickStep(final double maxLinear, final double lowerPx)
+    {
+        final int maxIntervals = Math.max(2, (int) Math.floor(lowerPx / 17.5));
+        final double minStep = maxLinear / maxIntervals;
+        final double exponent = Math.floor(Math.log10(Math.max(1.0, minStep)));
+        final double base = Math.pow(10.0, exponent);
+
+        // Prefer a clean 1-2-2.5-5 step that evenly divides maxLinear
+        for (int expOffset = 0; expOffset <= 1; expOffset++)
+        {
+            final double scale = base * Math.pow(10.0, expOffset);
+            for (final double m : NICE_STEPS)
+            {
+                final double candidate = m * scale;
+                if (candidate + 1.0e-9 < minStep || candidate > maxLinear + 1.0e-9)
+                {
+                    continue;
+                }
+                final double ratio = maxLinear / candidate;
+                if (Math.abs(ratio - Math.rint(ratio)) < 1.0e-6 && ratio >= 2.0 && ratio <= maxIntervals)
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        // Fallback: largest clean integer divisor within maxIntervals
+        for (int intervals = Math.min(maxIntervals, 5); intervals >= 2; intervals--)
+        {
+            final double step = maxLinear / intervals;
+            if (Math.abs(step - Math.rint(step)) < 1.0e-6)
+            {
+                return step;
+            }
+        }
+        return maxLinear / 2.0;
+    }
+
+    private List<Double> chooseUpperTickValues(final SplitLayout layout, final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        final List<Double> chosen = new ArrayList<>();
+        chosen.add(upperMax);
+
+        final List<Double> chosenYs = new ArrayList<>();
+        chosenYs.add(valueToJava2D(upperMax, dataArea, edge));
+
+        // Guard against colliding with the splitValue tick below the tear or the tear lip itself
+        final double maxAllowedY = Math.min(layout.yTearBottom - MIN_UPPER_TICK_GAP_PX, layout.yTearTop - 4.0);
+        final double minAllowedY = layout.yTop + MIN_UPPER_TICK_GAP_PX;
+        if (maxAllowedY <= minAllowedY)
+        {
+            return chosen;
+        }
+
+        final double targetMidY = (layout.yTop + layout.upperUsableBottom) * 0.5;
+        final int minDecade = (int) Math.floor(Math.log10(Math.max(1.0, splitValue)));
+        final int maxDecade = (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)));
+
+        // Tier 1: powers of 10 (100, 1000, 10000, ...)
+        final List<Double> tier1 = new ArrayList<>();
+        for (int d = minDecade; d <= maxDecade; d++)
+        {
+            final double v = Math.pow(10.0, d);
+            if (v > splitValue * 1.12 && v < upperMax * 0.90)
+            {
+                tier1.add(v);
+            }
+        }
+        addNonOverlappingCandidates(tier1, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
+
+        // Tier 2: 2x and 5x powers of 10
+        final List<Double> tier2 = new ArrayList<>();
+        for (int d = minDecade; d <= maxDecade; d++)
+        {
+            final double p = Math.pow(10.0, d);
+            for (final double m : UPPER_TIER_2)
+            {
+                final double v = m * p;
+                if (v > splitValue * 1.12 && v < upperMax * 0.90)
+                {
+                    tier2.add(v);
+                }
+            }
+        }
+        addNonOverlappingCandidates(tier2, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
+
+        // Tier 3: fallback nice numbers only if no intermediate tick fit yet
+        if (chosen.size() == 1)
+        {
+            final List<Double> tier3 = new ArrayList<>();
+            for (int d = minDecade; d <= maxDecade; d++)
+            {
+                final double p = Math.pow(10.0, d);
+                for (final double m : UPPER_TIER_3)
+                {
+                    final double v = m * p;
+                    if (v > splitValue * 1.12 && v < upperMax * 0.90)
+                    {
+                        tier3.add(v);
+                    }
+                }
+            }
+            addNonOverlappingCandidates(tier3, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
+        }
+
+        chosen.sort(Double::compare);
+        return chosen;
+    }
+
+    private void addNonOverlappingCandidates(final List<Double> candidates, final List<Double> chosen, final List<Double> chosenYs,
+                                             final double minAllowedY, final double maxAllowedY, final double targetMidY,
+                                             final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        candidates.sort(Comparator.comparingDouble(v -> Math.abs(valueToJava2D(v, dataArea, edge) - targetMidY)));
+        for (final double v : candidates)
+        {
+            final double y = valueToJava2D(v, dataArea, edge);
+            if (y < minAllowedY || y > maxAllowedY)
+            {
+                continue;
+            }
+            boolean clear = true;
+            for (final double existingY : chosenYs)
+            {
+                if (Math.abs(y - existingY) < MIN_UPPER_TICK_GAP_PX)
+                {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear)
+            {
+                chosen.add(v);
+                chosenYs.add(y);
+            }
+        }
+    }
+
+    @Override
+    protected void drawAxisLine(final Graphics2D g2, final double cursor, final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        if (!RectangleEdge.isLeftOrRight(edge))
+        {
+            super.drawAxisLine(g2, cursor, dataArea, edge);
+            return;
+        }
+
+        final SplitLayout layout = computeLayout(dataArea);
+        final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        final Stroke prevStroke = g2.getStroke();
+        try
+        {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            // Lower linear spine
+            g2.setPaint(getAxisLinePaint());
+            g2.setStroke(getAxisLineStroke());
+            g2.draw(new Line2D.Double(cursor, layout.yBottom, cursor, layout.yTearBottom));
+
+            // Upper log-compressed spine in matching amber-muted accent
+            g2.setPaint(UPPER_AXIS_SPINE_COLOR);
+            g2.draw(new Line2D.Double(cursor, layout.yTearTop, cursor, layout.yTop));
+
+            // Crisp diagonal double-slash break marks centered inside the tear gap (clear of the splitValue tick mark)
+            final double midY = (layout.yTearTop + layout.yTearBottom) * 0.5;
+            final double slashOffset = Math.min(2.1, layout.tearPx * 0.21);
+            g2.setPaint(BREAK_SLASH_COLOR);
+            g2.setStroke(BREAK_SLASH_STROKE);
+            g2.draw(new Line2D.Double(cursor - 3.0, midY + slashOffset + 1.35, cursor + 3.0, midY + slashOffset - 1.35));
+            g2.draw(new Line2D.Double(cursor - 3.0, midY - slashOffset + 1.35, cursor + 3.0, midY - slashOffset - 1.35));
+        }
+        finally
+        {
+            g2.setStroke(prevStroke);
+            if (prevAa != null)
+            {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+            }
+        }
+    }
+
+    @Override
+    protected AxisState drawTickMarksAndLabels(final Graphics2D g2, final double cursor, final Rectangle2D plotArea,
+                                               final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        if (!RectangleEdge.isLeftOrRight(edge))
+        {
+            return super.drawTickMarksAndLabels(g2, cursor, plotArea, dataArea, edge);
+        }
+
+        final AxisState state = new AxisState(cursor);
+        if (isAxisLineVisible())
+        {
+            drawAxisLine(g2, cursor, dataArea, edge);
+        }
+
+        @SuppressWarnings("unchecked")
+        final List<ValueTick> ticks = refreshTicks(g2, state, dataArea, edge);
+        state.setTicks(ticks);
+
+        final Font baseFont = getTickLabelFont();
+        final Font upperFont = baseFont.deriveFont(Font.PLAIN);
+        final float ol = getTickMarkOutsideLength();
+        final float il = getTickMarkInsideLength();
+
+        for (final ValueTick tick : ticks)
+        {
+            final boolean isUpper = tick.getValue() > splitValue + 1.0e-6;
+            final float y = (float) valueToJava2D(tick.getValue(), dataArea, edge);
+
+            if (isTickLabelsVisible())
+            {
+                g2.setFont(isUpper ? upperFont : baseFont);
+                g2.setPaint(isUpper ? UPPER_ACCENT_COLOR : getTickLabelPaint());
+                final float[] anchorPoint = calculateAnchorPoint(tick, cursor, dataArea, edge);
+                TextUtils.drawRotatedString(tick.getText(), g2, anchorPoint[0], anchorPoint[1], tick.getTextAnchor(), tick.getAngle(),
+                                            tick.getRotationAnchor());
+            }
+
+            if (isTickMarksVisible())
+            {
+                g2.setPaint(isUpper ? UPPER_AXIS_SPINE_COLOR : getTickMarkPaint());
+                g2.setStroke(getTickMarkStroke());
+                final Line2D mark = (edge == RectangleEdge.LEFT) ? new Line2D.Double(cursor - ol, y, cursor + il, y)
+                                                                 : new Line2D.Double(cursor - il, y, cursor + ol, y);
+                g2.draw(mark);
+            }
+        }
+
+        double used = 0.0;
+        if (isTickLabelsVisible())
+        {
+            used += findMaximumTickLabelWidth(ticks, g2, plotArea, isVerticalTickLabels());
+            if (edge == RectangleEdge.LEFT)
+            {
+                state.cursorLeft(used);
+            }
+            else
+            {
+                state.cursorRight(used);
+            }
+        }
+
+        return state;
+    }
+
+    private static String extractUnitSuffix(final String axisLabel)
+    {
+        if (axisLabel == null)
+        {
+            return "";
+        }
+        final int open = axisLabel.indexOf('[');
+        final int close = axisLabel.indexOf(']', open + 1);
+        if (open >= 0 && close > open + 1)
+        {
+            return axisLabel.substring(open + 1, close).trim();
+        }
+        return "";
+    }
+}

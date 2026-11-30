@@ -57,6 +57,7 @@ public class ModernTimerChartTest
         JFreeChartUtils.setModernChartStyle(false);
         JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
         JFreeChartUtils.setModernRuntimePercentile(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE);
+        JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
     }
 
     @Test
@@ -171,6 +172,48 @@ public class ModernTimerChartTest
         // Verify saved modern WebP charts exist
         Assert.assertTrue(new File(config.getChartDirectory(), "TOrder_Clean.webp").isFile());
         Assert.assertTrue(new File(config.getChartDirectory(), "TOrder_ErrOnly.webp").isFile());
+    }
+
+    @Test
+    public void actionWithExtremeOutlierSplitsMainAndHistogramPlotsInModernMode() throws IOException
+    {
+        final ReportGeneratorConfiguration config = createConfig();
+        final ActionsReportProvider provider = new ActionsReportProvider();
+        provider.setConfiguration(config);
+
+        final ActionDataProcessor processor = new ActionDataProcessor("AfterpayWidget", provider);
+        for (int i = 0; i < 60; i++)
+        {
+            final ActionData action = new ActionData("AfterpayWidget");
+            action.setTime(START_TIME + i * 2_000L);
+            action.setRunTime(i == 42 ? 2_900 : (80 + (i % 5) * 12));
+            action.setFailed(false);
+            processor.processDataRecord(action);
+        }
+
+        final TimeSeries runtimeSeries = JFreeChartUtils.toMinMaxTimeSeries(processor.getRunTimeValueSet(), "Runtime");
+        final TimeSeries avgSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(runtimeSeries,
+                                                                                        config.getCommonMovingAverageConfig());
+        final XYIntervalSeries histSeries = processor.getHistogramValueSet().toSeries("Distribution");
+        final TimeSeries errSeries = new TimeSeries("Errors/s");
+
+        JFreeChartUtils.setModernChartStyle(true);
+        final JFreeChart chart = processor.createResponseTimeAndErrorsChart("AfterpayWidget", runtimeSeries, avgSeries, histSeries,
+                                                                            errSeries, -1);
+        assertSubplotCounts(chart, 2, 2);
+
+        final CombinedRangeXYPlot outerPlot = (CombinedRangeXYPlot) chart.getXYPlot();
+        final CombinedDomainXYPlot leftPlot = (CombinedDomainXYPlot) outerPlot.getSubplots().get(0);
+        final CombinedDomainXYPlot rightPlot = (CombinedDomainXYPlot) outerPlot.getSubplots().get(1);
+        final org.jfree.chart.plot.XYPlot mainRuntimePlot = (org.jfree.chart.plot.XYPlot) leftPlot.getSubplots().get(0);
+        final org.jfree.chart.plot.XYPlot sideHistogramPlot = (org.jfree.chart.plot.XYPlot) rightPlot.getSubplots().get(0);
+
+        Assert.assertEquals("ModernSplitRangeAxis", mainRuntimePlot.getRangeAxis().getClass().getSimpleName());
+        Assert.assertEquals("ModernSplitRangeAxis", sideHistogramPlot.getRangeAxis().getClass().getSimpleName());
+        Assert.assertEquals(mainRuntimePlot.getRangeAxis().getUpperBound(), sideHistogramPlot.getRangeAxis().getUpperBound(), 1.0e-6);
+
+        JFreeChartUtils.saveChart(chart, "AfterpayWidget_Split", config.getChartDirectory(), 900, 300);
+        Assert.assertTrue(new File(config.getChartDirectory(), "AfterpayWidget_Split.webp").isFile());
     }
 
     private ReportGeneratorConfiguration createConfig() throws IOException

@@ -1499,7 +1499,7 @@ html.dark-theme .wb-kpi-val.highlight-cph {
 .wb-echart-box {
   inline-size: 100%;
   max-inline-size: 1120px;
-  block-size: 360px;
+  block-size: 400px;
 }
 
 .workbench-footnote,
@@ -2417,7 +2417,7 @@ html.dark-theme .stream-sticky-header {
   min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: 960px;
-  block-size: 340px;
+  block-size: 400px;
 }
 .stream-load-bar {
   display: flex;

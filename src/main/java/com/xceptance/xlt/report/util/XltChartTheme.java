@@ -129,6 +129,8 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final RectangleInsets MODERN_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 56);
 
+    private static final RectangleInsets MODERN_SPLIT_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 196);
+
     private static final RectangleInsets MODERN_LEGEND_PADDING = new RectangleInsets(4, 8, 2, 8);
 
     private static final double MODERN_COMBINED_PLOT_GAP = 10.0;
@@ -390,7 +392,8 @@ public class XltChartTheme extends StandardChartTheme
                 title.setMaximumLinesToDisplay(TEXTTITLE_MAXLINES);
                 title.setHorizontalAlignment(HorizontalAlignment.LEFT);
                 title.setTextAlignment(HorizontalAlignment.LEFT);
-                title.setPadding(MODERN_TEXTTITLE_PADDING);
+                final boolean hasSplitAxis = JFreeChartUtils.findSplitRangeAxis(chart.getPlot()) != null;
+                title.setPadding(hasSplitAxis ? MODERN_SPLIT_TEXTTITLE_PADDING : MODERN_TEXTTITLE_PADDING);
             }
         }
         else

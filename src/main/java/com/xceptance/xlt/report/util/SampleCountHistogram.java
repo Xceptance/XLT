@@ -20,6 +20,7 @@ import java.awt.geom.Rectangle2D;
 import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.ui.RectangleEdge;
+import org.jfree.data.xy.XYIntervalSeries;
 
 /**
  * Compact per-bucket sample frequency tracker used to reconstruct true vertical sample density and accurate pooled
@@ -270,7 +271,8 @@ final class SampleCountHistogram
         final double yMinPx = dataArea.getMinY();
         final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
         final double rangeLower = rangeAxis.getLowerBound();
-        final double rangeUpper = rangeAxis.getUpperBound();
+        final double rangeUpper = (rangeAxis instanceof ModernSplitRangeAxis splitAxis) ? splitAxis.getSplitValue()
+                                                                                        : rangeAxis.getUpperBound();
 
         for (int b = 0; b < BIN_COUNT; b++)
         {
@@ -301,8 +303,14 @@ final class SampleCountHistogram
                 continue;
             }
 
+            final double fullSpan = Math.max(1.0e-6, vHi - vLo);
             vLo = Math.max(vLo, rangeLower);
             vHi = Math.min(vHi, rangeUpper);
+            final double effectiveCount = c * Math.clamp((vHi - vLo) / fullSpan, 0.0, 1.0);
+            if (effectiveCount <= 0.0)
+            {
+                continue;
+            }
 
             final double pyLo = rangeAxis.valueToJava2D(vLo, dataArea, edge);
             final double pyHi = rangeAxis.valueToJava2D(vHi, dataArea, edge);
@@ -313,7 +321,7 @@ final class SampleCountHistogram
 
             final int tyTop = Math.clamp((int) Math.floor(((Math.min(pyLo, pyHi) - yMinPx) / hPx) * ny), 0, ny - 1);
             final int tyBot = Math.clamp((int) Math.floor(((Math.max(pyLo, pyHi) - yMinPx) / hPx) * ny), 0, ny - 1);
-            final float weight = c / (float) (tyBot - tyTop + 1);
+            final float weight = (float) (effectiveCount / (tyBot - tyTop + 1));
             for (int ty = tyTop; ty <= tyBot; ty++)
             {
                 colCounts[ty] += weight;
@@ -336,7 +344,9 @@ final class SampleCountHistogram
         }
 
         final double v = (rangeAxis instanceof LogarithmicAxis && rawValue < MIN_LOG_VALUE) ? MIN_LOG_VALUE : rawValue;
-        if (v < rangeAxis.getLowerBound() || v > rangeAxis.getUpperBound())
+        final double rangeUpper = (rangeAxis instanceof ModernSplitRangeAxis splitAxis) ? splitAxis.getSplitValue()
+                                                                                        : rangeAxis.getUpperBound();
+        if (v < rangeAxis.getLowerBound() || v > rangeUpper)
         {
             return;
         }
@@ -349,5 +359,125 @@ final class SampleCountHistogram
 
         final int ty = Math.clamp((int) Math.floor(((py - dataArea.getMinY()) / hPx) * ny), 0, ny - 1);
         colCounts[ty] += count;
+    }
+
+    /**
+     * Counts samples in {@code pooledBins} whose bin midpoint exceeds {@code threshold}.
+     */
+    static long countAbove(final long[] pooledBins, final double threshold)
+    {
+        long above = 0L;
+        for (int b = 0; b < BIN_COUNT; b++)
+        {
+            final long c = pooledBins[b];
+            if (c <= 0L)
+            {
+                continue;
+            }
+            if (BIN_LOW[b] > threshold)
+            {
+                above += c;
+            }
+            else if (BIN_HIGH[b] > threshold)
+            {
+                final double frac = (BIN_HIGH[b] - threshold) / Math.max(1.0e-6, BIN_HIGH[b] - BIN_LOW[b]);
+                above += Math.round(c * frac);
+            }
+        }
+        return above;
+    }
+
+    /**
+     * Projects a pooled global sample distribution onto crisp, non-straddling marginal histogram bins aligned with a
+     * {@link ModernSplitRangeAxis}: linear bins over {@code [0, splitValue]} and log-uniform bins over
+     * {@code [splitValue, upperMax]}.
+     */
+    static XYIntervalSeries buildSplitHistogramSeries(final String seriesKey, final long[] pooledBins, final double splitValue,
+                                                      final double upperMax)
+    {
+        final XYIntervalSeries series = new XYIntervalSeries(seriesKey);
+        final int lowerBins = 72;
+        final int upperBins = 20;
+        final double lowerStep = splitValue / lowerBins;
+        final double logSpan = Math.log(upperMax / splitValue);
+
+        final double[] lowerCounts = new double[lowerBins];
+        final double[] upperCounts = new double[upperBins];
+
+        for (int b = 0; b < BIN_COUNT; b++)
+        {
+            final long c = pooledBins[b];
+            if (c <= 0L)
+            {
+                continue;
+            }
+
+            final double lo = BIN_LOW[b];
+            final double hi = BIN_HIGH[b];
+            final double span = Math.max(1.0e-6, hi - lo);
+
+            // Lower linear portion [0, splitValue]
+            if (lo < splitValue)
+            {
+                final double segLo = Math.max(0.0, lo);
+                final double segHi = Math.min(splitValue, hi);
+                if (segHi > segLo)
+                {
+                    final double segCount = c * ((segHi - segLo) / span);
+                    final int first = Math.clamp((int) Math.floor(segLo / lowerStep), 0, lowerBins - 1);
+                    final int last = Math.clamp((int) Math.floor(Math.max(segLo, segHi - 1.0e-6) / lowerStep), first, lowerBins - 1);
+                    for (int idx = first; idx <= last; idx++)
+                    {
+                        final double binLo = idx * lowerStep;
+                        final double binHi = (idx == lowerBins - 1) ? splitValue : (idx + 1) * lowerStep;
+                        final double ov = Math.max(0.0, Math.min(segHi, binHi) - Math.max(segLo, binLo));
+                        lowerCounts[idx] += segCount * (ov / (segHi - segLo));
+                    }
+                }
+            }
+
+            // Upper log-uniform portion (splitValue, upperMax]
+            if (hi > splitValue)
+            {
+                final double segLo = Math.max(splitValue, lo);
+                final double segHi = Math.min(upperMax, hi);
+                if (segHi > segLo)
+                {
+                    final double segCount = c * ((segHi - segLo) / span);
+                    final double fLo = Math.clamp(Math.log(segLo / splitValue) / logSpan, 0.0, 1.0);
+                    final double fHi = Math.clamp(Math.log(segHi / splitValue) / logSpan, fLo, 1.0);
+                    final int first = Math.clamp((int) Math.floor(fLo * upperBins), 0, upperBins - 1);
+                    final int last = Math.clamp((int) Math.floor(Math.max(fLo, fHi - 1.0e-9) * upperBins), first, upperBins - 1);
+                    final double share = segCount / (last - first + 1);
+                    for (int idx = first; idx <= last; idx++)
+                    {
+                        upperCounts[idx] += share;
+                    }
+                }
+            }
+        }
+
+        for (int i = 0; i < lowerBins; i++)
+        {
+            if (lowerCounts[i] > 0.0)
+            {
+                final double y0 = i * lowerStep;
+                final double y1 = (i == lowerBins - 1) ? splitValue : (i + 1) * lowerStep;
+                series.add(lowerCounts[i], 0.0, lowerCounts[i], (y0 + y1) * 0.5, y0, y1);
+            }
+        }
+        // Small epsilon keeps upper bars strictly above splitValue so valueToJava2D maps both endpoints into the upper lane
+        final double eps = Math.max(1.0e-4, splitValue * 1.0e-6);
+        for (int i = 0; i < upperBins; i++)
+        {
+            if (upperCounts[i] > 0.0)
+            {
+                final double y0 = (i == 0) ? (splitValue + eps) : splitValue * Math.exp((i / (double) upperBins) * logSpan);
+                final double y1 = (i == upperBins - 1) ? upperMax : splitValue * Math.exp(((i + 1) / (double) upperBins) * logSpan);
+                series.add(upperCounts[i], 0.0, upperCounts[i], (y0 + y1) * 0.5, y0, y1);
+            }
+        }
+
+        return series;
     }
 }

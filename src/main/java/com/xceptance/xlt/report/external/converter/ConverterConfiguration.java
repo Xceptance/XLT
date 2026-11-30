@@ -85,7 +85,7 @@ public class ConverterConfiguration extends AbstractConfiguration
                     loadProperties(new File(configDirectory, XltConstants.LOAD_REPORT_PROPERTY_FILENAME));
 
                     chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 600);
-                    chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
+                    chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 400);
 
                     INITIALIZED = true;
                 }

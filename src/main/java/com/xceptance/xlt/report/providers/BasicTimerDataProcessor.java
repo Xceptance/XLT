@@ -22,10 +22,10 @@ import java.nio.file.Files;
 import java.util.List;
 
 import org.jfree.chart.JFreeChart;
+import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.CombinedRangeXYPlot;
 import org.jfree.chart.plot.XYPlot;
-import org.jfree.data.Range;
 import org.jfree.data.time.TimeSeries;
 import org.jfree.data.time.TimeSeriesCollection;
 import org.jfree.data.xy.XYIntervalSeries;
@@ -293,7 +293,7 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
     {
         final ChartScale chartScale = ((ReportGeneratorConfiguration) getConfiguration()).getChartScale();
         final boolean modern = JFreeChartUtils.isModernChartStyle();
-        Range responseTimeRange = null;
+        ValueAxis responseTimeRangeAxis = null;
 
         // create outer combined plot
         final CombinedRangeXYPlot outerCombinedPlot = new CombinedRangeXYPlot();
@@ -326,8 +326,8 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
             leftCombinedPlot.add(errorPlot, 1);
 
-            // remember response time range as we need it for the histogram as well
-            responseTimeRange = responseTimePlot.getRangeAxis().getRange();
+            // remember response time range axis so the side histogram mirrors linear, log, or auto-split geometry
+            responseTimeRangeAxis = responseTimePlot.getRangeAxis();
         }
 
         // add the right plot
@@ -340,8 +340,8 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
             outerCombinedPlot.add(rightCombinedPlot, 1);
 
             // add histogram plot
-            final XYPlot histogramPlot = JFreeChartUtils.createHistogramPlot(responseTimeHistogramSeries, responseTimeRange, chartScale,
-                                                                             chartCappingValue);
+            final XYPlot histogramPlot = JFreeChartUtils.createHistogramPlot(responseTimeHistogramSeries, responseTimeRangeAxis,
+                                                                             responseTimeSeries, chartScale, chartCappingValue);
 
             rightCombinedPlot.add(histogramPlot, 3);
 
