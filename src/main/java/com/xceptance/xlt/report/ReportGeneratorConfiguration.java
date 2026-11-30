@@ -1868,7 +1868,7 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
             catch (final InvalidMergeRuleException imre)
             {
                 // Log it and continue with next rule.
-                final String errMsg = StringUtils.capitalize(ruleType) + " processing rule '" + basePropertyName + "' is invalid. " + imre.getMessage();
+                final String errMsg = StringUtils.capitalize(ruleType) + "' processing rule '" + basePropertyName + "' is invalid. " + imre.getMessage();
                 System.err.println(errMsg);
                 // remember that we encountered an invalid merge rule
                 invalidRulePresent = true;

@@ -22,8 +22,6 @@ import com.xceptance.xlt.api.util.XltCharBuffer;
 /**
  * Adapter class wrapping {@link ActionData} as {@link RequestData} to reuse the existing request merge rules engine
  * and condition evaluators for grouping actions.
- * 
- * @author Antigravity
  */
 public class ActionDataRequestWrapper extends RequestData
 {
@@ -43,17 +41,17 @@ public class ActionDataRequestWrapper extends RequestData
         this.actionData = actionData;
 
         // Populate base TimerData / Data attributes from ActionData
-        this.setTime(actionData.getTime());
-        this.setRunTime(actionData.getRunTime());
-        this.setFailed(actionData.hasFailed());
-        this.setAgentName(actionData.getAgentName());
-        this.setTransactionName(actionData.getTransactionName());
+        setTime(actionData.getTime());
+        setRunTime(actionData.getRunTime());
+        setFailed(actionData.hasFailed());
+        setAgentName(actionData.getAgentName());
+        setTransactionName(actionData.getTransactionName());
 
         // Initialize request-specific fields with safe defaults to prevent NPEs in conditions
-        this.setUrl(XltCharBuffer.EMPTY);
-        this.setContentType(XltCharBuffer.EMPTY);
-        this.setHttpMethod(XltCharBuffer.EMPTY);
-        this.setResponseCode(200);
+        setUrl(XltCharBuffer.EMPTY);
+        setContentType(XltCharBuffer.EMPTY);
+        setHttpMethod(XltCharBuffer.EMPTY);
+        setResponseCode(200);
     }
 
     /**
