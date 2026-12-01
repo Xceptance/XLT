@@ -294,6 +294,7 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
         final ChartScale chartScale = ((ReportGeneratorConfiguration) getConfiguration()).getChartScale();
         final boolean modern = JFreeChartUtils.isModernChartStyle();
         ValueAxis responseTimeRangeAxis = null;
+        long cumulativeErrorTotal = 0L;
 
         // create outer combined plot
         final CombinedRangeXYPlot outerCombinedPlot = new CombinedRangeXYPlot();
@@ -318,10 +319,11 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
             final String errorAxisTitle = modern ? String.valueOf(errorsSeries.getKey()) : "Errors";
             final XYPlot errorPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorsSeries), null, errorAxisTitle,
                                                                    JFreeChartUtils.COLOR_ERROR);
-            if (modern && !(this instanceof TransactionDataProcessor))
+            if (modern)
             {
-                JFreeChartUtils.addErrorRatePerMinuteOverlay(errorPlot, errorsPerSecondValueSet, minMaxValueSetSize, getStartTime(),
-                                                             getEndTime(), getCommonMovingAverageConfig(), false);
+                cumulativeErrorTotal = JFreeChartUtils.addCumulativeErrorTotalOverlay(errorPlot, errorsPerSecondValueSet,
+                                                                                      minMaxValueSetSize, getStartTime(), getEndTime(),
+                                                                                      false);
             }
 
             leftCombinedPlot.add(errorPlot, 1);
@@ -345,10 +347,12 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
             rightCombinedPlot.add(histogramPlot, 3);
 
-            // add spacer plot matching the error subplot
-            final XYPlot spacerPlot = JFreeChartUtils.createSpacerPlot();
+            // add right-hand cumulative total axis aligned with the error subplot when errors occurred, else blank spacer
+            final XYPlot errorRightPlot = (modern && cumulativeErrorTotal > 0L)
+                                                                                ? JFreeChartUtils.createErrorTotalRightAxisPlot(cumulativeErrorTotal)
+                                                                                : JFreeChartUtils.createSpacerPlot();
 
-            rightCombinedPlot.add(spacerPlot, 1);
+            rightCombinedPlot.add(errorRightPlot, 1);
         }
 
         // finally create the chart

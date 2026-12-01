@@ -22,6 +22,7 @@ import java.util.List;
 
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.LogarithmicAxis;
+import org.jfree.chart.axis.TickType;
 import org.jfree.chart.axis.ValueTick;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.ui.RectangleEdge;
@@ -110,7 +111,9 @@ public class ModernSplitRangeAxisTest
                 Assert.assertEquals(40000.0, ticks.get(ticks.size() - 1).getValue(), 1.0e-6);
 
                 boolean sawSplit = false;
-                double prevUpperY = Double.NaN;
+                double prevUpperMajorY = Double.NaN;
+                double prevUpperAnyY = Double.NaN;
+                int upperMinorCount = 0;
                 for (final ValueTick t : ticks)
                 {
                     if (Math.abs(t.getValue() - 400.0) < 1.0e-6)
@@ -120,16 +123,41 @@ public class ModernSplitRangeAxisTest
                     if (t.getValue() > 400.0)
                     {
                         final double y = axis.valueToJava2D(t.getValue(), area, RectangleEdge.LEFT);
-                        if (Double.isFinite(prevUpperY))
+                        if (Double.isFinite(prevUpperAnyY))
                         {
-                            Assert.assertTrue("Upper ticks must not collide vertically at height " + height,
-                                              Math.abs(prevUpperY - y) >= 13.0);
+                            Assert.assertTrue("Upper gridlines must maintain clean vertical spacing at height " + height,
+                                              Math.abs(prevUpperAnyY - y) >= ModernSplitRangeAxis.MIN_UPPER_MINOR_GAP_PX - 0.1);
                         }
-                        prevUpperY = y;
+                        prevUpperAnyY = y;
+
+                        if (t.getTickType() == TickType.MINOR)
+                        {
+                            Assert.assertEquals("Upper minor sublines must not emit text labels", "", t.getText());
+                            upperMinorCount++;
+                        }
+                        else
+                        {
+                            if (Double.isFinite(prevUpperMajorY))
+                            {
+                                Assert.assertTrue("Upper major ticks must not collide vertically at height " + height,
+                                                  Math.abs(prevUpperMajorY - y) >= 13.0);
+                            }
+                            prevUpperMajorY = y;
+                        }
                     }
                 }
                 Assert.assertTrue("Lower zone should terminate cleanly at splitValue", sawSplit);
+                Assert.assertTrue("Upper log zone should emit minor sublines for readability at height " + height, upperMinorCount >= 1);
             }
+
+            // Narrower log span (e.g. 1,200..8,000) should fill wide gaps with both major (e.g. 4,000) and minor sublines
+            final ModernSplitRangeAxis narrowAxis = new ModernSplitRangeAxis("Runtime [ms]", 1200.0, 8000.0);
+            final Rectangle2D area230 = new Rectangle2D.Double(60.0, 10.0, 720.0, 230.0);
+            final List<ValueTick> narrowTicks = narrowAxis.refreshTicksVertical(g2, area230, RectangleEdge.LEFT);
+            final long upperMajors = narrowTicks.stream().filter(t -> t.getValue() > 1200.0 && t.getTickType() == TickType.MAJOR).count();
+            final long upperMinors = narrowTicks.stream().filter(t -> t.getValue() > 1200.0 && t.getTickType() == TickType.MINOR).count();
+            Assert.assertTrue("Expected at least 3 upper major ticks on 1,200..8,000 (got " + upperMajors + ")", upperMajors >= 3);
+            Assert.assertTrue("Expected multiple minor sublines on 1,200..8,000 (got " + upperMinors + ")", upperMinors >= 2);
         }
         finally
         {

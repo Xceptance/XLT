@@ -20,23 +20,26 @@ import java.awt.Font;
 import java.text.FieldPosition;
 import java.text.NumberFormat;
 import java.text.ParsePosition;
+import java.util.Locale;
 
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.NumberTickUnit;
 
 /**
- * Secondary right-hand error-rate axis displaying compact {@code 0/m} and top-rate ticks without being overwritten by
- * standard theme defaults.
+ * Secondary right-hand cumulative error-total axis displaying compact {@code 0} and exact total-error ticks without
+ * being overwritten by standard theme defaults.
  */
 final class ModernErrorRateAxis extends NumberAxis
 {
     private static final long serialVersionUID = 1L;
 
-    ModernErrorRateAxis(final double topTick, final Color paint, final Font font)
+    static final double HEADROOM_FACTOR = 1.15;
+
+    ModernErrorRateAxis(final double totalCount, final Color paint, final Font font)
     {
         super(null);
-        final double clampedTop = Math.max(1.0, topTick);
-        setRange(0.0, clampedTop * 1.15);
+        final double clampedTop = Math.max(1.0, Math.rint(totalCount));
+        setRange(0.0, clampedTop * HEADROOM_FACTOR);
         setAutoRangeIncludesZero(true);
         setTickUnit(new NumberTickUnit(clampedTop));
         setNumberFormatOverride(new NumberFormat()
@@ -46,13 +49,13 @@ final class ModernErrorRateAxis extends NumberAxis
             @Override
             public StringBuffer format(final double number, final StringBuffer toAppendTo, final FieldPosition pos)
             {
-                return toAppendTo.append(Math.round(number)).append("/m");
+                return toAppendTo.append(formatTotalCount(Math.round(number)));
             }
 
             @Override
             public StringBuffer format(final long number, final StringBuffer toAppendTo, final FieldPosition pos)
             {
-                return toAppendTo.append(number).append("/m");
+                return toAppendTo.append(formatTotalCount(number));
             }
 
             @Override
@@ -65,5 +68,14 @@ final class ModernErrorRateAxis extends NumberAxis
         setTickLabelFont(font);
         setAxisLinePaint(new Color(0x94A3B8));
         setTickMarkPaint(new Color(0x94A3B8));
+    }
+
+    static String formatTotalCount(final long count)
+    {
+        if (count >= 1_000_000L)
+        {
+            return String.format(Locale.US, "%.1fM", count / 1_000_000.0);
+        }
+        return NumberFormat.getIntegerInstance(Locale.US).format(count);
     }
 }

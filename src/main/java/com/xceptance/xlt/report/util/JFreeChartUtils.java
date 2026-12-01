@@ -292,9 +292,16 @@ public final class JFreeChartUtils
     private static final String MODERN_BRAND_TEXT = "XLT";
 
     /**
+     * Royal blue curve color used for the moving average line in modern charts ({@code #1D4ED8}).
+     */
+    private static final Color MODERN_COLOR_MOVING_AVERAGE = new Color(0x1D4ED8);
+
+    /**
      * Violet curve color used for the configurable moving runtime percentile line in modern charts ({@code #7C3AED}).
      */
     public static final Color MODERN_COLOR_PERCENTILE = new Color(0x7C3AED);
+
+    private static final Color MODERN_CURVE_HALO = new Color(255, 255, 255, 192);
 
     /**
      * Delicate crimson-brown stroke color used for moving error rate overlays in modern charts ({@code #7F1D1D}).
@@ -1103,74 +1110,34 @@ public final class JFreeChartUtils
         {
             int nextSlot = 0;
 
-            // Moving Average (on top & first in legend when present)
+            // Moving Average (on top with subtle halo so it stays crisp over dense sample dots)
             if (movingAverageSeries != null)
             {
-                final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
-                movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-
+                final XYLineAndShapeRenderer movingAverageLineRenderer = new ModernHaloLineRenderer(MODERN_COLOR_MOVING_AVERAGE, 1.55f,
+                                                                                                    MODERN_CURVE_HALO, 2.8f);
                 plot.setRenderer(nextSlot, movingAverageLineRenderer);
                 plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
                 nextSlot++;
             }
 
-            if (isRuntimePlot)
+            // Configurable moving percentile curve (e.g. P95 or P99) for runtime plots, or omitted if disabled
+            if (isRuntimePlot && runtimePctResult != null && runtimePctResult.percentileSeries != null)
             {
-                final MovingPercentileResult pctResult = runtimePctResult;
-
-                // Configurable moving percentile curve (e.g. P95 or P99), or omitted if disabled
-                if (pctResult.percentileSeries != null)
+                if (chartScale == ChartScale.LOGARITHMIC)
                 {
-                    if (chartScale == ChartScale.LOGARITHMIC)
-                    {
-                        adjustSeriesForLogarithmicAxes(pctResult.percentileSeries);
-                    }
-                    final XYLineAndShapeRenderer pctRenderer = createLineRenderer(MODERN_COLOR_PERCENTILE);
-                    pctRenderer.setSeriesStroke(0, new BasicStroke(1.45f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-
-                    plot.setRenderer(nextSlot, pctRenderer);
-                    plot.setDataset(nextSlot, new TimeSeriesCollection(pctResult.percentileSeries));
+                    adjustSeriesForLogarithmicAxes(runtimePctResult.percentileSeries);
                 }
-                if (movingAverageSeries != null)
-                {
-                    nextSlot = 2;
-                }
-                else
-                {
-                    nextSlot++;
-                }
-
-                // Crisp, needle-free high (> percentile) and genuine low outliers (separate dataset instances so
-                // XYPlot.getLegendItems resolves each slot's own renderer)
-                final String outlierLabel = (activePct > 0.0) ? "Outliers" : "Outliers (>P95)";
-                plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.upperThresholds, pctResult.lowerThresholds,
-                                                                      outlierLabel));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                final XYLineAndShapeRenderer pctRenderer = new ModernHaloLineRenderer(MODERN_COLOR_PERCENTILE, 1.50f,
+                                                                                      MODERN_CURVE_HALO, 2.65f);
+                plot.setRenderer(nextSlot, pctRenderer);
+                plot.setDataset(nextSlot, new TimeSeriesCollection(runtimePctResult.percentileSeries));
                 nextSlot++;
-
-                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
-                plot.setRenderer(nextSlot, new ModernDensityRenderer(true, pctResult.highVolumeDensity, pctResult.p25, pctResult.p75));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
             }
-            else
-            {
-                if (movingAverageSeries != null)
-                {
-                    nextSlot = 2;
-                }
 
-                final MovingPercentileResult bandResult = computeMovingPercentile(series, effectiveMaConfig, 0.0, false);
-
-                // Needle-free Min/Max boundary dots
-                plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, null, "Min/Max"));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
-                nextSlot++;
-
-                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
-                plot.setRenderer(nextSlot,
-                                 new ModernDensityRenderer(false, bandResult.highVolumeDensity, bandResult.p25, bandResult.p75));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
-            }
+            // Crisp antialiased scatter dots for all recorded bucket values (drawn underneath the summary curves)
+            final String dotsLabel = (series != null && series.getKey() != null) ? series.getKey().toString() : "Values";
+            plot.setRenderer(nextSlot, new ModernDotsRenderer(dotsLabel));
+            plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
         }
         else
         {
@@ -1507,33 +1474,19 @@ public final class JFreeChartUtils
         return MovingAverageConfiguration.createPercentageConfig(5);
     }
 
-    static final long MIN_DENSITY_TOTAL_SAMPLES = 10_000L;
-
-    static final double MIN_DENSITY_AVG_SAMPLES_PER_BUCKET = 15.0;
-
     private static final class MovingPercentileResult
     {
         private final TimeSeries percentileSeries;
 
         private final double[] upperThresholds;
 
-        private final double[] lowerThresholds;
-
-        private final double[] p25;
-
         private final double[] p75;
 
-        private final boolean highVolumeDensity;
-
-        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] upperThresholds, final double[] lowerThresholds,
-                                       final double[] p25, final double[] p75, final boolean highVolumeDensity)
+        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] upperThresholds, final double[] p75)
         {
             this.percentileSeries = percentileSeries;
             this.upperThresholds = upperThresholds;
-            this.lowerThresholds = lowerThresholds;
-            this.p25 = p25;
             this.p75 = p75;
-            this.highVolumeDensity = highVolumeDensity;
         }
     }
 
@@ -1542,10 +1495,7 @@ public final class JFreeChartUtils
     {
         final int n = series.getItemCount();
         final double[] upperThresholds = new double[n];
-        final double[] lowerThresholds = new double[n];
-        final double[] p25 = new double[n];
         final double[] p75 = new double[n];
-        Arrays.fill(lowerThresholds, java.lang.Double.NEGATIVE_INFINITY);
 
         final double effectivePct = (configuredPercentile > 0.0) ? configuredPercentile : DEFAULT_MODERN_RUNTIME_PERCENTILE;
         final String pctLabel = "P" + ReportUtils.formatValue(effectivePct) + " (" + config.getName() + ")";
@@ -1553,31 +1503,20 @@ public final class JFreeChartUtils
 
         if (n == 0)
         {
-            return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, false);
+            return new MovingPercentileResult(pctSeries, upperThresholds, p75);
         }
 
         final long[] times = new long[n];
-        long totalSamples = 0L;
-        int populatedBuckets = 0;
         boolean hasDoubleMinMax = false;
         for (int i = 0; i < n; i++)
         {
             final TimeSeriesDataItem item = series.getDataItem(i);
             times[i] = item.getPeriod().getFirstMillisecond();
-            final long vc = extractSampleCount(item);
-            if (vc > 0L)
-            {
-                totalSamples += vc;
-                populatedBuckets++;
-            }
             if (item instanceof DoubleMinMaxTimeSeriesDataItem)
             {
                 hasDoubleMinMax = true;
             }
         }
-
-        final boolean highVolumeDensity = populatedBuckets > 0 && totalSamples >= MIN_DENSITY_TOTAL_SAMPLES &&
-                                          ((double) totalSamples / populatedBuckets) >= MIN_DENSITY_AVG_SAMPLES_PER_BUCKET;
 
         final long halfWindowMs = computeHalfWindowMs(times, config);
         final long minT = times[0];
@@ -1585,8 +1524,8 @@ public final class JFreeChartUtils
 
         if (hasDoubleMinMax)
         {
-            computeDoubleSeriesBand(series, times, halfWindowMs, minT, maxT, p25, p75);
-            return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
+            computeDoubleSeriesP75(series, times, halfWindowMs, minT, maxT, p75);
+            return new MovingPercentileResult(pctSeries, upperThresholds, p75);
         }
 
         final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
@@ -1615,24 +1554,11 @@ public final class JFreeChartUtils
             final TimeSeriesDataItem item = series.getDataItem(i);
             final double fallback = extractBucketMax(item);
             final double fallbackMid = item.getValue() != null ? item.getValue().doubleValue() : fallback;
-            final double q25 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.25, fallbackMid);
             final double q75 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.75, fallbackMid);
             final double pctVal = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, effectivePct / 100.0, fallback);
 
-            p25[i] = q25;
-            p75[i] = Math.max(q25, q75);
+            p75[i] = q75;
             upperThresholds[i] = (totalCount <= 1L) ? fallback : pctVal;
-
-            if (totalCount >= 20L)
-            {
-                final double q05 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.05, q25);
-                final double iqr = Math.max(0.0, p75[i] - p25[i]);
-                final double fence = Math.min(q05, p25[i] - 1.5 * iqr);
-                if (fence > 0.0)
-                {
-                    lowerThresholds[i] = fence;
-                }
-            }
 
             if (pctSeries != null)
             {
@@ -1640,7 +1566,7 @@ public final class JFreeChartUtils
             }
         }
 
-        return new MovingPercentileResult(pctSeries, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
+        return new MovingPercentileResult(pctSeries, upperThresholds, p75);
     }
 
     private static long extractSampleCount(final TimeSeriesDataItem item)
@@ -1656,8 +1582,8 @@ public final class JFreeChartUtils
         return item.getValue() != null ? 1L : 0L;
     }
 
-    private static void computeDoubleSeriesBand(final TimeSeries series, final long[] times, final long halfWindowMs, final long minT,
-                                                final long maxT, final double[] p25, final double[] p75)
+    private static void computeDoubleSeriesP75(final TimeSeries series, final long[] times, final long halfWindowMs, final long minT,
+                                               final long maxT, final double[] p75)
     {
         final int n = times.length;
         int left = 0;
@@ -1715,15 +1641,12 @@ public final class JFreeChartUtils
             if (count > 0)
             {
                 Arrays.sort(scratch, 0, count);
-                p25[i] = pickSortedQuantile(scratch, count, 0.25);
                 p75[i] = pickSortedQuantile(scratch, count, 0.75);
             }
             else
             {
                 final Number v = series.getValue(i);
-                final double fallback = v != null ? v.doubleValue() : 0.0;
-                p25[i] = fallback;
-                p75[i] = fallback;
+                p75[i] = v != null ? v.doubleValue() : 0.0;
             }
         }
     }
@@ -2406,7 +2329,8 @@ public final class JFreeChartUtils
     }
 
     /**
-     * Overlays a delicate {@code 0.95f} centered moving error rate ({@code err/m}) curve on a modern bar plot.
+     * Overlays a crisp cumulative {@code Total Errors} curve on a modern error bar plot, anchored to a secondary
+     * right-hand scale ranging from {@code 0} to the exact total error count.
      *
      * @param errorPlot
      *            target error bar plot
@@ -2418,106 +2342,195 @@ public final class JFreeChartUtils
      *            chart start time in ms
      * @param endTime
      *            chart end time in ms
-     * @param maConfig
-     *            moving average window configuration
      * @param showRightAxis
-     *            whether to display the secondary right-hand {@code /m} axis ({@code false} keeps subplot alignment flush
-     *            in combined histogram layouts)
+     *            whether to display the secondary right-hand axis directly on {@code errorPlot} ({@code false} when
+     *            paired with {@link #createErrorTotalRightAxisPlot(long)} in combined histogram layouts)
+     * @return the cumulative total number of errors overlaid, or {@code 0} if no overlay was added
      */
-    public static void addErrorRatePerMinuteOverlay(final XYPlot errorPlot, final ValueSet errorValueSet, final int minMaxValueSetSize,
-                                                    final long startTime, final long endTime, final MovingAverageConfiguration maConfig,
-                                                    final boolean showRightAxis)
+    public static long addCumulativeErrorTotalOverlay(final XYPlot errorPlot, final ValueSet errorValueSet, final int minMaxValueSetSize,
+                                                      final long startTime, final long endTime, final boolean showRightAxis)
     {
         if (!modernChartStyle || errorPlot == null || errorValueSet == null || errorValueSet.getValueCount() == 0L || startTime <= 0L ||
             endTime < startTime || endTime == java.lang.Long.MAX_VALUE)
         {
-            return;
+            return 0L;
         }
 
         final IntMinMaxValueSet alignedSet = errorValueSet.toMinMaxValueSet(minMaxValueSetSize, startTime, endTime);
         if (alignedSet.getValueCount() == 0L)
         {
-            return;
+            return 0L;
         }
 
         final IntMinMaxValue[] values = alignedSet.getValues();
         final int n = values.length;
         if (n == 0)
         {
-            return;
+            return 0L;
         }
 
         final int scale = Math.max(1, alignedSet.getScale());
-        final double[] counts = new double[n];
-        double total = 0.0;
+        long total = 0L;
         for (int i = 0; i < n; i++)
         {
             if (values[i] != null && values[i].getAccumulatedValue() > 0L)
             {
-                counts[i] = values[i].getAccumulatedValue();
-                total += counts[i];
+                total += values[i].getAccumulatedValue();
             }
         }
-        if (total <= 0.0)
+        if (total <= 0L)
         {
-            return;
+            return 0L;
         }
 
-        final int halfBuckets;
-        if (maConfig != null && maConfig.getType() == MovingAverageConfiguration.MovingAverageType.TIME)
-        {
-            final int winBuckets = Math.max(1, (int) Math.round(maConfig.getValue() / (double) scale));
-            halfBuckets = winBuckets / 2;
-        }
-        else
-        {
-            final int pct = (maConfig != null) ? Math.clamp(maConfig.getValue(), 1, 100) : 5;
-            final int winBuckets = Math.max(1, (n * pct) / 100);
-            halfBuckets = winBuckets / 2;
-        }
-
-        final double[] pref = new double[n + 1];
-        for (int i = 0; i < n; i++)
-        {
-            pref[i + 1] = pref[i] + counts[i];
-        }
-
-        final double[] avgPerMin = new double[n];
-        double peakPerMin = 0.0;
-        for (int i = 0; i < n; i++)
-        {
-            final int r = Math.min(halfBuckets, Math.min(i, n - 1 - i));
-            final double avgBucket = (pref[i + r + 1] - pref[i - r]) / (double) (2 * r + 1);
-            avgPerMin[i] = avgBucket * (60.0 / scale);
-            if (avgPerMin[i] > peakPerMin)
-            {
-                peakPerMin = avgPerMin[i];
-            }
-        }
-
-        final String seriesLabel = showRightAxis ? ("Err/m Avg (" + (maConfig != null ? maConfig.getName() : "5%") + ")")
-                                                 : String.format(Locale.US, "Err/m Avg (peak %.1f/m)", peakPerMin);
-        final TimeSeries avgSeries = new TimeSeries(seriesLabel);
+        final String seriesLabel = "Total Errors (" + ModernErrorRateAxis.formatTotalCount(total) + ")";
+        final TimeSeries cumulativeSeries = new TimeSeries(seriesLabel);
+        long running = 0L;
         long time = alignedSet.getFirstSecond();
         for (int i = 0; i < n; i++)
         {
-            avgSeries.addOrUpdate(getSecond(time), avgPerMin[i]);
+            if (values[i] != null && values[i].getAccumulatedValue() > 0L)
+            {
+                running += values[i].getAccumulatedValue();
+            }
+            cumulativeSeries.addOrUpdate(getSecond(time), running);
             time += scale * 1000L;
         }
 
-        final double topTick = Math.max(2.0, Math.ceil(peakPerMin));
-        final ModernErrorRateAxis rightAxis = new ModernErrorRateAxis(topTick, MODERN_COLOR_ERROR_AVG,
+        final ModernErrorRateAxis rightAxis = new ModernErrorRateAxis(total, MODERN_COLOR_ERROR_AVG,
                                                                       MODERN_CHART_THEME.getSmallFont().deriveFont(9.5f));
         if (!showRightAxis)
         {
             rightAxis.setVisible(false);
         }
 
-        errorPlot.setDataset(1, new TimeSeriesCollection(avgSeries));
+        errorPlot.setDataset(1, new TimeSeriesCollection(cumulativeSeries));
         errorPlot.setRangeAxis(1, rightAxis);
         errorPlot.mapDatasetToRangeAxis(1, 1);
-        errorPlot.setRenderer(1, new ModernHaloLineRenderer(MODERN_COLOR_ERROR_AVG, 0.95f, MODERN_ERR_AVG_HALO, 1.65f));
+        errorPlot.setRenderer(1, new ModernHaloLineRenderer(MODERN_COLOR_ERROR_AVG, 1.15f, MODERN_ERR_AVG_HALO, 2.0f));
         errorPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+        return total;
+    }
+
+    /**
+     * Creates a lightweight right-hand axis companion plot that sits in the side-histogram spacer slot directly beside
+     * a combined chart's error subplot, displaying {@code 0} and the exact cumulative total error count aligned
+     * vertically with {@link #addCumulativeErrorTotalOverlay}.
+     *
+     * @param totalErrors
+     *            cumulative total error count ({@code > 0})
+     * @return companion plot, or a blank spacer plot when {@code totalErrors <= 0} or modern style is inactive
+     */
+    public static XYPlot createErrorTotalRightAxisPlot(final long totalErrors)
+    {
+        if (!modernChartStyle || totalErrors <= 0L)
+        {
+            return createSpacerPlot();
+        }
+        return new ModernRightTotalAxisPlot(totalErrors);
+    }
+
+    /**
+     * Renders a crisp right-hand {@code 0 .. total} cumulative error axis aligned flush with the marginal histogram's
+     * left spine in combined timer charts without shrinking the main runtime plot width.
+     */
+    private static final class ModernRightTotalAxisPlot extends XYPlot
+    {
+        private static final long serialVersionUID = 1L;
+
+        private static final Color SPINE_COLOR = new Color(0x94A3B8);
+
+        private static final Color SUBLABEL_COLOR = new Color(0x64748B);
+
+        private final long totalErrors;
+
+        private ModernRightTotalAxisPlot(final long totalErrors)
+        {
+            super();
+            this.totalErrors = totalErrors;
+            setBackgroundAlpha(0.0f);
+            setOutlineVisible(false);
+            setDomainGridlinesVisible(false);
+            setRangeGridlinesVisible(false);
+        }
+
+        @Override
+        public void drawAnnotations(final Graphics2D g2, final Rectangle2D dataArea, final org.jfree.chart.plot.PlotRenderingInfo info)
+        {
+            super.drawAnnotations(g2, dataArea, info);
+            if (dataArea == null || dataArea.getWidth() < 12.0 || dataArea.getHeight() < 14.0)
+            {
+                return;
+            }
+
+            final double x = dataArea.getMinX() + 0.5;
+            final double yTop = dataArea.getMinY();
+            final double yBottom = dataArea.getMaxY() - 0.5;
+            final double h = Math.max(1.0, yBottom - yTop);
+            final double yTotal = yBottom - (1.0 / ModernErrorRateAxis.HEADROOM_FACTOR) * h;
+
+            final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+            final Object prevTextAa = g2.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
+            final java.awt.Stroke prevStroke = g2.getStroke();
+            final Font prevFont = g2.getFont();
+            try
+            {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+                // Vertical spine aligned flush with the marginal histogram's left spine directly above
+                g2.setPaint(SPINE_COLOR);
+                g2.setStroke(new BasicStroke(1.0f));
+                g2.draw(new java.awt.geom.Line2D.Double(x, yTop, x, yBottom));
+
+                // Outward-right ticks at 0 and exact total
+                g2.draw(new java.awt.geom.Line2D.Double(x, yTotal, x + 3.0, yTotal));
+                g2.draw(new java.awt.geom.Line2D.Double(x, yBottom, x + 3.0, yBottom));
+
+                final Font valueFont = MODERN_CHART_THEME.getSmallFont().deriveFont(9.5f);
+                g2.setFont(valueFont);
+                final FontMetrics valFm = g2.getFontMetrics();
+                final float labelX = (float) (x + 5.5);
+
+                // Exact total label aligned with the cumulative curve endpoint
+                final String totalText = ModernErrorRateAxis.formatTotalCount(totalErrors);
+                final double totalBaseline = Math.max(yTop + valFm.getAscent(), yTotal + (valFm.getAscent() - valFm.getDescent()) * 0.5);
+                g2.setPaint(MODERN_COLOR_ERROR_AVG);
+                g2.drawString(totalText, labelX, (float) totalBaseline);
+
+                // Subtle "total" caption tucked directly below the top number when vertical space allows
+                if (h >= 34.0)
+                {
+                    final Font subFont = MODERN_CHART_THEME.getSmallFont().deriveFont(8.5f);
+                    g2.setFont(subFont);
+                    final FontMetrics subFm = g2.getFontMetrics();
+                    final double subBaseline = totalBaseline + subFm.getAscent() + 2.0;
+                    if (subBaseline + 2.0 < yBottom - valFm.getAscent())
+                    {
+                        g2.setPaint(SUBLABEL_COLOR);
+                        g2.drawString("total", labelX, (float) subBaseline);
+                    }
+                }
+
+                // Baseline "0" label kept cleanly inside dataArea
+                g2.setFont(valueFont);
+                g2.setPaint(MODERN_COLOR_ERROR_AVG);
+                g2.drawString("0", labelX, (float) (yBottom - 1.0));
+            }
+            finally
+            {
+                g2.setFont(prevFont);
+                g2.setStroke(prevStroke);
+                if (prevAa != null)
+                {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+                }
+                if (prevTextAa != null)
+                {
+                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, prevTextAa);
+                }
+            }
+        }
     }
 
     /**

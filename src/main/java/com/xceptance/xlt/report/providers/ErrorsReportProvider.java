@@ -44,7 +44,6 @@ import com.xceptance.xlt.api.engine.RequestData;
 import com.xceptance.xlt.api.engine.TimerData;
 import com.xceptance.xlt.api.engine.TransactionData;
 import com.xceptance.xlt.api.report.AbstractReportProvider;
-import com.xceptance.xlt.api.report.MovingAverageConfiguration;
 import com.xceptance.xlt.api.report.ReportProviderConfiguration;
 import com.xceptance.xlt.api.util.XltLogger;
 import com.xceptance.xlt.api.util.XltProperties;
@@ -399,8 +398,7 @@ public class ErrorsReportProvider extends AbstractReportProvider
                                                                 startTime, endTime, createLegend, createTimeAxis);
         if (modernOverviewStrip)
         {
-            JFreeChartUtils.addErrorRatePerMinuteOverlay((XYPlot) chart.getPlot(), data, minMaxValueSetSize, startTime, endTime,
-                                                         cfg.getCommonMovingAverageConfig(), true);
+            JFreeChartUtils.addCumulativeErrorTotalOverlay((XYPlot) chart.getPlot(), data, minMaxValueSetSize, startTime, endTime, true);
         }
 
         JFreeChartUtils.saveChart(chart, chartName, new File(cfg.getChartDirectory(), "errors"), width, height);
@@ -690,13 +688,11 @@ public class ErrorsReportProvider extends AbstractReportProvider
             final int size = cfg.getChartWidth();
             final long startTime = cfg.getChartStartTime();
             final long endTime = cfg.getChartEndTime();
-            final MovingAverageConfiguration maConfig = cfg.getCommonMovingAverageConfig();
-            JFreeChartUtils.addErrorRatePerMinuteOverlay(transactionErrorsPlot, transactionErrorsPerSecondValueSet, size, startTime, endTime,
-                                                         maConfig, true);
-            JFreeChartUtils.addErrorRatePerMinuteOverlay(actionErrorsPlot, actionErrorsPerSecondValueSet, size, startTime, endTime,
-                                                         maConfig, true);
-            JFreeChartUtils.addErrorRatePerMinuteOverlay(requestErrorsPlot, requestErrorsPerSecondValueSet, size, startTime, endTime,
-                                                         maConfig, true);
+            JFreeChartUtils.addCumulativeErrorTotalOverlay(transactionErrorsPlot, transactionErrorsPerSecondValueSet, size, startTime,
+                                                           endTime, true);
+            JFreeChartUtils.addCumulativeErrorTotalOverlay(actionErrorsPlot, actionErrorsPerSecondValueSet, size, startTime, endTime, true);
+            JFreeChartUtils.addCumulativeErrorTotalOverlay(requestErrorsPlot, requestErrorsPerSecondValueSet, size, startTime, endTime,
+                                                           true);
         }
 
         combinedPlot.add(transactionErrorsPlot);

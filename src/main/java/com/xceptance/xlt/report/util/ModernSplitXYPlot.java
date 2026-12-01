@@ -30,6 +30,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.List;
 
+import org.jfree.chart.axis.TickType;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.axis.ValueTick;
 import org.jfree.chart.plot.PlotRenderingInfo;
@@ -51,14 +52,18 @@ final class ModernSplitXYPlot extends XYPlot
 
     private static final Color UPPER_ZONE_TINT = new Color(254, 243, 199, 64);
 
-    private static final Color UPPER_GRIDLINE_COLOR = new Color(217, 119, 6, 62);
+    private static final Color UPPER_GRIDLINE_COLOR = new Color(217, 119, 6, 86);
 
-    private static final Stroke UPPER_GRIDLINE_STROKE = new BasicStroke(0.75f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10.0f,
+    private static final Stroke UPPER_GRIDLINE_STROKE = new BasicStroke(0.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10.0f,
                                                                         new float[]
                                                                             {
-                                                                                3.0f, 3.0f
+                                                                                3.5f, 3.0f
                                                                             },
                                                                         0.0f);
+
+    private static final Color UPPER_MINOR_GRIDLINE_COLOR = new Color(217, 119, 6, 38);
+
+    private static final Stroke UPPER_MINOR_GRIDLINE_STROKE = new BasicStroke(0.55f);
 
     private static final Color TEAR_RECESS_TOP = new Color(0xDCE4EE);
 
@@ -146,8 +151,16 @@ final class ModernSplitXYPlot extends XYPlot
                 }
 
                 final boolean isUpper = v > splitVal + 1.0e-6;
-                g2.setPaint(isUpper ? UPPER_GRIDLINE_COLOR : getRangeGridlinePaint());
-                g2.setStroke(isUpper ? UPPER_GRIDLINE_STROKE : getRangeGridlineStroke());
+                if (isUpper && tick.getTickType() == TickType.MINOR)
+                {
+                    g2.setPaint(UPPER_MINOR_GRIDLINE_COLOR);
+                    g2.setStroke(UPPER_MINOR_GRIDLINE_STROKE);
+                }
+                else
+                {
+                    g2.setPaint(isUpper ? UPPER_GRIDLINE_COLOR : getRangeGridlinePaint());
+                    g2.setStroke(isUpper ? UPPER_GRIDLINE_STROKE : getRangeGridlineStroke());
+                }
                 g2.draw(new Line2D.Double(area.getMinX(), y, area.getMaxX(), y));
             }
         }

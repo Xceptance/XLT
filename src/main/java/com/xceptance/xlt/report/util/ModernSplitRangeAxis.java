@@ -56,6 +56,10 @@ final class ModernSplitRangeAxis extends NumberAxis
 
     static final Color UPPER_AXIS_SPINE_COLOR = new Color(217, 119, 6, 195);
 
+    private static final Color UPPER_MINOR_TICK_COLOR = new Color(217, 119, 6, 130);
+
+    private static final Stroke UPPER_MINOR_TICK_STROKE = new BasicStroke(0.75f);
+
     private static final Color BREAK_SLASH_COLOR = new Color(0xD97706);
 
     private static final Stroke BREAK_SLASH_STROKE = new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
@@ -76,6 +80,10 @@ final class ModernSplitRangeAxis extends NumberAxis
 
     private static final double MIN_UPPER_TICK_GAP_PX = 13.5;
 
+    static final double MIN_UPPER_MINOR_GAP_PX = 5.0;
+
+    private static final double MIN_UPPER_MINOR_EDGE_PX = 3.5;
+
     private static final double[] NICE_STEPS =
         {
             1.0, 2.0, 2.5, 5.0
@@ -86,9 +94,24 @@ final class ModernSplitRangeAxis extends NumberAxis
             2.0, 5.0
         };
 
-    private static final double[] UPPER_TIER_3 =
+    private static final double[] UPPER_TIER_3A =
         {
-            1.5, 3.0, 4.0, 6.0, 8.0
+            3.0, 4.0
+        };
+
+    private static final double[] UPPER_TIER_3B =
+        {
+            1.5, 6.0, 8.0
+        };
+
+    private static final double[] UPPER_MINOR_TIER_3 =
+        {
+            3.0, 4.0, 6.0, 7.0, 8.0, 9.0
+        };
+
+    private static final double[] UPPER_MINOR_NARROW_EXTRA =
+        {
+            1.5, 2.5, 1.2
         };
 
     private final double splitValue;
@@ -277,12 +300,21 @@ final class ModernSplitRangeAxis extends NumberAxis
             ticks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
         }
 
-        // 2) Upper log-compressed zone ticks: always upperMax plus non-overlapping clean intermediate ticks
-        final List<Double> upperTickValues = chooseUpperTickValues(layout, dataArea, edge);
-        for (final double v : upperTickValues)
+        // 2) Upper log-compressed zone ticks: labeled major ticks plus unlabeled logarithmic minor sublines
+        final List<Double> upperMajorValues = chooseUpperTickValues(layout, dataArea, edge);
+        final List<Double> upperMinorValues = chooseUpperMinorTickValues(layout, dataArea, edge, upperMajorValues);
+
+        final List<ValueTick> upperTicks = new ArrayList<>(upperMajorValues.size() + upperMinorValues.size());
+        for (final double v : upperMajorValues)
         {
-            ticks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
+            upperTicks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
         }
+        for (final double v : upperMinorValues)
+        {
+            upperTicks.add(new NumberTick(TickType.MINOR, v, "", anchor, anchor, 0.0));
+        }
+        upperTicks.sort(Comparator.comparingDouble(ValueTick::getValue));
+        ticks.addAll(upperTicks);
 
         return ticks;
     }
@@ -341,66 +373,104 @@ final class ModernSplitRangeAxis extends NumberAxis
             return chosen;
         }
 
-        final double targetMidY = (layout.yTop + layout.upperUsableBottom) * 0.5;
         final int minDecade = (int) Math.floor(Math.log10(Math.max(1.0, splitValue)));
         final int maxDecade = (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)));
+        final double minVal = splitValue * 1.12;
+        final double maxVal = upperMax * 0.90;
 
         // Tier 1: powers of 10 (100, 1000, 10000, ...)
-        final List<Double> tier1 = new ArrayList<>();
-        for (int d = minDecade; d <= maxDecade; d++)
-        {
-            final double v = Math.pow(10.0, d);
-            if (v > splitValue * 1.12 && v < upperMax * 0.90)
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, new double[]
             {
-                tier1.add(v);
-            }
-        }
-        addNonOverlappingCandidates(tier1, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
+                1.0
+            }, minVal, maxVal), chosen, chosenYs, minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_TICK_GAP_PX, dataArea, edge);
 
         // Tier 2: 2x and 5x powers of 10
-        final List<Double> tier2 = new ArrayList<>();
-        for (int d = minDecade; d <= maxDecade; d++)
-        {
-            final double p = Math.pow(10.0, d);
-            for (final double m : UPPER_TIER_2)
-            {
-                final double v = m * p;
-                if (v > splitValue * 1.12 && v < upperMax * 0.90)
-                {
-                    tier2.add(v);
-                }
-            }
-        }
-        addNonOverlappingCandidates(tier2, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_TIER_2, minVal, maxVal), chosen, chosenYs,
+                                    minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_TICK_GAP_PX, dataArea, edge);
 
-        // Tier 3: fallback nice numbers only if no intermediate tick fit yet
-        if (chosen.size() == 1)
-        {
-            final List<Double> tier3 = new ArrayList<>();
-            for (int d = minDecade; d <= maxDecade; d++)
-            {
-                final double p = Math.pow(10.0, d);
-                for (final double m : UPPER_TIER_3)
-                {
-                    final double v = m * p;
-                    if (v > splitValue * 1.12 && v < upperMax * 0.90)
-                    {
-                        tier3.add(v);
-                    }
-                }
-            }
-            addNonOverlappingCandidates(tier3, chosen, chosenYs, minAllowedY, maxAllowedY, targetMidY, dataArea, edge);
-        }
+        // Tier 3A: 3x and 4x powers of 10 (fills wide remaining gaps, e.g. 4,000 between 2,000 and 8,000)
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_TIER_3A, minVal, maxVal), chosen, chosenYs,
+                                    minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_TICK_GAP_PX, dataArea, edge);
+
+        // Tier 3B: remaining clean steps if a wide gap still has room
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_TIER_3B, minVal, maxVal), chosen, chosenYs,
+                                    minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_TICK_GAP_PX, dataArea, edge);
 
         chosen.sort(Double::compare);
         return chosen;
     }
 
-    private void addNonOverlappingCandidates(final List<Double> candidates, final List<Double> chosen, final List<Double> chosenYs,
-                                             final double minAllowedY, final double maxAllowedY, final double targetMidY,
-                                             final Rectangle2D dataArea, final RectangleEdge edge)
+    private List<Double> chooseUpperMinorTickValues(final SplitLayout layout, final Rectangle2D dataArea, final RectangleEdge edge,
+                                                    final List<Double> majorValues)
     {
-        candidates.sort(Comparator.comparingDouble(v -> Math.abs(valueToJava2D(v, dataArea, edge) - targetMidY)));
+        final List<Double> minors = new ArrayList<>();
+        final double minAllowedY = layout.yTop + MIN_UPPER_MINOR_EDGE_PX;
+        final double maxAllowedY = layout.yTearTop - MIN_UPPER_MINOR_EDGE_PX;
+        if (maxAllowedY <= minAllowedY)
+        {
+            return minors;
+        }
+
+        final List<Double> occupiedYs = new ArrayList<>(majorValues.size() + 8);
+        for (final double v : majorValues)
+        {
+            occupiedYs.add(valueToJava2D(v, dataArea, edge));
+        }
+
+        final int minDecade = (int) Math.floor(Math.log10(Math.max(1.0, splitValue)));
+        final int maxDecade = (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)));
+        final double minVal = splitValue * 1.04;
+        final double maxVal = upperMax * 0.97;
+
+        // Prioritize powers of 10, then 2x/5x, then standard log-paper subdivisions (3,4,6,7,8,9),
+        // and finally half-steps (1.5, 2.5, 1.2) for narrow sub-decade upper lanes.
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, new double[]
+            {
+                1.0
+            }, minVal, maxVal), minors, occupiedYs, minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_MINOR_GAP_PX, dataArea, edge);
+
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_TIER_2, minVal, maxVal), minors, occupiedYs,
+                                    minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_MINOR_GAP_PX, dataArea, edge);
+
+        addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_MINOR_TIER_3, minVal, maxVal), minors, occupiedYs,
+                                    minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_MINOR_GAP_PX, dataArea, edge);
+
+        if ((upperMax / splitValue) < 12.0)
+        {
+            addNonOverlappingCandidates(collectDecadeMultiples(minDecade, maxDecade, UPPER_MINOR_NARROW_EXTRA, minVal, maxVal), minors,
+                                        occupiedYs, minAllowedY, maxAllowedY, layout.yTearTop, MIN_UPPER_MINOR_GAP_PX, dataArea, edge);
+        }
+
+        minors.sort(Double::compare);
+        return minors;
+    }
+
+    private static List<Double> collectDecadeMultiples(final int minDecade, final int maxDecade, final double[] multipliers,
+                                                       final double minVal, final double maxVal)
+    {
+        final List<Double> list = new ArrayList<>();
+        for (int d = minDecade; d <= maxDecade; d++)
+        {
+            final double p = Math.pow(10.0, d);
+            for (final double m : multipliers)
+            {
+                final double v = m * p;
+                if (v > minVal && v < maxVal)
+                {
+                    list.add(v);
+                }
+            }
+        }
+        return list;
+    }
+
+    private void addNonOverlappingCandidates(final List<Double> candidates, final List<Double> chosen, final List<Double> occupiedYs,
+                                             final double minAllowedY, final double maxAllowedY, final double bottomBoundY,
+                                             final double minGapPx, final Rectangle2D dataArea, final RectangleEdge edge)
+    {
+        // Prefer candidates that sit farthest from already-occupied lines (and bottom tear lip), bisecting wide gaps first
+        candidates.sort((a, b) -> Double.compare(nearestClearance(valueToJava2D(b, dataArea, edge), occupiedYs, bottomBoundY),
+                                                 nearestClearance(valueToJava2D(a, dataArea, edge), occupiedYs, bottomBoundY)));
         for (final double v : candidates)
         {
             final double y = valueToJava2D(v, dataArea, edge);
@@ -409,9 +479,9 @@ final class ModernSplitRangeAxis extends NumberAxis
                 continue;
             }
             boolean clear = true;
-            for (final double existingY : chosenYs)
+            for (final double existingY : occupiedYs)
             {
-                if (Math.abs(y - existingY) < MIN_UPPER_TICK_GAP_PX)
+                if (Math.abs(y - existingY) < minGapPx)
                 {
                     clear = false;
                     break;
@@ -420,9 +490,19 @@ final class ModernSplitRangeAxis extends NumberAxis
             if (clear)
             {
                 chosen.add(v);
-                chosenYs.add(y);
+                occupiedYs.add(y);
             }
         }
+    }
+
+    private static double nearestClearance(final double y, final List<Double> occupiedYs, final double bottomBoundY)
+    {
+        double minDist = Math.abs(bottomBoundY - y);
+        for (final double existingY : occupiedYs)
+        {
+            minDist = Math.min(minDist, Math.abs(y - existingY));
+        }
+        return minDist;
     }
 
     @Override
@@ -491,13 +571,15 @@ final class ModernSplitRangeAxis extends NumberAxis
         final Font upperFont = baseFont.deriveFont(Font.PLAIN);
         final float ol = getTickMarkOutsideLength();
         final float il = getTickMarkInsideLength();
+        final float minorOl = Math.max(1.6f, ol * 0.55f);
 
         for (final ValueTick tick : ticks)
         {
             final boolean isUpper = tick.getValue() > splitValue + 1.0e-6;
+            final boolean isMinor = tick.getTickType() == TickType.MINOR;
             final float y = (float) valueToJava2D(tick.getValue(), dataArea, edge);
 
-            if (isTickLabelsVisible())
+            if (isTickLabelsVisible() && !isMinor)
             {
                 g2.setFont(isUpper ? upperFont : baseFont);
                 g2.setPaint(isUpper ? UPPER_ACCENT_COLOR : getTickLabelPaint());
@@ -508,11 +590,22 @@ final class ModernSplitRangeAxis extends NumberAxis
 
             if (isTickMarksVisible())
             {
-                g2.setPaint(isUpper ? UPPER_AXIS_SPINE_COLOR : getTickMarkPaint());
-                g2.setStroke(getTickMarkStroke());
-                final Line2D mark = (edge == RectangleEdge.LEFT) ? new Line2D.Double(cursor - ol, y, cursor + il, y)
-                                                                 : new Line2D.Double(cursor - il, y, cursor + ol, y);
-                g2.draw(mark);
+                if (isMinor)
+                {
+                    g2.setPaint(UPPER_MINOR_TICK_COLOR);
+                    g2.setStroke(UPPER_MINOR_TICK_STROKE);
+                    final Line2D mark = (edge == RectangleEdge.LEFT) ? new Line2D.Double(cursor - minorOl, y, cursor, y)
+                                                                     : new Line2D.Double(cursor, y, cursor + minorOl, y);
+                    g2.draw(mark);
+                }
+                else
+                {
+                    g2.setPaint(isUpper ? UPPER_AXIS_SPINE_COLOR : getTickMarkPaint());
+                    g2.setStroke(getTickMarkStroke());
+                    final Line2D mark = (edge == RectangleEdge.LEFT) ? new Line2D.Double(cursor - ol, y, cursor + il, y)
+                                                                     : new Line2D.Double(cursor - il, y, cursor + ol, y);
+                    g2.draw(mark);
+                }
             }
         }
 
