@@ -32,17 +32,28 @@ final class ModernHaloLineRenderer extends XYLineAndShapeRenderer
 {
     private static final long serialVersionUID = 1L;
 
+    private final Color strokePaint;
+
     private final Color haloPaint;
 
     private final Stroke haloStroke;
 
     ModernHaloLineRenderer(final Color lineColor, final float lineWidth, final Color haloColor, final float haloWidth)
     {
+        this(lineColor, lineColor.getAlpha(), lineWidth, haloColor, haloWidth);
+    }
+
+    ModernHaloLineRenderer(final Color lineColor, final int strokeAlpha, final float lineWidth, final Color haloColor, final float haloWidth)
+    {
         super(true, false);
         setDrawSeriesLineAsPath(true);
         setLegendLine(new Rectangle2D.Double(-6.0, -0.5, 12.0, 1.0));
         setSeriesPaint(0, lineColor);
         setSeriesStroke(0, new BasicStroke(lineWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        this.strokePaint = (strokeAlpha == lineColor.getAlpha())
+                                                                 ? lineColor
+                                                                 : new Color(lineColor.getRed(), lineColor.getGreen(), lineColor.getBlue(),
+                                                                             Math.clamp(strokeAlpha, 0, 255));
         this.haloPaint = haloColor;
         this.haloStroke = new BasicStroke(haloWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
     }
@@ -53,6 +64,8 @@ final class ModernHaloLineRenderer extends XYLineAndShapeRenderer
         g2.setPaint(haloPaint);
         g2.setStroke(haloStroke);
         g2.draw(shape);
-        super.drawFirstPassShape(g2, pass, series, item, shape);
+        g2.setPaint(strokePaint);
+        g2.setStroke(getItemStroke(series, item));
+        g2.draw(shape);
     }
 }

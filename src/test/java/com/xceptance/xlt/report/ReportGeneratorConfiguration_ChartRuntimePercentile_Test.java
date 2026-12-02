@@ -15,6 +15,7 @@
  */
 package com.xceptance.xlt.report;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -38,8 +39,9 @@ public class ReportGeneratorConfiguration_ChartRuntimePercentile_Test extends Re
     @Test
     public void readChartRuntimePercentile_default()
     {
-        final double percentile = readReportGeneratorProperties().getChartRuntimePercentile();
-        assertEquals(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE, percentile, 0.0);
+        final ReportGeneratorConfiguration config = readReportGeneratorProperties();
+        assertArrayEquals(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES, config.getChartRuntimePercentiles(), 0.0);
+        assertEquals(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE, config.getChartRuntimePercentile(), 0.0);
     }
 
     @Test
@@ -53,15 +55,29 @@ public class ReportGeneratorConfiguration_ChartRuntimePercentile_Test extends Re
     }
 
     @Test
+    @Parameters(method = "provideMultiRuntimePercentileParameters")
+    public void readChartRuntimePercentiles_multipleValues(final String propertyValue, final double[] expectedPercentiles)
+    {
+        appendPropertyToFile(ReportGeneratorConfiguration.PROP_CHARTS_RUNTIME_PERCENTILE, propertyValue);
+
+        final ReportGeneratorConfiguration config = readReportGeneratorProperties();
+        assertArrayEquals(expectedPercentiles, config.getChartRuntimePercentiles(), 0.0);
+    }
+
+    @Test
     public void readChartRuntimePercentile_commandLineOverride() throws IOException
     {
         appendPropertyToFile(ReportGeneratorConfiguration.PROP_CHARTS_RUNTIME_PERCENTILE, "95");
 
         final Properties cmdLineProps = new Properties();
-        cmdLineProps.setProperty(ReportGeneratorConfiguration.PROP_CHARTS_RUNTIME_PERCENTILE, "99");
+        cmdLineProps.setProperty(ReportGeneratorConfiguration.PROP_CHARTS_RUNTIME_PERCENTILE, "90, 95, 99");
 
         final ReportGeneratorConfiguration config = new ReportGeneratorConfiguration(homeDir, configDir, null, null, cmdLineProps);
-        assertEquals(99.0, config.getChartRuntimePercentile(), 0.0);
+        assertArrayEquals(new double[]
+            {
+                90.0, 95.0, 99.0
+            }, config.getChartRuntimePercentiles(), 0.0);
+        assertEquals(90.0, config.getChartRuntimePercentile(), 0.0);
     }
 
     @Test
@@ -93,6 +109,31 @@ public class ReportGeneratorConfiguration_ChartRuntimePercentile_Test extends Re
     }
 
     @SuppressWarnings("unused")
+    private Object[] provideMultiRuntimePercentileParameters()
+    {
+        return new Object[]
+            {
+                JUnitParamsUtils.wrapParams("95, 99", new double[]
+                    {
+                        95.0, 99.0
+                    }),
+                JUnitParamsUtils.wrapParams("90, 95, 99", new double[]
+                    {
+                        90.0, 95.0, 99.0
+                    }),
+                JUnitParamsUtils.wrapParams("P99, p90, 95, 95", new double[]
+                    {
+                        90.0, 95.0, 99.0
+                    }),
+                JUnitParamsUtils.wrapParams("50 95 99.5", new double[]
+                    {
+                        50.0, 95.0, 99.5
+                    }),
+                JUnitParamsUtils.wrapParams("off", new double[0])
+            };
+    }
+
+    @SuppressWarnings("unused")
     private Object[] provideInvalidRuntimePercentileParameters()
     {
         return new Object[]
@@ -101,6 +142,8 @@ public class ReportGeneratorConfiguration_ChartRuntimePercentile_Test extends Re
                 JUnitParamsUtils.wrapParams("-0"),
                 JUnitParamsUtils.wrapParams("100"),
                 JUnitParamsUtils.wrapParams("105"),
+                JUnitParamsUtils.wrapParams("0, 95"),
+                JUnitParamsUtils.wrapParams("95, 100"),
                 JUnitParamsUtils.wrapParams("abc"),
                 JUnitParamsUtils.wrapParams("p"),
                 JUnitParamsUtils.wrapParams("NaN"),

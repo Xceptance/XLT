@@ -91,6 +91,7 @@ import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartCappingInfo;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartCappingInfo.ChartCappingMode;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartScale;
+import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartValueDisplay;
 
 /**
  * The JFreeChartUtils class simplifies generating charts via the JFreeChart library.
@@ -297,11 +298,31 @@ public final class JFreeChartUtils
     private static final Color MODERN_COLOR_MOVING_AVERAGE = new Color(0x1D4ED8);
 
     /**
-     * Violet curve color used for the configurable moving runtime percentile line in modern charts ({@code #7C3AED}).
+     * Violet curve color used for the primary moving runtime percentile line in modern charts ({@code #7C3AED}).
      */
     public static final Color MODERN_COLOR_PERCENTILE = new Color(0x7C3AED);
 
-    private static final Color MODERN_CURVE_HALO = new Color(255, 255, 255, 192);
+    /**
+     * Rose/magenta curve color used for the highest moving runtime percentile line (e.g. P99) when multiple percentile
+     * curves are configured ({@code #DB2777}).
+     */
+    public static final Color MODERN_COLOR_PERCENTILE_HIGH = new Color(0xDB2777);
+
+    /**
+     * Teal curve color used for lower moving runtime percentile lines (e.g. P90) when three or more percentile curves
+     * are configured ({@code #0D9488}).
+     */
+    public static final Color MODERN_COLOR_PERCENTILE_LOW = new Color(0x0D9488);
+
+    private static final Color[] MODERN_COLOR_PERCENTILE_EXTRA =
+        {
+            new Color(0x059669), // emerald
+            new Color(0x0284C7), // sky
+            new Color(0x4F46E5), // indigo
+            new Color(0xA21CAF)  // fuchsia
+        };
+
+    private static final Color MODERN_CURVE_HALO = new Color(255, 255, 255, 135);
 
     /**
      * Delicate crimson-brown stroke color used for moving error rate overlays in modern charts ({@code #7F1D1D}).
@@ -349,14 +370,33 @@ public final class JFreeChartUtils
     private static final Pattern MOVING_AVG_SUFFIX_PATTERN = Pattern.compile("\\(([^)]+)\\)\\s*$");
 
     /**
-     * Default moving percentile curve rendered on modern runtime charts ({@code 95.0} = P95).
+     * Default primary moving percentile curve rendered on modern runtime charts ({@code 95.0} = P95).
      */
     public static final double DEFAULT_MODERN_RUNTIME_PERCENTILE = 95.0;
 
     /**
-     * Moving percentile curve rendered on modern runtime charts (in {@code (0, 100)}, or {@code 0.0} if disabled).
+     * Default moving percentile curves rendered on modern runtime charts ({@code [95.0, 99.0]} = P95 &amp; P99).
      */
-    private static volatile double modernRuntimePercentile = DEFAULT_MODERN_RUNTIME_PERCENTILE;
+    public static final double[] DEFAULT_MODERN_RUNTIME_PERCENTILES =
+        {
+            95.0, 99.0
+        };
+
+    /**
+     * Sorted moving percentile curves rendered on modern runtime charts (values in {@code (0, 100)}, empty if disabled).
+     */
+    private static volatile double[] modernRuntimePercentiles = DEFAULT_MODERN_RUNTIME_PERCENTILES.clone();
+
+    /**
+     * Default display mode for individual sample values in modern charts ({@link ChartValueDisplay#DOTS}).
+     */
+    public static final ChartValueDisplay DEFAULT_MODERN_CHART_VALUE_DISPLAY = ChartValueDisplay.DOTS;
+
+    /**
+     * Active display mode for individual sample values in modern charts ({@link ChartValueDisplay#DOTS} or
+     * {@link ChartValueDisplay#DENSITY}).
+     */
+    private static volatile ChartValueDisplay modernChartValueDisplay = DEFAULT_MODERN_CHART_VALUE_DISPLAY;
 
     /**
      * Whether charts should be styled using the modern theme ({@code false} keeps the classic theme).
@@ -1070,17 +1110,18 @@ public final class JFreeChartUtils
             }
         }
 
+        final boolean densityMode = modernChartStyle && showDots && modernChartValueDisplay == ChartValueDisplay.DENSITY;
         final MovingAverageConfiguration effectiveMaConfig = (modernChartStyle && showDots)
                                                                                             ? ((movingAverageConfig != null)
                                                                                                                              ? movingAverageConfig
                                                                                                                              : inferMovingAverageConfig(movingAverageSeries))
                                                                                             : null;
-        final double activePct = modernRuntimePercentile;
+        final double[] activePcts = modernRuntimePercentiles;
         final MovingPercentileResult runtimePctResult = (modernChartStyle && showDots && isRuntimePlot)
-                                                                                                        ? computeMovingPercentile(series,
-                                                                                                                                  effectiveMaConfig,
-                                                                                                                                  activePct,
-                                                                                                                                  activePct > 0.0)
+                                                                                                        ? computeMovingPercentiles(series,
+                                                                                                                                   effectiveMaConfig,
+                                                                                                                                   activePcts,
+                                                                                                                                   densityMode)
                                                                                                         : null;
 
         // Automatically activate split linear + log-compressed outlier axis when extreme outliers compress modern linear runtime plots
@@ -1106,32 +1147,119 @@ public final class JFreeChartUtils
             plot = new XYPlot(null, domainAxis, rangeAxis, null);
         }
 
-        if (modernChartStyle && showDots)
+        if (modernChartStyle && showDots && densityMode)
         {
             int nextSlot = 0;
 
-            // Moving Average (on top with subtle halo so it stays crisp over dense sample dots)
+            // Moving Average (on top & first in legend when present)
             if (movingAverageSeries != null)
             {
-                final XYLineAndShapeRenderer movingAverageLineRenderer = new ModernHaloLineRenderer(MODERN_COLOR_MOVING_AVERAGE, 1.55f,
-                                                                                                    MODERN_CURVE_HALO, 2.8f);
+                final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
+                movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
                 plot.setRenderer(nextSlot, movingAverageLineRenderer);
                 plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
                 nextSlot++;
             }
 
-            // Configurable moving percentile curve (e.g. P95 or P99) for runtime plots, or omitted if disabled
-            if (isRuntimePlot && runtimePctResult != null && runtimePctResult.percentileSeries != null)
+            if (isRuntimePlot)
             {
-                if (chartScale == ChartScale.LOGARITHMIC)
+                final MovingPercentileResult pctResult = runtimePctResult;
+
+                // Configurable moving percentile curve(s) (e.g. P95, P99), or omitted if disabled
+                if (pctResult != null && pctResult.percentileSeries.length > 0)
                 {
-                    adjustSeriesForLogarithmicAxes(runtimePctResult.percentileSeries);
+                    final int pctCount = pctResult.percentileSeries.length;
+                    for (int idx = 0; idx < pctCount; idx++)
+                    {
+                        final TimeSeries ps = pctResult.percentileSeries[idx];
+                        if (chartScale == ChartScale.LOGARITHMIC)
+                        {
+                            adjustSeriesForLogarithmicAxes(ps);
+                        }
+                        final Color pctColor = resolveModernPercentileColor(idx, pctCount);
+                        final float strokeWidth = (pctCount > 1 && idx == pctCount - 1) ? 0.95f : 1.05f;
+                        final XYLineAndShapeRenderer pctRenderer = createLineRenderer(pctColor);
+                        pctRenderer.setSeriesStroke(0, new BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+                        plot.setRenderer(nextSlot, pctRenderer);
+                        plot.setDataset(nextSlot, new TimeSeriesCollection(ps));
+                        nextSlot++;
+                    }
                 }
-                final XYLineAndShapeRenderer pctRenderer = new ModernHaloLineRenderer(MODERN_COLOR_PERCENTILE, 1.50f,
-                                                                                      MODERN_CURVE_HALO, 2.65f);
-                plot.setRenderer(nextSlot, pctRenderer);
-                plot.setDataset(nextSlot, new TimeSeriesCollection(runtimePctResult.percentileSeries));
+                else if (movingAverageSeries != null)
+                {
+                    nextSlot = 2;
+                }
+
+                // Crisp, needle-free high (> highest percentile) and low (< P25) outliers (separate dataset instances so
+                // XYPlot.getLegendItems resolves each slot's own renderer)
+                final String outlierLabel = (activePcts.length > 0) ? "Outliers" : "Outliers (>P95)";
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.upperThresholds, pctResult.lowerThresholds,
+                                                                      outlierLabel));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
                 nextSlot++;
+
+                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
+                plot.setRenderer(nextSlot, new ModernDensityRenderer(true, pctResult.highVolumeDensity, pctResult.p25, pctResult.p75));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+            }
+            else
+            {
+                if (movingAverageSeries != null)
+                {
+                    nextSlot = 2;
+                }
+
+                final MovingPercentileResult bandResult = computeMovingPercentiles(series, effectiveMaConfig, new double[0], true);
+
+                // Needle-free Min/Max boundary dots
+                plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, null, "Min/Max"));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                nextSlot++;
+
+                // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
+                plot.setRenderer(nextSlot,
+                                 new ModernDensityRenderer(false, bandResult.highVolumeDensity, bandResult.p25, bandResult.p75));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+            }
+        }
+        else if (modernChartStyle && showDots)
+        {
+            int nextSlot = 0;
+
+            // Moving Average (on top with subtle halo so it stays crisp without overpowering the sample dots)
+            if (movingAverageSeries != null)
+            {
+                final XYLineAndShapeRenderer movingAverageLineRenderer = new ModernHaloLineRenderer(MODERN_COLOR_MOVING_AVERAGE, 210, 1.15f,
+                                                                                                    MODERN_CURVE_HALO, 2.0f);
+                plot.setRenderer(nextSlot, movingAverageLineRenderer);
+                plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
+                nextSlot++;
+            }
+
+            // Configurable moving percentile curve(s) (e.g. P95, P99) for runtime plots, or omitted if disabled
+            if (isRuntimePlot && runtimePctResult != null && runtimePctResult.percentileSeries.length > 0)
+            {
+                final int pctCount = runtimePctResult.percentileSeries.length;
+                for (int idx = 0; idx < pctCount; idx++)
+                {
+                    final TimeSeries ps = runtimePctResult.percentileSeries[idx];
+                    if (chartScale == ChartScale.LOGARITHMIC)
+                    {
+                        adjustSeriesForLogarithmicAxes(ps);
+                    }
+                    final Color pctColor = resolveModernPercentileColor(idx, pctCount);
+                    final boolean isTopOfMultiple = pctCount > 1 && idx == pctCount - 1;
+                    final int strokeAlpha = isTopOfMultiple ? 168 : 184;
+                    final float strokeWidth = isTopOfMultiple ? 0.95f : 1.05f;
+                    final float haloWidth = isTopOfMultiple ? 1.70f : 1.85f;
+                    final XYLineAndShapeRenderer pctRenderer = new ModernHaloLineRenderer(pctColor, strokeAlpha, strokeWidth,
+                                                                                          MODERN_CURVE_HALO, haloWidth);
+                    plot.setRenderer(nextSlot, pctRenderer);
+                    plot.setDataset(nextSlot, new TimeSeriesCollection(ps));
+                    nextSlot++;
+                }
             }
 
             // Crisp antialiased scatter dots for all recorded bucket values (drawn underneath the summary curves)
@@ -1474,49 +1602,124 @@ public final class JFreeChartUtils
         return MovingAverageConfiguration.createPercentageConfig(5);
     }
 
+    static final long MIN_DENSITY_TOTAL_SAMPLES = 10_000L;
+
+    static final double MIN_DENSITY_AVG_SAMPLES_PER_BUCKET = 15.0;
+
+    static Color resolveModernPercentileColor(final int index, final int total)
+    {
+        if (total <= 1)
+        {
+            return MODERN_COLOR_PERCENTILE;
+        }
+        if (index == total - 1)
+        {
+            return MODERN_COLOR_PERCENTILE_HIGH;
+        }
+        if (index == total - 2)
+        {
+            return MODERN_COLOR_PERCENTILE;
+        }
+        if (index == total - 3)
+        {
+            return MODERN_COLOR_PERCENTILE_LOW;
+        }
+        return MODERN_COLOR_PERCENTILE_EXTRA[index % MODERN_COLOR_PERCENTILE_EXTRA.length];
+    }
+
     private static final class MovingPercentileResult
     {
-        private final TimeSeries percentileSeries;
+        private final TimeSeries[] percentileSeries;
+
+        private final double highestPercentile;
+
+        private final double[] coreP95;
 
         private final double[] upperThresholds;
 
+        private final double[] lowerThresholds;
+
+        private final double[] p25;
+
         private final double[] p75;
 
-        private MovingPercentileResult(final TimeSeries percentileSeries, final double[] upperThresholds, final double[] p75)
+        private final boolean highVolumeDensity;
+
+        private MovingPercentileResult(final TimeSeries[] percentileSeries, final double highestPercentile, final double[] coreP95,
+                                       final double[] upperThresholds, final double[] lowerThresholds, final double[] p25,
+                                       final double[] p75, final boolean highVolumeDensity)
         {
             this.percentileSeries = percentileSeries;
+            this.highestPercentile = highestPercentile;
+            this.coreP95 = coreP95;
             this.upperThresholds = upperThresholds;
+            this.lowerThresholds = lowerThresholds;
+            this.p25 = p25;
             this.p75 = p75;
+            this.highVolumeDensity = highVolumeDensity;
         }
     }
 
-    private static MovingPercentileResult computeMovingPercentile(final TimeSeries series, final MovingAverageConfiguration config,
-                                                                  final double configuredPercentile, final boolean emitSeries)
+    private static MovingPercentileResult computeMovingPercentiles(final TimeSeries series, final MovingAverageConfiguration config,
+                                                                   final double[] configuredPercentiles,
+                                                                   final boolean includeDensityDetails)
     {
         final int n = series.getItemCount();
+        final double[] pcts = (configuredPercentiles != null) ? configuredPercentiles : new double[0];
+        final int pctCount = pcts.length;
+        final double highestPct = (pctCount > 0) ? pcts[pctCount - 1] : 0.0;
+        final double[] coreP95 = new double[n];
         final double[] upperThresholds = new double[n];
+        final double[] lowerThresholds = includeDensityDetails ? new double[n] : null;
+        final double[] p25 = includeDensityDetails ? new double[n] : null;
         final double[] p75 = new double[n];
+        if (lowerThresholds != null)
+        {
+            Arrays.fill(lowerThresholds, java.lang.Double.NEGATIVE_INFINITY);
+        }
 
-        final double effectivePct = (configuredPercentile > 0.0) ? configuredPercentile : DEFAULT_MODERN_RUNTIME_PERCENTILE;
-        final String pctLabel = "P" + ReportUtils.formatValue(effectivePct) + " (" + config.getName() + ")";
-        final TimeSeries pctSeries = emitSeries ? new TimeSeries(pctLabel) : null;
+        final TimeSeries[] pctSeries = new TimeSeries[pctCount];
+        int p95Index = -1;
+        for (int j = 0; j < pctCount; j++)
+        {
+            final String pctLabel = "P" + ReportUtils.formatValue(pcts[j]) + " (" + config.getName() + ")";
+            pctSeries[j] = new TimeSeries(pctLabel);
+            if (Math.abs(pcts[j] - 95.0) < 1.0e-6)
+            {
+                p95Index = j;
+            }
+        }
 
         if (n == 0)
         {
-            return new MovingPercentileResult(pctSeries, upperThresholds, p75);
+            return new MovingPercentileResult(pctSeries, highestPct, coreP95, upperThresholds, lowerThresholds, p25, p75, false);
         }
 
         final long[] times = new long[n];
+        long totalSamples = 0L;
+        int populatedBuckets = 0;
         boolean hasDoubleMinMax = false;
         for (int i = 0; i < n; i++)
         {
             final TimeSeriesDataItem item = series.getDataItem(i);
             times[i] = item.getPeriod().getFirstMillisecond();
+            if (includeDensityDetails)
+            {
+                final long vc = extractSampleCount(item);
+                if (vc > 0L)
+                {
+                    totalSamples += vc;
+                    populatedBuckets++;
+                }
+            }
             if (item instanceof DoubleMinMaxTimeSeriesDataItem)
             {
                 hasDoubleMinMax = true;
             }
         }
+
+        final boolean highVolumeDensity = includeDensityDetails && populatedBuckets > 0 && totalSamples >= MIN_DENSITY_TOTAL_SAMPLES &&
+                                          ((double) totalSamples / populatedBuckets) >= MIN_DENSITY_AVG_SAMPLES_PER_BUCKET;
 
         final long halfWindowMs = computeHalfWindowMs(times, config);
         final long minT = times[0];
@@ -1524,8 +1727,9 @@ public final class JFreeChartUtils
 
         if (hasDoubleMinMax)
         {
-            computeDoubleSeriesP75(series, times, halfWindowMs, minT, maxT, p75);
-            return new MovingPercentileResult(pctSeries, upperThresholds, p75);
+            computeDoubleSeriesBand(series, times, halfWindowMs, minT, maxT, p25, p75);
+            return new MovingPercentileResult(pctSeries, highestPct, coreP95, upperThresholds, lowerThresholds, p25, p75,
+                                              highVolumeDensity);
         }
 
         final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
@@ -1555,18 +1759,47 @@ public final class JFreeChartUtils
             final double fallback = extractBucketMax(item);
             final double fallbackMid = item.getValue() != null ? item.getValue().doubleValue() : fallback;
             final double q75 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.75, fallbackMid);
-            final double pctVal = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, effectivePct / 100.0, fallback);
 
-            p75[i] = q75;
-            upperThresholds[i] = (totalCount <= 1L) ? fallback : pctVal;
-
-            if (pctSeries != null)
+            double q95 = java.lang.Double.NaN;
+            double highestVal = fallback;
+            for (int j = 0; j < pctCount; j++)
             {
-                pctSeries.add(item.getPeriod(), pctVal);
+                final double val = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, pcts[j] / 100.0, fallback);
+                pctSeries[j].add(item.getPeriod(), val);
+                if (j == p95Index)
+                {
+                    q95 = val;
+                }
+                if (j == pctCount - 1)
+                {
+                    highestVal = val;
+                }
             }
+            if (!java.lang.Double.isFinite(q95))
+            {
+                q95 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.95, fallback);
+            }
+            if (pctCount == 0)
+            {
+                highestVal = q95;
+            }
+
+            if (includeDensityDetails)
+            {
+                final double q25 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.25, fallbackMid);
+                p25[i] = q25;
+                p75[i] = Math.max(q25, q75);
+                lowerThresholds[i] = (totalCount <= 1L) ? java.lang.Double.NEGATIVE_INFINITY : q25;
+            }
+            else
+            {
+                p75[i] = q75;
+            }
+            coreP95[i] = q95;
+            upperThresholds[i] = (totalCount <= 1L) ? fallback : highestVal;
         }
 
-        return new MovingPercentileResult(pctSeries, upperThresholds, p75);
+        return new MovingPercentileResult(pctSeries, highestPct, coreP95, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
     }
 
     private static long extractSampleCount(final TimeSeriesDataItem item)
@@ -1582,8 +1815,8 @@ public final class JFreeChartUtils
         return item.getValue() != null ? 1L : 0L;
     }
 
-    private static void computeDoubleSeriesP75(final TimeSeries series, final long[] times, final long halfWindowMs, final long minT,
-                                               final long maxT, final double[] p75)
+    private static void computeDoubleSeriesBand(final TimeSeries series, final long[] times, final long halfWindowMs, final long minT,
+                                                final long maxT, final double[] p25, final double[] p75)
     {
         final int n = times.length;
         int left = 0;
@@ -1641,12 +1874,21 @@ public final class JFreeChartUtils
             if (count > 0)
             {
                 Arrays.sort(scratch, 0, count);
+                if (p25 != null)
+                {
+                    p25[i] = pickSortedQuantile(scratch, count, 0.25);
+                }
                 p75[i] = pickSortedQuantile(scratch, count, 0.75);
             }
             else
             {
                 final Number v = series.getValue(i);
-                p75[i] = v != null ? v.doubleValue() : 0.0;
+                final double fallback = v != null ? v.doubleValue() : 0.0;
+                if (p25 != null)
+                {
+                    p25[i] = fallback;
+                }
+                p75[i] = fallback;
             }
         }
     }
@@ -2197,22 +2439,83 @@ public final class JFreeChartUtils
     }
 
     /**
-     * Sets the moving percentile curve drawn on runtime charts in modern reporting mode.
+     * Sets a single moving percentile curve drawn on runtime charts in modern reporting mode.
      *
      * @param percentile
-     *            percentile value in {@code (0, 100)}, or {@code 0.0} to hide the percentile curve
+     *            percentile value in {@code (0, 100)}, or {@code 0.0} to hide all percentile curves
      */
     public static void setModernRuntimePercentile(final double percentile)
     {
-        if (percentile == 0.0 || (java.lang.Double.isFinite(percentile) && percentile > 0.0 && percentile < 100.0))
+        if (percentile == 0.0)
         {
-            modernRuntimePercentile = percentile;
+            modernRuntimePercentiles = new double[0];
+        }
+        else if (java.lang.Double.isFinite(percentile) && percentile > 0.0 && percentile < 100.0)
+        {
+            modernRuntimePercentiles = new double[]
+                {
+                    percentile
+                };
         }
         else
         {
             throw new IllegalArgumentException(
                                                "The modern runtime percentile must be in (0, 100) or 0 to disable, but was: " + percentile);
         }
+    }
+
+    /**
+     * Sets the moving percentile curve(s) drawn on runtime charts in modern reporting mode. Values are validated,
+     * deduplicated, and sorted ascending; passing {@code null} or an empty array hides all percentile curves.
+     *
+     * @param percentiles
+     *            percentile values in {@code (0, 100)}
+     */
+    public static void setModernRuntimePercentiles(final double... percentiles)
+    {
+        if (percentiles == null || percentiles.length == 0)
+        {
+            modernRuntimePercentiles = new double[0];
+            return;
+        }
+        final java.util.TreeSet<java.lang.Double> sorted = new java.util.TreeSet<>();
+        for (final double p : percentiles)
+        {
+            if (!java.lang.Double.isFinite(p) || p <= 0.0 || p >= 100.0)
+            {
+                throw new IllegalArgumentException("Each modern runtime percentile must be in (0, 100), but was: " + p);
+            }
+            sorted.add(p);
+        }
+        final double[] validated = new double[sorted.size()];
+        int idx = 0;
+        for (final double p : sorted)
+        {
+            validated[idx++] = p;
+        }
+        modernRuntimePercentiles = validated;
+    }
+
+    /**
+     * Sets how individual sample values are displayed in modern report charts.
+     *
+     * @param mode
+     *            {@link ChartValueDisplay#DOTS} (default) or {@link ChartValueDisplay#DENSITY} ({@code null} resets to
+     *            default)
+     */
+    public static void setModernChartValueDisplay(final ChartValueDisplay mode)
+    {
+        modernChartValueDisplay = (mode != null) ? mode : DEFAULT_MODERN_CHART_VALUE_DISPLAY;
+    }
+
+    /**
+     * Returns the active display mode for individual sample values in modern report charts.
+     *
+     * @return {@link ChartValueDisplay#DOTS} or {@link ChartValueDisplay#DENSITY}
+     */
+    public static ChartValueDisplay getModernChartValueDisplay()
+    {
+        return modernChartValueDisplay;
     }
 
     /**
@@ -2246,13 +2549,24 @@ public final class JFreeChartUtils
     }
 
     /**
-     * Returns the configured moving runtime percentile in modern mode ({@code 0.0} when disabled).
+     * Returns the sorted moving runtime percentiles configured for modern mode (empty array when disabled).
      *
-     * @return the configured percentile
+     * @return copy of configured percentiles
+     */
+    public static double[] getModernRuntimePercentiles()
+    {
+        return modernRuntimePercentiles.clone();
+    }
+
+    /**
+     * Returns the primary (lowest) moving runtime percentile in modern mode ({@code 0.0} when disabled).
+     *
+     * @return the primary configured percentile
      */
     public static double getModernRuntimePercentile()
     {
-        return modernRuntimePercentile;
+        final double[] active = modernRuntimePercentiles;
+        return active.length > 0 ? active[0] : 0.0;
     }
 
     /**
@@ -2741,28 +3055,29 @@ public final class JFreeChartUtils
             return null;
         }
 
-        // Use the 92nd percentile of each moving curve (rather than raw max) so a single extreme outlier inflating one
+        // Anchor core ceiling to the 92nd percentile of Avg, P75, and P95 so a single extreme outlier inflating one
         // 5% moving window does not defeat auto-splitting, while genuine sustained ramps/outages still keep linear scale.
-        double curveCeiling = 0.0;
-        curveCeiling = Math.max(curveCeiling, seriesQuantile(movingAverageSeries, 0.92));
-        if (pctResult.percentileSeries != null)
-        {
-            curveCeiling = Math.max(curveCeiling, seriesQuantile(pctResult.percentileSeries, 0.92));
-        }
-        else
-        {
-            curveCeiling = Math.max(curveCeiling, arrayQuantile(pctResult.upperThresholds, 0.92));
-        }
-        curveCeiling = Math.max(curveCeiling, arrayQuantile(pctResult.p75, 0.92));
+        double coreCeiling = 0.0;
+        coreCeiling = Math.max(coreCeiling, seriesQuantile(movingAverageSeries, 0.92));
+        coreCeiling = Math.max(coreCeiling, arrayQuantile(pctResult.coreP95, 0.92));
+        coreCeiling = Math.max(coreCeiling, arrayQuantile(pctResult.p75, 0.92));
 
-        if (curveCeiling <= 0.0)
+        if (coreCeiling <= 0.0)
         {
             return null;
         }
 
-        final double globalP99 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalSamples, 0.99, curveCeiling);
-        final double tailAnchor = Math.min(globalP99, curveCeiling * 2.2);
-        final double coreTarget = Math.max(curveCeiling * 1.35, tailAnchor * 1.15);
+        // Use the highest configured percentile (e.g. P99 when "95, 99" is active) as the upper ceiling anchor with
+        // safety room, capped at 2.2x coreCeiling so heavy-tailed aggregates never squash Avg/P95. Use the 75th
+        // percentile of the moving curve alongside the global quantile so a few isolated spikes in sparse windows do
+        // not inflate the split threshold.
+        final double highestPct = (pctResult.highestPercentile > 0.0) ? pctResult.highestPercentile : 99.0;
+        final double globalCeiling = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalSamples,
+                                                                               Math.max(0.99, highestPct / 100.0), coreCeiling);
+        final double highestCurveCeiling = arrayQuantile(pctResult.upperThresholds, 0.75);
+        final double rawTailAnchor = Math.max(highestCurveCeiling, globalCeiling);
+        final double tailAnchor = Math.min(rawTailAnchor, coreCeiling * 2.2);
+        final double coreTarget = Math.max(coreCeiling * 1.35, tailAnchor * 1.15);
         final double splitValue = niceSplitRoundUp(Math.max(10.0, coreTarget));
 
         if (globalMax < splitValue * modernOutlierSplitRatio)

@@ -104,6 +104,18 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     }
 
     /**
+     * How individual sample values are displayed in modern report charts.
+     */
+    public enum ChartValueDisplay
+    {
+        /** Crisp antialiased scatter dots for all recorded bucket values (default). */
+        DOTS,
+
+        /** 2D density heatmap (or P25–P75 band at lower volumes) with highlighted outlier dots. */
+        DENSITY
+    }
+
+    /**
      * The supported UI rendering modes for single-run load test reports.
      */
     public enum UiMode
@@ -211,6 +223,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_CHARTS_RUNTIME_PERCENTILE = PROP_CHARTS_PREFIX + "runtimePercentile";
 
+    static final String PROP_CHARTS_VALUE_DISPLAY = PROP_CHARTS_PREFIX + "valueDisplay";
+
     static final String PROP_CHARTS_AUTO_SPLIT_OUTLIERS = PROP_CHARTS_PREFIX + "autoSplitOutliers";
 
     private static final String PROP_DATA_RECORD_CLASSES_PREFIX = PROP_PREFIX + "dataRecords.";
@@ -296,7 +310,9 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     private final double chartsScaleFactor;
 
-    private final double chartsRuntimePercentile;
+    private final double[] chartsRuntimePercentiles;
+
+    private final ChartValueDisplay chartsValueDisplay;
 
     private final double chartsAutoSplitOutliersRatio;
 
@@ -604,7 +620,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
         chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 400);
         chartsScaleFactor = readChartScaleFactor();
-        chartsRuntimePercentile = readChartRuntimePercentile();
+        chartsRuntimePercentiles = readChartRuntimePercentiles();
+        chartsValueDisplay = readChartValueDisplay();
         chartsAutoSplitOutliersRatio = readChartAutoSplitOutliersRatio();
         commonMovingAverage = readCommonMovingAverageConfiguration(MovingAverageConfiguration.createPercentageConfig(5));
         additionalMovingAverages = readAdditionalMovingAverageConfigurations(new ArrayList<>());
@@ -805,40 +822,70 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     }
 
     /**
-     * Reads and validates the moving runtime percentile curve setting for modern charts.
+     * Reads and validates the moving runtime percentile curve setting(s) for modern charts.
      *
-     * @return the percentile in {@code (0, 100)}, or {@code 0.0} if disabled
+     * @return sorted, deduplicated percentiles in {@code (0, 100)}, or an empty array if disabled
      */
-    private double readChartRuntimePercentile()
+    private double[] readChartRuntimePercentiles()
     {
         try
         {
             final String rawValue = getStringProperty(PROP_CHARTS_RUNTIME_PERCENTILE, null);
             if (rawValue == null)
             {
-                return JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE;
+                return JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES.clone();
             }
 
             final String trimmed = rawValue.trim();
             if (trimmed.isEmpty() || "off".equalsIgnoreCase(trimmed) || "none".equalsIgnoreCase(trimmed) ||
                 "false".equalsIgnoreCase(trimmed))
             {
-                return 0.0;
+                return new double[0];
             }
 
-            final String numericPart = (trimmed.length() > 1 && (trimmed.charAt(0) == 'p' || trimmed.charAt(0) == 'P') &&
-                                        Character.isDigit(trimmed.charAt(1))) ? trimmed.substring(1) : trimmed;
+            final String[] tokens = trimmed.split("[,\\s]+");
+            if (tokens.length == 1)
+            {
+                final String single = tokens[0];
+                final String numericPart = stripLeadingP(single);
+                final double p = Double.parseDouble(numericPart);
+                if (p == 0.0 && !single.startsWith("-"))
+                {
+                    return new double[0];
+                }
+                if (!Double.isFinite(p) || p <= 0.0 || p >= 100.0)
+                {
+                    throw new IllegalArgumentException(String.format("Value '%s' must be in range (0, 100) or 0 to disable", rawValue));
+                }
+                return new double[]
+                    {
+                        p
+                    };
+            }
 
-            final double percentile = Double.parseDouble(numericPart);
-            if (percentile == 0.0 && !trimmed.startsWith("-"))
+            final java.util.TreeSet<Double> parsed = new java.util.TreeSet<>();
+            for (final String token : tokens)
             {
-                return 0.0;
+                if (token.isEmpty())
+                {
+                    continue;
+                }
+                final String numericPart = stripLeadingP(token);
+                final double p = Double.parseDouble(numericPart);
+                if (!Double.isFinite(p) || p <= 0.0 || p >= 100.0)
+                {
+                    throw new IllegalArgumentException(String.format("Value '%s' must be in range (0, 100) or 0 to disable", rawValue));
+                }
+                parsed.add(p);
             }
-            if (!Double.isFinite(percentile) || percentile <= 0.0 || percentile >= 100.0)
+
+            final double[] result = new double[parsed.size()];
+            int idx = 0;
+            for (final double p : parsed)
             {
-                throw new IllegalArgumentException(String.format("Value '%s' must be in range (0, 100) or 0 to disable", rawValue));
+                result[idx++] = p;
             }
-            return percentile;
+            return result;
         }
         catch (final Exception e)
         {
@@ -846,14 +893,31 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         }
     }
 
+    private static String stripLeadingP(final String token)
+    {
+        return (token.length() > 1 && (token.charAt(0) == 'p' || token.charAt(0) == 'P') && Character.isDigit(token.charAt(1)))
+                                                                                                                                ? token.substring(1)
+                                                                                                                                : token;
+    }
+
     /**
-     * Returns the moving percentile value drawn on runtime charts in modern reporting mode.
+     * Returns the sorted moving percentile values drawn on runtime charts in modern reporting mode.
      *
-     * @return the percentile in {@code (0, 100)} (default: 95.0), or {@code 0.0} if disabled
+     * @return sorted percentiles in {@code (0, 100)} (default: {@code [95.0, 99.0]}), or empty if disabled
+     */
+    public double[] getChartRuntimePercentiles()
+    {
+        return chartsRuntimePercentiles.clone();
+    }
+
+    /**
+     * Returns the primary (lowest) moving percentile value drawn on runtime charts in modern reporting mode.
+     *
+     * @return the primary percentile in {@code (0, 100)} (default: 95.0), or {@code 0.0} if disabled
      */
     public double getChartRuntimePercentile()
     {
-        return chartsRuntimePercentile;
+        return chartsRuntimePercentiles.length > 0 ? chartsRuntimePercentiles[0] : 0.0;
     }
 
     /**
@@ -898,6 +962,43 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         {
             throw new XltException("Failed to parse chart auto-split outliers setting: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Reads and validates how individual sample values are displayed in modern report charts.
+     *
+     * @return {@link ChartValueDisplay#DOTS} (default) or {@link ChartValueDisplay#DENSITY}
+     */
+    private ChartValueDisplay readChartValueDisplay()
+    {
+        try
+        {
+            final String rawValue = getStringProperty(PROP_CHARTS_VALUE_DISPLAY, null);
+            if (rawValue == null)
+            {
+                return JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY;
+            }
+            final String trimmed = rawValue.trim();
+            if (trimmed.isEmpty())
+            {
+                return JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY;
+            }
+            return ChartValueDisplay.valueOf(trimmed.toUpperCase(java.util.Locale.ROOT));
+        }
+        catch (final Exception e)
+        {
+            throw new XltException("Failed to parse chart value display mode (valid values: dots, density): " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Returns how individual sample values are displayed in modern report charts.
+     *
+     * @return {@link ChartValueDisplay#DOTS} (default) or {@link ChartValueDisplay#DENSITY}
+     */
+    public ChartValueDisplay getChartValueDisplay()
+    {
+        return chartsValueDisplay;
     }
 
     /**

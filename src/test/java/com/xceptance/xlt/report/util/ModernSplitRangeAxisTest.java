@@ -46,7 +46,7 @@ public class ModernSplitRangeAxisTest
     {
         JFreeChartUtils.setModernChartStyle(false);
         JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
-        JFreeChartUtils.setModernRuntimePercentile(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE);
+        JFreeChartUtils.setModernRuntimePercentiles(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES);
         JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
     }
 

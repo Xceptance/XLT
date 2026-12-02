@@ -50,6 +50,7 @@ import org.junit.runner.RunWith;
 
 import com.xceptance.xlt.api.report.MovingAverageConfiguration;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartScale;
+import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartValueDisplay;
 import com.xceptance.xlt.report.ReportGeneratorMain;
 
 import junitparams.JUnitParamsRunner;
@@ -453,7 +454,9 @@ public class JFreeChartUtilsTest
     {
         JFreeChartUtils.setModernChartStyle(false);
         JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
-        JFreeChartUtils.setModernRuntimePercentile(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILE);
+        JFreeChartUtils.setModernRuntimePercentiles(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES);
+        JFreeChartUtils.setModernChartValueDisplay(JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY);
+        JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
     }
 
     /**
@@ -519,24 +522,30 @@ public class JFreeChartUtilsTest
         Assert.assertEquals(new Color(0x1D4ED8), fixture.runtimePlot.getRenderer(0).getSeriesPaint(0));
 
         Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE, fixture.runtimePlot.getRenderer(1).getSeriesPaint(0));
-        final LegendItem pctLegendItem = fixture.runtimePlot.getRenderer(1).getLegendItem(1, 0);
-        Assert.assertNotNull(pctLegendItem);
-        Assert.assertEquals("P95 (5%)", pctLegendItem.getLabel());
+        final LegendItem p95LegendItem = fixture.runtimePlot.getRenderer(1).getLegendItem(1, 0);
+        Assert.assertNotNull(p95LegendItem);
+        Assert.assertEquals("P95 (5%)", p95LegendItem.getLabel());
 
-        final ModernDotsRenderer dotsRenderer = (ModernDotsRenderer) fixture.runtimePlot.getRenderer(2);
+        Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE_HIGH, fixture.runtimePlot.getRenderer(2).getSeriesPaint(0));
+        final LegendItem p99LegendItem = fixture.runtimePlot.getRenderer(2).getLegendItem(2, 0);
+        Assert.assertNotNull(p99LegendItem);
+        Assert.assertEquals("P99 (5%)", p99LegendItem.getLabel());
+
+        final ModernDotsRenderer dotsRenderer = (ModernDotsRenderer) fixture.runtimePlot.getRenderer(3);
         final Color dotColor = (Color) dotsRenderer.getSeriesPaint(0);
         Assert.assertEquals(ModernDotsRenderer.DOT_COLOR, dotColor);
         Assert.assertTrue("Modern scatter dot color should be translucent", dotColor.getAlpha() < 255);
-        final LegendItem dotLegendItem = dotsRenderer.getLegendItem(2, 0);
+        final LegendItem dotLegendItem = dotsRenderer.getLegendItem(3, 0);
         Assert.assertNotNull(dotLegendItem);
         Assert.assertEquals("Runtime", dotLegendItem.getLabel());
         Assert.assertTrue(dotLegendItem.getShape() instanceof Ellipse2D);
 
         final LegendItemCollection runtimeLegend = fixture.runtimePlot.getLegendItems();
-        Assert.assertEquals(3, runtimeLegend.getItemCount());
+        Assert.assertEquals(4, runtimeLegend.getItemCount());
         Assert.assertEquals("Runtime Average (5%)", runtimeLegend.get(0).getLabel());
         Assert.assertEquals("P95 (5%)", runtimeLegend.get(1).getLabel());
-        Assert.assertEquals("Runtime", runtimeLegend.get(2).getLabel());
+        Assert.assertEquals("P99 (5%)", runtimeLegend.get(2).getLabel());
+        Assert.assertEquals("Runtime", runtimeLegend.get(3).getLabel());
 
         Assert.assertFalse(fixture.histogramPlot.isOutlineVisible());
         Assert.assertFalse(fixture.histogramPlot.isDomainGridlinesVisible());
@@ -774,19 +783,35 @@ public class JFreeChartUtilsTest
         final TimeSeries runtimeSeries = JFreeChartUtils.toMinMaxTimeSeries(runtimeSet, "Runtime");
         final TimeSeries avgSeries = JFreeChartUtils.createChartMovingAverageTimeSeries(runtimeSeries, maConfig);
 
-        // Default P95
-        final XYPlot p95Plot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig, JFreeChartUtils.createTimeAxis(100_000L, 140_000L),
-                                                              "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
-        Assert.assertEquals("P95 (5%)", p95Plot.getRenderer(1).getLegendItem(1, 0).getLabel());
-        Assert.assertTrue(p95Plot.getRenderer(2) instanceof ModernDotsRenderer);
-        Assert.assertEquals("Runtime", p95Plot.getRenderer(2).getLegendItem(2, 0).getLabel());
-        Assert.assertTrue("Max outlier must not be clipped from auto-range", p95Plot.getRangeAxis().getUpperBound() >= 6500.0);
-        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("P95", p95Plot), 900, 300).getWidth());
+        // Default P95 + P99
+        final XYPlot defaultPlot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig,
+                                                                  JFreeChartUtils.createTimeAxis(100_000L, 140_000L), "Runtime [ms]", true,
+                                                                  true, ChartScale.LINEAR, -1);
+        Assert.assertEquals("P95 (5%)", defaultPlot.getRenderer(1).getLegendItem(1, 0).getLabel());
+        Assert.assertEquals("P99 (5%)", defaultPlot.getRenderer(2).getLegendItem(2, 0).getLabel());
+        Assert.assertTrue(defaultPlot.getRenderer(3) instanceof ModernDotsRenderer);
+        Assert.assertEquals("Runtime", defaultPlot.getRenderer(3).getLegendItem(3, 0).getLabel());
+        Assert.assertTrue("Max outlier must not be clipped from auto-range", defaultPlot.getRangeAxis().getUpperBound() >= 6500.0);
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("P95+P99", defaultPlot), 900, 300).getWidth());
 
-        // Custom P99
+        // Custom 3 curves (P90, P95, P99)
+        JFreeChartUtils.setModernRuntimePercentiles(99.0, 90.0, 95.0);
+        final XYPlot multiPlot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig,
+                                                                JFreeChartUtils.createTimeAxis(100_000L, 140_000L), "Runtime [ms]", true,
+                                                                true, ChartScale.LINEAR, -1);
+        Assert.assertEquals("P90 (5%)", multiPlot.getRenderer(1).getLegendItem(1, 0).getLabel());
+        Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE_LOW, multiPlot.getRenderer(1).getSeriesPaint(0));
+        Assert.assertEquals("P95 (5%)", multiPlot.getRenderer(2).getLegendItem(2, 0).getLabel());
+        Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE, multiPlot.getRenderer(2).getSeriesPaint(0));
+        Assert.assertEquals("P99 (5%)", multiPlot.getRenderer(3).getLegendItem(3, 0).getLabel());
+        Assert.assertEquals(JFreeChartUtils.MODERN_COLOR_PERCENTILE_HIGH, multiPlot.getRenderer(3).getSeriesPaint(0));
+        Assert.assertTrue(multiPlot.getRenderer(4) instanceof ModernDotsRenderer);
+
+        // Single custom P99
         JFreeChartUtils.setModernRuntimePercentile(99.0);
-        final XYPlot p99Plot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig, JFreeChartUtils.createTimeAxis(100_000L, 140_000L),
-                                                              "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
+        final XYPlot p99Plot = JFreeChartUtils.createLinePlot(runtimeSeries, avgSeries, maConfig,
+                                                              JFreeChartUtils.createTimeAxis(100_000L, 140_000L), "Runtime [ms]", true,
+                                                              true, ChartScale.LINEAR, -1);
         Assert.assertEquals("P99 (5%)", p99Plot.getRenderer(1).getLegendItem(1, 0).getLabel());
         Assert.assertTrue(p99Plot.getRenderer(2) instanceof ModernDotsRenderer);
 
@@ -879,9 +904,9 @@ public class JFreeChartUtilsTest
                                                               JFreeChartUtils.createTimeAxis(100_000L, 180_000L), "Runtime [ms]", true,
                                                               true, ChartScale.LINEAR, -1);
 
-        Assert.assertTrue(lowPlot.getRenderer(2) instanceof ModernDotsRenderer);
-        Assert.assertNull(lowPlot.getRenderer(3));
-        Assert.assertEquals("Runtime", lowPlot.getLegendItems().get(2).getLabel());
+        Assert.assertTrue(lowPlot.getRenderer(3) instanceof ModernDotsRenderer);
+        Assert.assertNull(lowPlot.getRenderer(4));
+        Assert.assertEquals("Runtime", lowPlot.getLegendItems().get(3).getLabel());
         Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Low Vol", lowPlot), 900, 300).getWidth());
 
         // 2) High-volume runtime series (12,000 samples across 100 buckets -> still crisp dots, no blurry density)
@@ -900,9 +925,94 @@ public class JFreeChartUtilsTest
                                                                JFreeChartUtils.createTimeAxis(100_000L, 200_000L), "Runtime [ms]", true,
                                                                true, ChartScale.LINEAR, -1);
 
-        Assert.assertTrue(highPlot.getRenderer(2) instanceof ModernDotsRenderer);
-        Assert.assertNull(highPlot.getRenderer(3));
+        Assert.assertTrue(highPlot.getRenderer(3) instanceof ModernDotsRenderer);
+        Assert.assertNull(highPlot.getRenderer(4));
         Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("High Vol", highPlot), 900, 300).getWidth());
+    }
+
+    /**
+     * Verifies that optional {@link ChartValueDisplay#DENSITY} mode restores the adaptive 2D density heatmap / P25–P75
+     * band with high ({@code > P99}) and low ({@code < P25}) outlier dots for runtime plots and Min/Max + band for
+     * non-runtime plots.
+     */
+    @Test
+    public void testModernDensityValueDisplayOption()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DENSITY);
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(5);
+
+        // 1) Lower-volume runtime series -> P25-P75 band + Outliers (>P99 and <P25)
+        final IntMinMaxValueSet lowVolSet = new IntMinMaxValueSet(100);
+        for (int i = 0; i < 80; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int k = 0; k < 10; k++)
+            {
+                lowVolSet.addOrUpdateValue(t, 350 + k * 10);
+            }
+            if (i == 40)
+            {
+                lowVolSet.addOrUpdateValue(t, 140);
+            }
+            if (i == 60)
+            {
+                lowVolSet.addOrUpdateValue(t, 1500);
+            }
+        }
+        final TimeSeries lowSeries = JFreeChartUtils.toMinMaxTimeSeries(lowVolSet, "Runtime");
+        final TimeSeries lowAvg = JFreeChartUtils.createChartMovingAverageTimeSeries(lowSeries, maConfig);
+        final XYPlot lowPlot = JFreeChartUtils.createLinePlot(lowSeries, lowAvg, maConfig,
+                                                              JFreeChartUtils.createTimeAxis(100_000L, 180_000L), "Runtime [ms]", true,
+                                                              true, ChartScale.LINEAR, -1);
+
+        Assert.assertTrue(lowPlot.getRenderer(3) instanceof ModernOutliersRenderer);
+        Assert.assertTrue(lowPlot.getRenderer(4) instanceof ModernDensityRenderer);
+        final ModernOutliersRenderer outliers = (ModernOutliersRenderer) lowPlot.getRenderer(3);
+        Assert.assertTrue("Lower outlier threshold should track P25 around ~370 ms", outliers.getLowerThresholds()[40] > 300.0);
+        Assert.assertEquals("Outliers", lowPlot.getLegendItems().get(3).getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, lowPlot.getLegendItems().get(4).getLabel());
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Low Density", lowPlot), 900, 400).getWidth());
+
+        // 2) High-volume runtime series -> 2D Density heatmap + Outliers
+        final IntMinMaxValueSet highVolSet = new IntMinMaxValueSet(100);
+        for (int i = 0; i < 100; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int k = 0; k < 120; k++)
+            {
+                highVolSet.addOrUpdateValue(t, 200 + (k % 20) * 15);
+            }
+        }
+        final TimeSeries highSeries = JFreeChartUtils.toMinMaxTimeSeries(highVolSet, "Runtime");
+        final TimeSeries highAvg = JFreeChartUtils.createChartMovingAverageTimeSeries(highSeries, maConfig);
+        final XYPlot highPlot = JFreeChartUtils.createLinePlot(highSeries, highAvg, maConfig,
+                                                               JFreeChartUtils.createTimeAxis(100_000L, 200_000L), "Runtime [ms]", true,
+                                                               true, ChartScale.LINEAR, -1);
+
+        Assert.assertTrue(highPlot.getRenderer(3) instanceof ModernOutliersRenderer);
+        Assert.assertTrue(highPlot.getRenderer(4) instanceof ModernDensityRenderer);
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_DENSITY, highPlot.getLegendItems().get(4).getLabel());
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("High Density", highPlot), 900, 400).getWidth());
+
+        // 3) Non-runtime series in density mode -> Min/Max + P25-P75 without percentile line
+        final IntMinMaxValueSet usersSet = new IntMinMaxValueSet(1);
+        for (int i = 0; i < 20; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            usersSet.addOrUpdateValue(t, 100 + i * 5);
+            usersSet.addOrUpdateValue(t, 120 + i * 5);
+        }
+        final TimeSeries usersSeries = JFreeChartUtils.toMinMaxTimeSeries(usersSet, "Concurrent Users");
+        final JFreeChart usersChart = JFreeChartUtils.createLineChart("Concurrent Users", "Users", usersSeries, 100_000L, 120_000L, true,
+                                                                      maConfig, true);
+        final XYPlot usersPlot = usersChart.getXYPlot();
+        Assert.assertNull("Non-runtime plot in density mode must not attach a runtime percentile curve", usersPlot.getRenderer(1));
+        Assert.assertTrue(usersPlot.getRenderer(2) instanceof ModernOutliersRenderer);
+        Assert.assertTrue(usersPlot.getRenderer(3) instanceof ModernDensityRenderer);
+        Assert.assertEquals("Min/Max", usersPlot.getLegendItems().get(1).getLabel());
+        Assert.assertEquals(ModernDensityRenderer.LEGEND_LABEL_IQR, usersPlot.getLegendItems().get(2).getLabel());
+        Assert.assertEquals(1800, JFreeChartUtils.renderChart(usersChart, 900, 400).getWidth());
     }
 
     /**

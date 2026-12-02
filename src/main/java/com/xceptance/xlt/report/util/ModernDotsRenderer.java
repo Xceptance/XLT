@@ -21,6 +21,7 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Rectangle2D;
+import java.util.Arrays;
 
 import org.jfree.chart.LegendItem;
 import org.jfree.chart.axis.LogarithmicAxis;
@@ -45,15 +46,24 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
 {
     private static final long serialVersionUID = 1L;
 
-    static final Color DOT_COLOR = new Color(100, 116, 139, 128);
-
-    private static final Color UPPER_SPLIT_DOT_COLOR = new Color(51, 65, 85, 188);
+    /**
+     * Crisp slate tone used for isolated/outlier points ({@code slate-500}, translucent).
+     */
+    static final Color DOT_COLOR = new Color(100, 116, 139, 185);
 
     private static final Color LEGEND_DOT_COLOR = new Color(71, 85, 105, 225);
 
-    private static final double CORE_DOT_SIZE = 1.7;
+    // Smooth 5-level palette from crowded/overplotted core (airy slate-400) to isolated single points (crisp slate-500)
+    // so dense bands stay light and readable without forming a heavy wall while lone outliers stay sharp.
+    private static final int CROWDING_LEVELS = 5;
 
-    private static final double UPPER_SPLIT_DOT_SIZE = 2.05;
+    private static final Color[] CROWDING_COLORS = buildCrowdingColors();
+
+    private static final double[] CROWDING_SIZES = buildCrowdingSizes();
+
+    private static final double CROWDED_DIST_PX = 1.5;
+
+    private static final double ISOLATED_DIST_PX = 8.5;
 
     private static final double MIN_LOG_VALUE = 1.0e-8;
 
@@ -63,6 +73,34 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
     {
         this.legendLabel = legendLabel;
         setSeriesPaint(0, DOT_COLOR);
+    }
+
+    private static Color[] buildCrowdingColors()
+    {
+        // Level 0 (densely packed): airy slate-400 (152, 166, 186, alpha 108) -> never saturates into a dark wall
+        // Level 4 (isolated point): crisp slate-500 (100, 116, 139, alpha 185) -> clear lone outlier pinpoint
+        final Color[] colors = new Color[CROWDING_LEVELS];
+        for (int i = 0; i < CROWDING_LEVELS; i++)
+        {
+            final double t = i / (double) (CROWDING_LEVELS - 1);
+            final int r = (int) Math.round(152 + t * (100 - 152));
+            final int g = (int) Math.round(166 + t * (116 - 166));
+            final int b = (int) Math.round(186 + t * (139 - 186));
+            final int a = (int) Math.round(108 + t * (185 - 108));
+            colors[i] = new Color(r, g, b, a);
+        }
+        return colors;
+    }
+
+    private static double[] buildCrowdingSizes()
+    {
+        final double[] sizes = new double[CROWDING_LEVELS];
+        for (int i = 0; i < CROWDING_LEVELS; i++)
+        {
+            final double t = i / (double) (CROWDING_LEVELS - 1);
+            sizes[i] = 1.18 + t * (1.60 - 1.18);
+        }
+        return sizes;
     }
 
     @Override
@@ -111,9 +149,72 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         }
 
         final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
-        final ModernSplitRangeAxis splitAxis = (rangeAxis instanceof ModernSplitRangeAxis sa) ? sa : null;
         final double minY = dataArea.getMinY();
         final double maxY = dataArea.getMaxY();
+
+        // Map all distinct bucket points (plus exact min/max extremes if quantization dropped them) to screen Y
+        final double[] cys = new double[yValues.length + 2];
+        int count = 0;
+        double cyMinFromValues = Double.POSITIVE_INFINITY;
+        double cyMaxFromValues = Double.NEGATIVE_INFINITY;
+
+        for (final double rawY : yValues)
+        {
+            if (!Double.isFinite(rawY))
+            {
+                continue;
+            }
+            final double cy = mapY(rawY, logAxis, rangeAxis, dataArea, rangeEdge);
+            if (Double.isFinite(cy) && cy >= minY && cy <= maxY)
+            {
+                cys[count++] = cy;
+                if (cy < cyMinFromValues)
+                {
+                    cyMinFromValues = cy;
+                }
+                if (cy > cyMaxFromValues)
+                {
+                    cyMaxFromValues = cy;
+                }
+            }
+        }
+
+        if (Double.isFinite(exactMax))
+        {
+            final double cyExactMax = mapY(exactMax, logAxis, rangeAxis, dataArea, rangeEdge);
+            if (Double.isFinite(cyExactMax) && cyExactMax >= minY && cyExactMax <= maxY &&
+                (count == 0 || Math.abs(cyExactMax - cyMinFromValues) > 0.85))
+            {
+                cys[count++] = cyExactMax;
+                if (cyExactMax < cyMinFromValues)
+                {
+                    cyMinFromValues = cyExactMax;
+                }
+                if (cyExactMax > cyMaxFromValues)
+                {
+                    cyMaxFromValues = cyExactMax;
+                }
+            }
+        }
+
+        if (Double.isFinite(exactMin) && (!Double.isFinite(exactMax) || Math.abs(exactMin - exactMax) > 1.0e-9))
+        {
+            final double cyExactMin = mapY(exactMin, logAxis, rangeAxis, dataArea, rangeEdge);
+            if (Double.isFinite(cyExactMin) && cyExactMin >= minY && cyExactMin <= maxY &&
+                (count == 0 || Math.abs(cyExactMin - cyMaxFromValues) > 0.85))
+            {
+                cys[count++] = cyExactMin;
+            }
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+        if (count > 1)
+        {
+            Arrays.sort(cys, 0, count);
+        }
 
         final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         final Object prevStrokeCtrl = g2.getRenderingHint(RenderingHints.KEY_STROKE_CONTROL);
@@ -122,59 +223,43 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
-            double cyMinFromValues = Double.POSITIVE_INFINITY;
-            double cyMaxFromValues = Double.NEGATIVE_INFINITY;
-            boolean drewAny = false;
-
-            for (final double rawY : yValues)
+            int lastLevel = -1;
+            for (int i = 0; i < count; i++)
             {
-                if (!Double.isFinite(rawY))
+                final double cy = cys[i];
+                double nearestDist = Double.POSITIVE_INFINITY;
+                if (i > 0)
                 {
-                    continue;
+                    nearestDist = Math.min(nearestDist, cy - cys[i - 1]);
                 }
-                final double cy = drawDot(g2, cx, rawY, logAxis, splitAxis, rangeAxis, dataArea, rangeEdge, minY, maxY);
-                if (Double.isFinite(cy))
+                if (i + 1 < count)
                 {
-                    drewAny = true;
-                    if (cy < cyMinFromValues)
-                    {
-                        cyMinFromValues = cy;
-                    }
-                    if (cy > cyMaxFromValues)
-                    {
-                        cyMaxFromValues = cy;
-                    }
+                    nearestDist = Math.min(nearestDist, cys[i + 1] - cy);
                 }
-            }
 
-            // Ensure exact bucket max and min are never lost to IntLowPrecisionValueSet quantization on high-range buckets
-            if (Double.isFinite(exactMax))
-            {
-                final double cyExactMax = mapY(exactMax, logAxis, rangeAxis, dataArea, rangeEdge);
-                if (Double.isFinite(cyExactMax) && cyExactMax >= minY && cyExactMax <= maxY &&
-                    (!drewAny || Math.abs(cyExactMax - cyMinFromValues) > 0.85))
+                final int level;
+                if (!Double.isFinite(nearestDist) || nearestDist >= ISOLATED_DIST_PX)
                 {
-                    fillDot(g2, cx, cyExactMax, exactMax, splitAxis);
-                    if (cyExactMax < cyMinFromValues)
-                    {
-                        cyMinFromValues = cyExactMax;
-                    }
-                    if (cyExactMax > cyMaxFromValues)
-                    {
-                        cyMaxFromValues = cyExactMax;
-                    }
-                    drewAny = true;
+                    level = CROWDING_LEVELS - 1;
                 }
-            }
+                else if (nearestDist <= CROWDED_DIST_PX)
+                {
+                    level = 0;
+                }
+                else
+                {
+                    final double t = (nearestDist - CROWDED_DIST_PX) / (ISOLATED_DIST_PX - CROWDED_DIST_PX);
+                    level = Math.clamp((int) Math.round(t * (CROWDING_LEVELS - 1)), 0, CROWDING_LEVELS - 1);
+                }
 
-            if (Double.isFinite(exactMin) && (!Double.isFinite(exactMax) || Math.abs(exactMin - exactMax) > 1.0e-9))
-            {
-                final double cyExactMin = mapY(exactMin, logAxis, rangeAxis, dataArea, rangeEdge);
-                if (Double.isFinite(cyExactMin) && cyExactMin >= minY && cyExactMin <= maxY &&
-                    (!drewAny || Math.abs(cyExactMin - cyMaxFromValues) > 0.85))
+                if (level != lastLevel)
                 {
-                    fillDot(g2, cx, cyExactMin, exactMin, splitAxis);
+                    g2.setPaint(CROWDING_COLORS[level]);
+                    lastLevel = level;
                 }
+                final double size = CROWDING_SIZES[level];
+                final double half = size * 0.5;
+                g2.fill(new Ellipse2D.Double(cx - half, cy - half, size, size));
             }
         }
         finally
@@ -190,33 +275,11 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         }
     }
 
-    private double drawDot(final Graphics2D g2, final double cx, final double rawY, final boolean logAxis,
-                           final ModernSplitRangeAxis splitAxis, final ValueAxis rangeAxis, final Rectangle2D dataArea,
-                           final RectangleEdge rangeEdge, final double minY, final double maxY)
-    {
-        final double cy = mapY(rawY, logAxis, rangeAxis, dataArea, rangeEdge);
-        if (!Double.isFinite(cy) || cy < minY || cy > maxY)
-        {
-            return Double.NaN;
-        }
-        fillDot(g2, cx, cy, rawY, splitAxis);
-        return cy;
-    }
-
     private static double mapY(final double rawY, final boolean logAxis, final ValueAxis rangeAxis, final Rectangle2D dataArea,
                                final RectangleEdge rangeEdge)
     {
         final double clamped = (logAxis && rawY < MIN_LOG_VALUE) ? MIN_LOG_VALUE : rawY;
         return rangeAxis.valueToJava2D(clamped, dataArea, rangeEdge);
-    }
-
-    private void fillDot(final Graphics2D g2, final double cx, final double cy, final double rawY, final ModernSplitRangeAxis splitAxis)
-    {
-        final boolean upperSplit = splitAxis != null && rawY > splitAxis.getSplitValue();
-        final double size = upperSplit ? UPPER_SPLIT_DOT_SIZE : CORE_DOT_SIZE;
-        final double half = size * 0.5;
-        g2.setPaint(upperSplit ? UPPER_SPLIT_DOT_COLOR : getSeriesPaint(0));
-        g2.fill(new Ellipse2D.Double(cx - half, cy - half, size, size));
     }
 
     @Override
