@@ -47,14 +47,15 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
     private static final long serialVersionUID = 1L;
 
     /**
-     * Crisp slate tone used for isolated/outlier points ({@code slate-500}, translucent).
+     * Crisp slate tone used for isolated/outlier points ({@code slate-600}, translucent).
      */
-    static final Color DOT_COLOR = new Color(100, 116, 139, 185);
+    static final Color DOT_COLOR = new Color(71, 85, 105, 212);
 
     private static final Color LEGEND_DOT_COLOR = new Color(71, 85, 105, 225);
 
-    // Smooth 5-level palette from crowded/overplotted core (airy slate-400) to isolated single points (crisp slate-500)
-    // so dense bands stay light and readable without forming a heavy wall while lone outliers stay sharp.
+    // Smooth 5-level palette from crowded/overplotted clusters (airy slate-400) to isolated single points
+    // (crisp slate-600) so dense bands stay light without forming a heavy wall while lone outliers stay legible
+    // even against the pale yellow log lane.
     private static final int CROWDING_LEVELS = 5;
 
     private static final Color[] CROWDING_COLORS = buildCrowdingColors();
@@ -78,15 +79,15 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
     private static Color[] buildCrowdingColors()
     {
         // Level 0 (densely packed): airy slate-400 (152, 166, 186, alpha 108) -> never saturates into a dark wall
-        // Level 4 (isolated point): crisp slate-500 (100, 116, 139, alpha 185) -> clear lone outlier pinpoint
+        // Level 4 (isolated point): crisp slate-600 (71, 85, 105, alpha 212) -> clear lone outlier pinpoint
         final Color[] colors = new Color[CROWDING_LEVELS];
         for (int i = 0; i < CROWDING_LEVELS; i++)
         {
             final double t = i / (double) (CROWDING_LEVELS - 1);
-            final int r = (int) Math.round(152 + t * (100 - 152));
-            final int g = (int) Math.round(166 + t * (116 - 166));
-            final int b = (int) Math.round(186 + t * (139 - 186));
-            final int a = (int) Math.round(108 + t * (185 - 108));
+            final int r = (int) Math.round(152 + t * (71 - 152));
+            final int g = (int) Math.round(166 + t * (85 - 166));
+            final int b = (int) Math.round(186 + t * (105 - 186));
+            final int a = (int) Math.round(108 + t * (212 - 108));
             colors[i] = new Color(r, g, b, a);
         }
         return colors;
@@ -98,7 +99,7 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         for (int i = 0; i < CROWDING_LEVELS; i++)
         {
             final double t = i / (double) (CROWDING_LEVELS - 1);
-            sizes[i] = 1.18 + t * (1.60 - 1.18);
+            sizes[i] = 1.18 + t * (1.75 - 1.18);
         }
         return sizes;
     }
