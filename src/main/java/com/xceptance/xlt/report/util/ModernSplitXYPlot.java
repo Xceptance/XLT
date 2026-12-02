@@ -65,21 +65,25 @@ final class ModernSplitXYPlot extends XYPlot
 
     private static final Stroke UPPER_MINOR_GRIDLINE_STROKE = new BasicStroke(0.55f);
 
-    private static final Color TEAR_RECESS_TOP = new Color(0xDCE4EE);
+    // Clean white torn-paper gap with a soft neutral drop-shadow beneath the upper lip and delicate edges so the break
+    // stays unmistakably clear against the yellow log lane without reading as a dark slate row of scatter dots.
+    private static final Color TEAR_RECESS_TOP = new Color(0xF6F7F9);
 
-    private static final Color TEAR_RECESS_BOTTOM = new Color(0xF8FAFC);
+    private static final Color TEAR_RECESS_BOTTOM = Color.WHITE;
 
-    private static final Color TEAR_LIP_SHADOW = new Color(15, 23, 42, 28);
+    private static final Color TEAR_LIP_SHADOW_OUTER = new Color(15, 23, 42, 14);
 
-    private static final Color TEAR_LIP_HIGHLIGHT = new Color(255, 255, 255, 220);
+    private static final Color TEAR_LIP_SHADOW_INNER = new Color(15, 23, 42, 22);
 
-    private static final Color TEAR_EDGE_STROKE_COLOR = new Color(148, 163, 184, 225);
+    private static final Color TEAR_TOP_EDGE_COLOR = new Color(180, 142, 92, 135);
 
-    private static final Stroke TEAR_EDGE_STROKE = new BasicStroke(0.85f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final Color TEAR_BOT_EDGE_COLOR = new Color(148, 163, 184, 155);
 
-    private static final Stroke TEAR_SHADOW_STROKE = new BasicStroke(1.35f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final Stroke TEAR_EDGE_STROKE = new BasicStroke(0.72f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
-    private static final Stroke TEAR_HIGHLIGHT_STROKE = new BasicStroke(0.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final Stroke TEAR_SHADOW_OUTER_STROKE = new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+
+    private static final Stroke TEAR_SHADOW_INNER_STROKE = new BasicStroke(1.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
 
     private static final Color LOG_TAG_BG = new Color(255, 251, 235, 230);
 
@@ -87,7 +91,7 @@ final class ModernSplitXYPlot extends XYPlot
 
     private static final Color LOG_TAG_TEXT = new Color(0xB45309);
 
-    private static final double TEAR_STEP_PX = 4.2;
+    private static final double TEAR_STEP_PX = 5.4;
 
     private final boolean sideHistogram;
 
@@ -217,10 +221,10 @@ final class ModernSplitXYPlot extends XYPlot
             final double x = (i == steps) ? maxX : minX + i * dx;
             final double gx = phaseShift + i * dx;
 
-            // Gentle shared undulation + slightly diverged paper-fiber teeth so top/bottom read as one torn sheet
-            final double macro = 0.85 * Math.sin(gx * 0.047) + 0.50 * Math.cos(gx * 0.131 + 1.1);
-            final double fiberTop = fiberNoise(i + (sideHistogram ? 193 : 0), 17) * 1.05;
-            final double fiberBot = (0.55 * fiberTop) + (fiberNoise(i + (sideHistogram ? 193 : 0), 53) * 0.55);
+            // Gentle shared undulation + subtle paper-fiber teeth so top/bottom read as one softly torn sheet
+            final double macro = 0.72 * Math.sin(gx * 0.044) + 0.42 * Math.cos(gx * 0.118 + 1.1);
+            final double fiberTop = fiberNoise(i + (sideHistogram ? 193 : 0), 17) * 0.72;
+            final double fiberBot = (0.55 * fiberTop) + (fiberNoise(i + (sideHistogram ? 193 : 0), 53) * 0.40);
 
             double ty = topBase + macro + fiberTop;
             double by = botBase + macro + fiberBot;
@@ -235,22 +239,22 @@ final class ModernSplitXYPlot extends XYPlot
 
         final Path2D.Double topPath = new Path2D.Double();
         final Path2D.Double botPath = new Path2D.Double();
-        final Path2D.Double shadowPath = new Path2D.Double();
-        final Path2D.Double highlightPath = new Path2D.Double();
+        final Path2D.Double shadowOuterPath = new Path2D.Double();
+        final Path2D.Double shadowInnerPath = new Path2D.Double();
         final Path2D.Double channelPoly = new Path2D.Double();
 
         topPath.moveTo(xs[0], topYs[0]);
         botPath.moveTo(xs[0], botYs[0]);
-        shadowPath.moveTo(xs[0], topYs[0] + 1.0);
-        highlightPath.moveTo(xs[0], botYs[0] - 0.75);
+        shadowOuterPath.moveTo(xs[0], topYs[0] + 1.45);
+        shadowInnerPath.moveTo(xs[0], topYs[0] + 0.65);
         channelPoly.moveTo(xs[0], topYs[0]);
 
         for (int i = 1; i <= steps; i++)
         {
             topPath.lineTo(xs[i], topYs[i]);
             botPath.lineTo(xs[i], botYs[i]);
-            shadowPath.lineTo(xs[i], topYs[i] + 1.0);
-            highlightPath.lineTo(xs[i], botYs[i] - 0.75);
+            shadowOuterPath.lineTo(xs[i], topYs[i] + 1.45);
+            shadowInnerPath.lineTo(xs[i], topYs[i] + 0.65);
             channelPoly.lineTo(xs[i], topYs[i]);
         }
         for (int i = steps; i >= 0; i--)
@@ -268,26 +272,27 @@ final class ModernSplitXYPlot extends XYPlot
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
-            // Recessed paper tear backing (cleanly masks vertical gridlines / histogram spine across the tear)
+            // Clean paper-white gap with whisper-warm top recess (masks gridlines / histogram spine across the tear)
             g2.setPaint(new GradientPaint(0.0f, (float) layout.yTearTop, TEAR_RECESS_TOP, 0.0f, (float) layout.yTearBottom,
                                           TEAR_RECESS_BOTTOM));
             g2.fill(channelPoly);
 
-            // Subtle inner shadow beneath upper torn paper lip + bright lower paper rim clipped to channel
+            // Feather-soft layered warm shadow tucked directly beneath the upper paper lip
             g2.clip(channelPoly);
-            g2.setPaint(TEAR_LIP_SHADOW);
-            g2.setStroke(TEAR_SHADOW_STROKE);
-            g2.draw(shadowPath);
+            g2.setPaint(TEAR_LIP_SHADOW_OUTER);
+            g2.setStroke(TEAR_SHADOW_OUTER_STROKE);
+            g2.draw(shadowOuterPath);
 
-            g2.setPaint(TEAR_LIP_HIGHLIGHT);
-            g2.setStroke(TEAR_HIGHLIGHT_STROKE);
-            g2.draw(highlightPath);
+            g2.setPaint(TEAR_LIP_SHADOW_INNER);
+            g2.setStroke(TEAR_SHADOW_INNER_STROKE);
+            g2.draw(shadowInnerPath);
 
-            // Crisp deckled paper edge outlines
+            // Whisper-delicate paper edges (warm upper lip matching log lane, cool-light lower lip matching linear canvas)
             g2.setClip(prevClip);
-            g2.setPaint(TEAR_EDGE_STROKE_COLOR);
             g2.setStroke(TEAR_EDGE_STROKE);
+            g2.setPaint(TEAR_TOP_EDGE_COLOR);
             g2.draw(topPath);
+            g2.setPaint(TEAR_BOT_EDGE_COLOR);
             g2.draw(botPath);
         }
         finally

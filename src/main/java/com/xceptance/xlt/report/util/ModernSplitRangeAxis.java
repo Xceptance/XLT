@@ -60,10 +60,6 @@ final class ModernSplitRangeAxis extends NumberAxis
 
     private static final Stroke UPPER_MINOR_TICK_STROKE = new BasicStroke(0.75f);
 
-    private static final Color BREAK_SLASH_COLOR = new Color(0xD97706);
-
-    private static final Stroke BREAK_SLASH_STROKE = new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
-
     private static final double TEAR_FRACTION = 0.068;
 
     private static final double MIN_TEAR_PX = 9.0;
@@ -526,17 +522,9 @@ final class ModernSplitRangeAxis extends NumberAxis
             g2.setStroke(getAxisLineStroke());
             g2.draw(new Line2D.Double(cursor, layout.yBottom, cursor, layout.yTearBottom));
 
-            // Upper log-compressed spine in matching amber-muted accent
+            // Upper log-compressed spine in matching amber-muted accent (clean open gap aligns with the paper tear)
             g2.setPaint(UPPER_AXIS_SPINE_COLOR);
             g2.draw(new Line2D.Double(cursor, layout.yTearTop, cursor, layout.yTop));
-
-            // Crisp diagonal double-slash break marks centered inside the tear gap (clear of the splitValue tick mark)
-            final double midY = (layout.yTearTop + layout.yTearBottom) * 0.5;
-            final double slashOffset = Math.min(2.1, layout.tearPx * 0.21);
-            g2.setPaint(BREAK_SLASH_COLOR);
-            g2.setStroke(BREAK_SLASH_STROKE);
-            g2.draw(new Line2D.Double(cursor - 3.0, midY + slashOffset + 1.35, cursor + 3.0, midY + slashOffset - 1.35));
-            g2.draw(new Line2D.Double(cursor - 3.0, midY - slashOffset + 1.35, cursor + 3.0, midY - slashOffset - 1.35));
         }
         finally
         {
