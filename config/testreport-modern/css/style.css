@@ -2672,9 +2672,102 @@ img.zoomable-chart,
   color: var(--status-fail-text);
 }
 
+/* 1b. Test Rating & Evaluation Section */
+.test-rating-section {
+  margin-block-end: 18px;
+}
+.rating-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rating-body {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.rating-container {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+}
+.rating-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-block-size: 40px;
+}
+.rating-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 38px;
+  min-block-size: 28px;
+  padding-inline: 6px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: rgba(24, 24, 27, 0.55);
+  user-select: none;
+  position: relative;
+}
+.rating-item-aplus {
+  background-color: #c7d9d2;
+  border-start-start-radius: 3px;
+  border-end-start-radius: 3px;
+}
+.rating-item-a { background-color: #c7d9d2; }
+.rating-item-b { background-color: #d6ebe2; }
+.rating-item-c { background-color: #fff0b8; }
+.rating-item-d { background-color: #fdd9a0; }
+.rating-item-f {
+  background-color: #f5bfb6;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
+}
+.rating-item.rating-active {
+  min-inline-size: 44px;
+  min-block-size: 38px;
+  font-size: 1.2rem;
+  color: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+  z-index: 2;
+}
+.rating-item-aplus.rating-active { background-color: #137333; }
+.rating-item-a.rating-active { background-color: #1a7a3e; }
+.rating-item-b.rating-active { background-color: #38a169; }
+.rating-item-c.rating-active { background-color: #c98a00; }
+.rating-item-d.rating-active { background-color: #d96b14; }
+.rating-item-f.rating-active { background-color: #dc3545; }
+.rating-summary {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow-wrap: break-word;
+  flex: 1 1 240px;
+}
+.rating-evaluation {
+  padding: 10px 14px;
+  background: var(--bg-subtle);
+  border-inline-start: 3px solid var(--brand-blue);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  overflow-wrap: break-word;
+}
+
 /* 2. Test Comment Section */
 .test-comment-section {
-  margin-bottom: 18px;
+  margin-block-end: 18px;
 }
 .comment-card {
   background: var(--bg-surface);
@@ -2762,16 +2855,24 @@ img.zoomable-chart,
   font-size: 13px;
   line-height: 1.55;
   color: var(--text-primary);
+  overflow-x: auto;
+  overflow-wrap: break-word;
 }
 .comment-body .paragraph + .paragraph {
-  margin-top: 8px;
+  margin-block-start: 10px;
+}
+.comment-body .paragraph > :first-child {
+  margin-block-start: 0;
+}
+.comment-body .paragraph > :last-child {
+  margin-block-end: 0;
 }
 .comment-body p {
-  margin: 4px 0;
+  margin-block: 0.45em;
   line-height: 1.55;
 }
 .comment-body p:last-child {
-  margin-bottom: 0;
+  margin-block-end: 0;
 }
 .comment-body .xtc_comment > strong,
 .comment-body .xtc_comment > b,
@@ -2784,74 +2885,92 @@ img.zoomable-chart,
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--text-primary);
-  margin: 0 0 4px 0;
+  margin: 0;
   font-weight: 700;
+}
+.comment-body .xtc_comment > strong:not(:last-child),
+.comment-body .xtc_comment > b:not(:last-child),
+.comment-body .xtc-comment > strong:not(:last-child),
+.comment-body .xtc-comment > b:not(:last-child),
+.comment-body .xtc-comment .name:not(:last-child),
+.comment-body .xtc_comment .name:not(:last-child),
+.comment-body > .paragraph > .name:not(:last-child) {
+  margin-block-end: 4px;
 }
 .comment-body .xtc_comment p,
 .comment-body .xtc-comment p,
 .comment-body .xtc-comment .description,
-.comment-body .xtc_comment .description {
+.comment-body .xtc_comment .description,
+.comment-body > .paragraph > .description {
   font-size: 13px;
   line-height: 1.55;
-  color: var(--text-primary);
+  color: inherit;
   margin: 0;
-  font-weight: 500;
+  font-weight: 400;
+}
+.comment-body :is(.xtc_comment, .xtc-comment) p + p {
+  margin-block-start: 0.45em;
 }
 
-/* Markdown-rendered comment content (`<div class="markdown">` from ::markdown:: comments) */
+/* Markdown & rich HTML comment content (`<div class="markdown">` or raw HTML inside `.comment-body`) */
 .markdown {
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.6;
+  overflow-wrap: break-word;
 }
 .markdown > :first-child {
-  margin-top: 0;
+  margin-block-start: 0;
 }
 .markdown > :last-child {
-  margin-bottom: 0;
+  margin-block-end: 0;
 }
-.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 {
-  margin: 0.7em 0 0.35em 0;
+.markdown p {
+  margin-block: 0.45em;
+  line-height: 1.6;
+}
+:where(.comment-body, .markdown) :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 0.7em 0.35em;
   color: var(--text-primary);
   font-weight: 700;
   line-height: 1.35;
 }
-.markdown h1 {
+:where(.comment-body, .markdown) h1 {
   font-size: 1.35rem;
-  padding-bottom: 3px;
-  border-bottom: 2px solid var(--border-strong, var(--border-subtle));
+  padding-block-end: 3px;
+  border-block-end: 2px solid var(--border-strong, var(--border-subtle));
 }
-.markdown h2 { font-size: 1.2rem; }
-.markdown h3 {
+:where(.comment-body, .markdown) h2 { font-size: 1.2rem; }
+:where(.comment-body, .markdown) h3 {
   font-size: 1.08rem;
-  padding-bottom: 2px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding-block-end: 2px;
+  border-block-end: 1px solid var(--border-subtle);
 }
-.markdown h4 {
+:where(.comment-body, .markdown) h4 {
   font-size: 1.02rem;
-  padding-bottom: 2px;
-  border-bottom: 1px dotted var(--border-subtle);
+  padding-block-end: 2px;
+  border-block-end: 1px dotted var(--border-subtle);
 }
-.markdown h5 { font-size: 1rem; font-weight: 600; }
-.markdown h6 {
+:where(.comment-body, .markdown) h5 { font-size: 1rem; font-weight: 600; }
+:where(.comment-body, .markdown) h6 {
   font-size: 0.98rem;
   font-weight: 500;
   font-style: italic;
   color: var(--text-secondary);
 }
-.markdown p {
-  margin: 0.45em 0;
-  line-height: 1.6;
+:where(.comment-body, .markdown) :is(ul, ol) {
+  margin-block: 0.45em;
+  margin-inline: 0;
+  padding-inline-start: 1.5em;
 }
-.markdown ul, .markdown ol {
-  margin: 0.45em 0 0.45em 1.5em;
-  padding: 0;
+:where(.comment-body, .markdown) :is(ul, ol) :is(ul, ol) {
+  margin-block: 0.2em;
 }
-.markdown li {
-  margin: 0.2em 0;
+:where(.comment-body, .markdown) li {
+  margin-block: 0.2em;
   line-height: 1.5;
 }
-.markdown code {
+:where(.comment-body, .markdown) code {
   font-family: var(--font-mono);
   background: var(--bg-hover);
   padding: 0.15em 0.4em;
@@ -2859,60 +2978,76 @@ img.zoomable-chart,
   font-size: 0.9em;
   border: 1px solid var(--border-subtle);
 }
-.markdown pre {
+:where(.comment-body, .markdown) pre {
   background: var(--bg-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 0.75em 1em;
   overflow-x: auto;
-  margin: 0.5em 0;
+  margin-block: 0.5em;
 }
-.markdown pre code {
+:where(.comment-body, .markdown) pre code {
   background: none;
   padding: 0;
   border: none;
   border-radius: 0;
   font-size: 0.9em;
 }
-.markdown table {
+:where(.comment-body, .markdown) table {
   border-collapse: collapse;
-  margin: 0.5em 0;
-  width: auto;
+  margin-block: 0.5em;
+  inline-size: auto;
   font-family: var(--font-sans);
   font-size: 12.5px;
 }
-.markdown th, .markdown td {
+:where(.comment-body, .markdown) :is(th, td) {
   border: 1px solid var(--border-subtle);
   padding: 0.35em 0.65em;
-  text-align: left;
+  text-align: start;
 }
-.markdown th {
+:where(.comment-body, .markdown) th {
   background: var(--bg-hover);
+  color: var(--text-primary);
   font-weight: 700;
   text-align: center;
 }
-.markdown blockquote {
-  border-left: 3px solid var(--brand-blue);
-  margin: 0.5em 0;
+:where(.comment-body, .markdown) blockquote {
+  border-inline-start: 3px solid var(--brand-blue);
+  margin-block: 0.5em;
+  margin-inline: 0;
   padding: 0.35em 1em;
   background: var(--bg-hover);
   color: var(--text-secondary);
   font-style: italic;
 }
-.markdown hr {
-  border: none;
-  border-top: 1px solid var(--border-subtle);
-  margin: 0.9em 0;
+:where(.comment-body, .markdown) blockquote > :first-child {
+  margin-block-start: 0;
 }
-.markdown a {
+:where(.comment-body, .markdown) blockquote > :last-child {
+  margin-block-end: 0;
+}
+:where(.comment-body, .markdown) hr {
+  border: none;
+  border-block-start: 1px solid var(--border-subtle);
+  margin-block: 0.9em;
+}
+:where(.comment-body, .markdown) a {
   color: var(--brand-blue);
   text-decoration: underline;
 }
-.markdown strong {
+:where(.comment-body, .markdown) :is(strong, b) {
   font-weight: 700;
 }
-.markdown em {
+:where(.comment-body, .markdown) :is(em, i) {
   font-style: italic;
+}
+:where(.comment-body, .markdown) :is(del, s) {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+:where(.comment-body, .markdown) img {
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
 /* 3. Executive Hero KPI Grid */
@@ -4087,10 +4222,28 @@ html.dark-theme .sc-score-box.fail .sc-score-label {
   color: var(--status-fail-text) !important;
 }
 
+html.dark-theme .rating-card,
 html.dark-theme .comment-card {
   background: var(--bg-surface);
   border-color: var(--border-subtle);
 }
+html.dark-theme .rating-body,
+html.dark-theme .rating-summary {
+  color: var(--text-primary);
+}
+html.dark-theme .rating-evaluation {
+  background: var(--bg-subtle);
+  border-inline-start-color: var(--brand-blue);
+}
+html.dark-theme .rating-item:not(.rating-active) {
+  color: rgba(244, 244, 245, 0.65);
+}
+html.dark-theme .rating-item-aplus:not(.rating-active) { background-color: rgba(19, 115, 51, 0.28); }
+html.dark-theme .rating-item-a:not(.rating-active) { background-color: rgba(26, 122, 62, 0.25); }
+html.dark-theme .rating-item-b:not(.rating-active) { background-color: rgba(56, 161, 105, 0.22); }
+html.dark-theme .rating-item-c:not(.rating-active) { background-color: rgba(201, 138, 0, 0.22); }
+html.dark-theme .rating-item-d:not(.rating-active) { background-color: rgba(217, 107, 20, 0.22); }
+html.dark-theme .rating-item-f:not(.rating-active) { background-color: rgba(220, 53, 69, 0.22); }
 html.dark-theme .comment-header {
   background: var(--bg-subtle);
   border-bottom-color: var(--border-subtle);
@@ -4607,6 +4760,12 @@ html.dark-theme .info-tip-popover {
   }
   .table-scroll {
     overflow: visible !important;
+  }
+  .rating-card, .comment-card {
+    box-shadow: none !important;
+  }
+  .rating-container {
+    break-inside: avoid;
   }
   .card, .kpi-card, .verdict-banner {
     box-shadow: none !important;

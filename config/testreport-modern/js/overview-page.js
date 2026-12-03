@@ -20,20 +20,21 @@
  * @fileoverview
  * Hydrates the executive landing dashboard from `window.XLT_OVERVIEW` and `window.XLT_META`:
  *   1. Scorecard Quality Gate Verdict Banner (`#sec-verdict`) when `scorecard.present` is true.
- *   2. Test Execution Window & Comment (`#sec-comment`), rendering `<comments><string>` entries
+ *   2. Test Rating & Evaluation (`#sec-rating`) when `rating` (`score`, `summary`, `evaluation`) is present.
+ *   3. Test Comment (`#sec-comment`), rendering `<comments><string>` entries
  *      directly inside `.comment-body > .paragraph` (preserving plain text, raw HTML / XTC
  *      `.xtc_comment` / `.xtc-comment` blocks, and `<div class="markdown">` output generated
  *      from `::markdown::` comments by `ConfigurationReportProvider.processComment`).
- *   3. 4-Card Executive KPIs (`#sec-kpis`) — Completed Transactions, Request Latency, Reliability, Data.
- *   4. 2x2 Static Telemetry Charts (`#sec-charts`) — Concurrent Users, Requests/s, Latency, Errors.
- *   5. 3-Column Hotspot Triage (`#sec-hotspots`) — Top Transactions, Root Cause Diagnostics, Agents.
- *   6. Searchable Scenario Load Profile (`#load-profile-table`) with proportional share bars.
- *   7. Cross-Tier Performance Summary Matrix (`#perf-summary-table`) with dynamic percentile columns.
+ *   4. 4-Card Executive KPIs (`#sec-kpis`) — Completed Transactions, Request Latency, Reliability, Data.
+ *   5. 2x2 Static Telemetry Charts (`#sec-charts`) — Concurrent Users, Requests/s, Latency, Errors.
+ *   6. 3-Column Hotspot Triage (`#sec-hotspots`) — Top Transactions, Root Cause Diagnostics, Agents.
+ *   7. Searchable Scenario Load Profile (`#load-profile-table`) with proportional share bars.
+ *   8. Cross-Tier Performance Summary Matrix (`#perf-summary-table`) with dynamic percentile columns.
  *
  * Consumes:
- * - `window.XLT_OVERVIEW` (`general`, `comments`, `summary`, `topTransactions`, `diagnostics`,
+ * - `window.XLT_OVERVIEW` (`general`, `rating`, `comments`, `summary`, `topTransactions`, `diagnostics`,
  *   `loadProfile`, `loadProfileTotals`, `scorecard`)
- * - `window.XLT_META` (`startTime`, `endTime`, `durationDisplay`, `loadTestName`, `chartsGenerated`,
+ * - `window.XLT_META` (`startTime`, `endTime`, `durationDisplay`, `chartsGenerated`,
  *   `testReportConfig`, `scorecard`, `counts`)
  * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtBytes`, `fmtDurationHms`, `fmtThinkTime`, `getPercentile`)
  */
@@ -144,7 +145,76 @@
   }
 
   /**
-   * Renders the test execution time window card (#sec-comment) and comment paragraphs.
+   * Renders the Test Rating & Evaluation card (#sec-rating) when `ov.rating` is present,
+   * matching classic `sections/rating.xsl` (`score`, `summary`, and Markdown-rendered `evaluation`).
+   */
+  function renderRating(ov) {
+    var sec = document.getElementById("sec-rating");
+    if (!sec) return;
+    var r = ov && ov.rating;
+    var score = r && r.score ? String(r.score).trim() : "";
+    var summary = r && r.summary ? String(r.summary).trim() : "";
+    var evaluation = r && r.evaluation ? String(r.evaluation).trim() : "";
+
+    if (!score && !summary && !evaluation) {
+      sec.hidden = true;
+      sec.innerHTML = "";
+      return;
+    }
+
+    var normScore = score.replace(/[\s_]+/g, "").toUpperCase();
+    if (normScore === "APLUS") normScore = "A+";
+
+    var grades = [
+      { label: "A+", cls: "aplus" },
+      { label: "A", cls: "a" },
+      { label: "B", cls: "b" },
+      { label: "C", cls: "c" },
+      { label: "D", cls: "d" },
+      { label: "F", cls: "f" }
+    ];
+
+    var barHtml = "";
+    if (score) {
+      barHtml =
+        '<div class="rating-bar" role="img" aria-label="Rating score: ' + esc(score) + '">' +
+          grades.map(function (g) {
+            var active = g.label === normScore;
+            return (
+              '<span class="rating-item rating-item-' + g.cls + (active ? " rating-active" : "") + '"' +
+              (active ? ' aria-current="true"' : "") + ">" +
+                g.label +
+              "</span>"
+            );
+          }).join("") +
+        "</div>";
+    }
+
+    var summaryHtml = summary ? '<div class="rating-summary">' + esc(summary) + "</div>" : "";
+    var containerHtml = (barHtml || summaryHtml)
+      ? '<div class="rating-container">' + barHtml + summaryHtml + "</div>"
+      : "";
+    var evalHtml = evaluation
+      ? '<div class="rating-evaluation">' + evaluation + "</div>"
+      : "";
+
+    sec.hidden = false;
+    sec.innerHTML =
+      '<div class="rating-card">' +
+        '<div class="comment-header">' +
+          '<div class="comment-title-group">' +
+            '<span class="comment-badge">Rating</span>' +
+          "</div>" +
+        "</div>" +
+        '<div class="rating-body">' +
+          containerHtml +
+          evalHtml +
+        "</div>" +
+      "</div>";
+  }
+
+  /**
+   * Renders the test comment card (#sec-comment) and comment paragraphs.
    * Each `<comments><string>` entry (plain text, raw HTML / XTC comment snippet, or Flexmark
    * `<div class="markdown">` output) is wrapped in `<div class="paragraph">` inside `.comment-body`,
    * matching classic XSLT `sections/comment.xsl` semantics.
@@ -536,6 +606,7 @@
     var ov = window.XLT_OVERVIEW || {};
     var meta = window.XLT_META || null;
     renderVerdict(ov, meta);
+    renderRating(ov);
     renderComment(ov, meta);
     renderKpis(ov);
     renderCharts(ov, meta);

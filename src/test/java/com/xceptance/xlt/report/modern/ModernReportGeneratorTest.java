@@ -259,10 +259,15 @@ public class ModernReportGeneratorTest
         // 1. Validate report-meta.js
         final Map<String, Object> meta = readJsBundle(new File(reportDir, "js/report-meta.js"), "XLT_META");
         assertEquals("ACME Storefront", meta.get("projectName"));
-        assertEquals("Peak Run #42", meta.get("loadTestName"));
+        assertEquals("", meta.get("loadTestName"));
+        assertEquals(List.of("<div class=\"name\">Peak Run #42</div>Release candidate soak test"), meta.get("comments"));
         assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         assertEquals(Boolean.TRUE, meta.get("aiDataGenerated"));
         assertEquals(Boolean.TRUE, meta.get("linkToResultBrowser"));
+
+        final Map<String, Object> overview = readJsBundle(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertEquals(List.of("<div class=\"name\">Peak Run #42</div>Release candidate soak test"), overview.get("comments"));
+        assertFalse("Overview should omit rating when absent", overview.containsKey("rating"));
 
         @SuppressWarnings("unchecked")
         final Map<String, Object> scorecardMeta = (Map<String, Object>) meta.get("scorecard");
@@ -487,6 +492,7 @@ public class ModernReportGeneratorTest
     public void testExtractXtcCommentStrongHeadline() throws Exception
     {
         final File reportDir = tempFolder.newFolder("xtc-comment-report");
+        final String xtcComment = "<div class='xtc_comment'><strong>25% of 840k user sessions/h + 32k bot sessions/h</strong><p>DY off, 14k authorizeCustomer/min</p></div>";
         final String xml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <testreport>
@@ -516,7 +522,17 @@ public class ModernReportGeneratorTest
         generator.generateReportBundles(reportDir);
 
         final Map<String, Object> meta = readJsBundle(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals("25% of 840k user sessions/h + 32k bot sessions/h", meta.get("loadTestName"));
+        assertEquals("", meta.get("loadTestName"));
+        assertEquals(List.of(xtcComment), meta.get("comments"));
+
+        final Map<String, Object> overview = readJsBundle(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertEquals(List.of(xtcComment), overview.get("comments"));
+
+        assertEquals("25% of 840k user sessions/h + 32k bot sessions/h",
+                     ModernReportGenerator.extractCommentHeadline(List.of(xtcComment)));
+        assertEquals("50% load",
+                     ModernReportGenerator.extractCommentHeadline(
+                         List.of("<div class=\"xtc-comment\"><div class=\"name\"><strong>50% load</strong></div></div>")));
     }
 
     @Test
@@ -693,6 +709,99 @@ public class ModernReportGeneratorTest
         assertEquals("A12", xtc.get("loadTestId"));
         assertEquals("R42", xtc.get("resultId"));
         assertEquals("REP9", xtc.get("reportId"));
+    }
+
+    @Test
+    public void generateReportBundles_preservesAllCommentFormatsAndRating() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("comments-and-rating");
+        final String plainComment = "Plain text comment";
+        final String htmlListComment = "<ul><li>First bullet</li><li>Second bullet</li></ul>";
+        final String xtcComment = "<div class=\"xtc-comment\"><div class=\"name\"><strong>50% load</strong></div><p class=\"description\">Details</p></div>";
+        final String markdownComment = "<div class=\"markdown\"><h1>Title</h1>\n"
+                                       + "<table><thead><tr><th>Col</th></tr></thead><tbody><tr><td>Val</td></tr></tbody></table>\n"
+                                       + "<pre><code>line 1\nline 2</code></pre>\n"
+                                       + "<blockquote><p>Quoted</p></blockquote>\n"
+                                       + "<p><del>old</del></p></div>";
+        final String ratingEval = "<div class=\"markdown\"><h3>Summary</h3>\n<p>Good</p></div>";
+
+        final String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>CommentCheck</projectName>
+                <comments>
+                  <string>%s</string>
+                  <string>%s</string>
+                  <string>%s</string>
+                  <string>%s</string>
+                </comments>
+                <rating>
+                  <score>A+</score>
+                  <summary>All SLAs met.</summary>
+                  <evaluation>%s</evaluation>
+                </rating>
+              </configuration>
+              <general>
+                <startTime>2026-09-24 08:26:38 CEST</startTime>
+                <endTime>2026-09-24 09:41:38 CEST</endTime>
+                <duration>4500</duration>
+              </general>
+              <summary/>
+              <transactions/>
+              <actions/>
+              <requests/>
+              <errors/>
+              <events/>
+              <agents/>
+            </testreport>
+            """.formatted(escapeXmlText(plainComment), escapeXmlText(htmlListComment),
+                          escapeXmlText(xtcComment), escapeXmlText(markdownComment), escapeXmlText(ratingEval));
+        Files.writeString(new File(reportDir, "testreport.xml").toPath(), xml, StandardCharsets.UTF_8);
+
+        final ModernReportGenerator generator = new ModernReportGenerator();
+        generator.generateReportBundles(reportDir);
+
+        final Map<String, Object> meta = readJsBundle(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals("", meta.get("loadTestName"));
+        final List<String> expectedComments = List.of(plainComment, htmlListComment, xtcComment, markdownComment);
+        assertEquals(expectedComments, meta.get("comments"));
+
+        final Map<String, Object> overview = readJsBundle(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertEquals(expectedComments, overview.get("comments"));
+
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> rating = (Map<String, Object>) overview.get("rating");
+        assertNotNull("Expected rating object in overview bundle", rating);
+        assertEquals("A+", rating.get("score"));
+        assertEquals("All SLAs met.", rating.get("summary"));
+        assertEquals(ratingEval, rating.get("evaluation"));
+
+        // Verify real fixture src/test/resources/testreport.xml with rich Markdown comment
+        final File fixtureSrc = new File("src/test/resources/testreport.xml");
+        assertTrue("Expected fixture file to exist: " + fixtureSrc, fixtureSrc.isFile());
+        final File fixtureReportDir = tempFolder.newFolder("fixture-markdown-report");
+        Files.copy(fixtureSrc.toPath(), new File(fixtureReportDir, "testreport.xml").toPath());
+        generator.generateReportBundles(fixtureReportDir);
+
+        final Map<String, Object> fixtureMeta = readJsBundle(new File(fixtureReportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals("", fixtureMeta.get("loadTestName"));
+
+        final Map<String, Object> fixtureOverview = readJsBundle(new File(fixtureReportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        @SuppressWarnings("unchecked")
+        final List<String> fixtureComments = (List<String>) fixtureOverview.get("comments");
+        assertEquals(1, fixtureComments.size());
+        final String renderedMd = fixtureComments.get(0);
+        assertTrue(renderedMd.contains("<div class=\"markdown\">"));
+        assertTrue(renderedMd.contains("<h1>Headline 1</h1>"));
+        assertTrue(renderedMd.contains("<table>"));
+        assertTrue(renderedMd.contains("<pre><code>"));
+        assertTrue(renderedMd.contains("<blockquote>"));
+    }
+
+    private static String escapeXmlText(final String raw)
+    {
+        return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
     private Map<String, Object> readJsBundle(final File jsFile, final String globalVarName) throws Exception

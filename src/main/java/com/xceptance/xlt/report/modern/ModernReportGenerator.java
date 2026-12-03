@@ -235,6 +235,7 @@ public class ModernReportGenerator
 
         final String projectName = childText(configEl, "projectName", "").trim();
         final List<String> comments = readStringList(firstChildElement(configEl, "comments"), "string");
+        final Map<String, String> rating = parseRating(firstChildElement(configEl, "rating"));
 
         // Properties
         final List<Map<String, String>> propertiesList = new ArrayList<>();
@@ -294,7 +295,7 @@ public class ModernReportGenerator
             xtcMeta.put("reportId", StringUtils.defaultString(xtcReportId));
         }
 
-        final String loadTestName = nonBlankOrDefault(xtcLoadTestName, extractCommentHeadline(comments));
+        final String loadTestName = StringUtils.defaultString(xtcLoadTestName);
 
         // testReportConfig: percentiles, runtimeIntervals, requestTableColorization
         final Map<String, Object> testReportConfig = parseTestReportConfig(testReportCfgEl);
@@ -426,7 +427,7 @@ public class ModernReportGenerator
         // 13. Overview Bundle
         final Map<String, Object> overviewBundle = buildOverviewBundle(
             startTimeStr, endTimeStr, durationSec, bytesSent, bytesReceived, hits,
-            comments, scorecardSummary, summaryEl, agentItemCount, txBundle, errorsBundle, networkBundle, loadProfileParsed);
+            comments, rating, scorecardSummary, summaryEl, agentItemCount, txBundle, errorsBundle, networkBundle, loadProfileParsed);
 
         // 14. Shared Metadata Bundle (window.XLT_META)
         final Map<String, Object> metaBundle = new LinkedHashMap<>();
@@ -1841,7 +1842,7 @@ public class ModernReportGenerator
     private Map<String, Object> buildOverviewBundle(
         final String startTimeStr, final String endTimeStr, final long durationSec,
         final long bytesSent, final long bytesReceived, final long hits,
-        final List<String> comments, final Map<String, Object> scorecardSummary,
+        final List<String> comments, final Map<String, String> rating, final Map<String, Object> scorecardSummary,
         final Element summaryEl, final int agentCount,
         final Map<String, Object> txBundle, final Map<String, Object> errorsBundle,
         final Map<String, Object> networkBundle, final LoadProfileParsed loadProfile)
@@ -1857,6 +1858,10 @@ public class ModernReportGenerator
         general.put("hits", Long.valueOf(hits));
         out.put("general", general);
         out.put("comments", comments);
+        if (rating != null && !rating.isEmpty())
+        {
+            out.put("rating", rating);
+        }
         out.put("scorecard", scorecardSummary);
 
         // Summary matrix tiers + agents summary
@@ -2593,6 +2598,35 @@ public class ModernReportGenerator
             }
         }
         return list;
+    }
+
+    static Map<String, String> parseRating(final Element ratingEl)
+    {
+        if (ratingEl == null)
+        {
+            return null;
+        }
+        final String score = childText(ratingEl, "score", "").trim();
+        final String summary = childText(ratingEl, "summary", "").trim();
+        final String evaluation = childText(ratingEl, "evaluation", "").trim();
+        if (StringUtils.isAllBlank(score, summary, evaluation))
+        {
+            return null;
+        }
+        final Map<String, String> map = new LinkedHashMap<>(3);
+        if (!score.isEmpty())
+        {
+            map.put("score", score);
+        }
+        if (!summary.isEmpty())
+        {
+            map.put("summary", summary);
+        }
+        if (!evaluation.isEmpty())
+        {
+            map.put("evaluation", evaluation);
+        }
+        return map;
     }
 
     static List<String> readStringList(final Element parent, final String itemTag)

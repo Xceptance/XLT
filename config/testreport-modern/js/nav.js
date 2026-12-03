@@ -20,7 +20,7 @@
  * @fileoverview
  * Runs on every report page after `report-meta.js` and `report-utils.js` (`window.XLT_UI`).
  * On `DOMContentLoaded`, it:
- *   1. Populates project/test badges, subtitle execution window, `<title>`, and report footer
+ *   1. Populates project badge, subtitle execution window, `<title>`, and report footer
  *      from `window.XLT_META`.
  *   2. Hydrates header navigation count badges (`#nav-errors-pill`, `#nav-agents-pill`,
  *      `#nav-scorecard-item`, `#nav-scorecard-pill`, `#nav-ai-data-item`, `[data-nav-count]`)
@@ -78,7 +78,7 @@
     }
     document.title = (proj ? proj + " | " : "") + "XLT Report - " + pageTitle;
 
-    // 2. Report context strip (project, test name, execution window, duration, XLT version)
+    // 2. Report context strip (project, execution window, duration, XLT version)
     var projectSep = document.getElementById("meta-project-sep");
     var projectBadge = document.getElementById("meta-project-badge");
     if (projectBadge) {
@@ -90,17 +90,6 @@
         projectBadge.textContent = "";
         projectBadge.hidden = true;
         if (projectSep) projectSep.hidden = true;
-      }
-    }
-
-    var testBadge = document.getElementById("meta-test-badge");
-    if (testBadge) {
-      if (meta.loadTestName) {
-        testBadge.textContent = meta.loadTestName;
-        testBadge.hidden = false;
-      } else {
-        testBadge.textContent = "";
-        testBadge.hidden = true;
       }
     }
 
