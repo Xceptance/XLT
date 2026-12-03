@@ -22,8 +22,10 @@ import java.util.Date;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.CombinedRangeXYPlot;
+import org.jfree.chart.plot.XYPlot;
 import org.jfree.data.time.Second;
 import org.jfree.data.time.TimeSeries;
+import org.jfree.data.time.TimeSeriesCollection;
 import org.jfree.data.xy.XYIntervalSeries;
 import org.junit.After;
 import org.junit.Assert;
@@ -36,7 +38,9 @@ import com.xceptance.xlt.api.engine.EventData;
 import com.xceptance.xlt.api.engine.TransactionData;
 import com.xceptance.xlt.api.report.MovingAverageConfiguration;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
+import com.xceptance.xlt.report.util.ConcurrentUsersTable;
 import com.xceptance.xlt.report.util.JFreeChartUtils;
+import com.xceptance.xlt.report.util.ValueSet;
 
 /**
  * Verifies consistent error and event subplot layout in {@link ActionDataProcessor} and
@@ -214,6 +218,85 @@ public class ModernTimerChartTest
 
         JFreeChartUtils.saveChart(chart, "AfterpayWidget_Split", config.getChartDirectory(), 900, 300);
         Assert.assertTrue(new File(config.getChartDirectory(), "AfterpayWidget_Split.webp").isFile());
+    }
+
+    @Test
+    public void overviewTransactionErrorsChartIncludesCumulativeTotalInModernModeOnly() throws IOException
+    {
+        final ReportGeneratorConfiguration config = createConfig();
+        final GeneralReportProvider provider = new GeneralReportProvider();
+        provider.setConfiguration(config);
+
+        ConcurrentUsersTable.getInstance().clear();
+        try
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                final TransactionData txn = new TransactionData("TOrder");
+                txn.setTestUserNumber("0");
+                txn.setTime(START_TIME + 5_000L + i * 10_000L);
+                txn.setRunTime(200);
+                txn.setFailed(i == 2 || i == 5 || i == 8);
+                provider.processDataRecord(txn);
+            }
+
+            final int width = config.getChartWidth();
+            final ValueSet failedVs = provider.getFailedTransactionsValueSet();
+            final ValueSet totalVs = provider.getTotalTransactionsValueSet();
+
+            // Classic mode omits the cumulative overlay and secondary axis
+            JFreeChartUtils.setModernChartStyle(false);
+            final TimeSeries classicErrTs = JFreeChartUtils.toAccumulatedBarTimeSeries(failedVs, width, START_TIME, END_TIME,
+                                                                                       "Transaction Errors");
+            final TimeSeries classicRateTs = JFreeChartUtils.calculateRateTimeSeries(failedVs, totalVs, width, "Error Rate");
+            final TimeSeries classicAvgRateTs = JFreeChartUtils.createChartMovingAverageTimeSeries(classicRateTs,
+                                                                                                   config.getCommonMovingAverageConfig());
+            final JFreeChart classicChart = provider.buildErrorsChart(classicErrTs, classicAvgRateTs, failedVs, "Transaction Errors");
+            final CombinedDomainXYPlot classicCombined = (CombinedDomainXYPlot) classicChart.getXYPlot();
+            final XYPlot classicTopPlot = (XYPlot) classicCombined.getSubplots().get(0);
+            Assert.assertNull(classicTopPlot.getDataset(1));
+            Assert.assertNull(classicTopPlot.getRangeAxis(1));
+
+            // Modern mode overlays Total Errors (3) with a visible right-hand axis and renders cleanly
+            JFreeChartUtils.setModernChartStyle(true);
+            final TimeSeries modernErrTs = JFreeChartUtils.toAccumulatedBarTimeSeries(failedVs, width, START_TIME, END_TIME,
+                                                                                      "Transaction Errors");
+            final TimeSeries modernRateTs = JFreeChartUtils.calculateRateTimeSeries(failedVs, totalVs, width, "Error Rate");
+            final TimeSeries modernAvgRateTs = JFreeChartUtils.createChartMovingAverageTimeSeries(modernRateTs,
+                                                                                                  config.getCommonMovingAverageConfig());
+            final JFreeChart modernChart = provider.buildErrorsChart(modernErrTs, modernAvgRateTs, failedVs, "Transaction Errors");
+            final CombinedDomainXYPlot modernCombined = (CombinedDomainXYPlot) modernChart.getXYPlot();
+            Assert.assertEquals(2, modernCombined.getSubplots().size());
+            final XYPlot modernTopPlot = (XYPlot) modernCombined.getSubplots().get(0);
+
+            final TimeSeriesCollection cumDs = (TimeSeriesCollection) modernTopPlot.getDataset(1);
+            Assert.assertNotNull("Expected cumulative Total Errors dataset on overview chart", cumDs);
+            final TimeSeries cumSeries = cumDs.getSeries(0);
+            Assert.assertEquals("Total Errors (3)", cumSeries.getKey());
+            Assert.assertEquals(0.0, cumSeries.getValue(0).doubleValue(), 0.01);
+            Assert.assertEquals(3.0, cumSeries.getValue(cumSeries.getItemCount() - 1).doubleValue(), 0.01);
+            Assert.assertNotNull("Expected right-hand total axis", modernTopPlot.getRangeAxis(1));
+            Assert.assertTrue("Expected right-hand total axis to be visible", modernTopPlot.getRangeAxis(1).isVisible());
+
+            JFreeChartUtils.saveChart(modernChart, "TransactionErrors", config.getChartDirectory(), width, config.getChartHeight());
+            Assert.assertTrue(new File(config.getChartDirectory(), "TransactionErrors.webp").isFile());
+
+            // Modern mode with zero errors adds no cumulative overlay or right axis
+            final ValueSet emptyErrors = new ValueSet();
+            final TimeSeries zeroErrTs = JFreeChartUtils.toAccumulatedBarTimeSeries(emptyErrors, width, START_TIME, END_TIME,
+                                                                                    "Transaction Errors");
+            final TimeSeries zeroRateTs = JFreeChartUtils.calculateRateTimeSeries(emptyErrors, totalVs, width, "Error Rate");
+            final TimeSeries zeroAvgRateTs = JFreeChartUtils.createChartMovingAverageTimeSeries(zeroRateTs,
+                                                                                                config.getCommonMovingAverageConfig());
+            final JFreeChart zeroChart = provider.buildErrorsChart(zeroErrTs, zeroAvgRateTs, emptyErrors, "Transaction Errors");
+            final XYPlot zeroTopPlot = (XYPlot) ((CombinedDomainXYPlot) zeroChart.getXYPlot()).getSubplots().get(0);
+            Assert.assertNull(zeroTopPlot.getDataset(1));
+            Assert.assertNull(zeroTopPlot.getRangeAxis(1));
+        }
+        finally
+        {
+            ConcurrentUsersTable.getInstance().clear();
+        }
     }
 
     private ReportGeneratorConfiguration createConfig() throws IOException

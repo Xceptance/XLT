@@ -275,12 +275,27 @@ public class GeneralReportProvider extends AbstractReportProvider
     {
         final ReportProviderConfiguration config = getConfiguration();
 
-        // System.out.printf("Creating '%s' chart ... \n", title);
+        final JFreeChart chart = buildErrorsChart(errorCountTimeSeries, errorRateTimeSeries, failedTransactionsValueSet, title);
 
-        // final long start = TimerUtils.getTime();
+        JFreeChartUtils.saveChart(chart, fileName, outputDir, config.getChartWidth(), config.getChartHeight());
+    }
+
+    /**
+     * Builds a combined chart showing both the number of transaction errors (with an optional modern cumulative total
+     * overlay) and the corresponding error rate.
+     */
+    JFreeChart buildErrorsChart(final TimeSeries errorCountTimeSeries, final TimeSeries errorRateTimeSeries, final ValueSet errorValueSet,
+                                final String title)
+    {
+        final ReportProviderConfiguration config = getConfiguration();
 
         final XYPlot errorCountPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errorCountTimeSeries), null, "Error Count",
                                                                     JFreeChartUtils.COLOR_ERROR);
+        if (JFreeChartUtils.isModernChartStyle())
+        {
+            JFreeChartUtils.addCumulativeErrorTotalOverlay(errorCountPlot, errorValueSet, minMaxValueSetSize, config.getChartStartTime(),
+                                                           config.getChartEndTime(), true);
+        }
 
         final XYPlot errorRatePlot = JFreeChartUtils.createLinePlot(new TimeSeriesCollection(errorRateTimeSeries), null, "Error Rate [%]",
                                                                     new ColorSet(JFreeChartUtils.COLOR_ERROR, JFreeChartUtils.COLOR_LINE));
@@ -299,11 +314,17 @@ public class GeneralReportProvider extends AbstractReportProvider
         combinedPlot.add(errorCountPlot);
         combinedPlot.add(errorRatePlot);
 
-        final JFreeChart chart = JFreeChartUtils.createChart(title, combinedPlot);
+        return JFreeChartUtils.createChart(title, combinedPlot);
+    }
 
-        JFreeChartUtils.saveChart(chart, fileName, outputDir, config.getChartWidth(), config.getChartHeight());
+    ValueSet getFailedTransactionsValueSet()
+    {
+        return failedTransactionsValueSet;
+    }
 
-        // System.out.printf("OK (%,d values, %,d ms)\n", timeSeries.getItemCount(), TimerUtils.getTime() - start);
+    ValueSet getTotalTransactionsValueSet()
+    {
+        return totalTransactionsValueSet;
     }
 
     /**
