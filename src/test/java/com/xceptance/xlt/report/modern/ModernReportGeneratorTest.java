@@ -128,6 +128,7 @@ public class ModernReportGeneratorTest
                 <endTime>2026-08-31 17:00:00 UTC</endTime>
                 <duration>18000</duration>
                 <hits>12000</hits>
+                <maxConcurrentUsers>557</maxConcurrentUsers>
                 <bytesSent><totalCount>1024000</totalCount><countPerSecond>56.8</countPerSecond></bytesSent>
                 <bytesReceived><totalCount>20480000</totalCount><countPerSecond>1137.7</countPerSecond></bytesReceived>
               </general>
@@ -268,6 +269,9 @@ public class ModernReportGeneratorTest
         final Map<String, Object> overview = readJsBundle(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
         assertEquals(List.of("<div class=\"name\">Peak Run #42</div>Release candidate soak test"), overview.get("comments"));
         assertFalse("Overview should omit rating when absent", overview.containsKey("rating"));
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> ovGeneral = (Map<String, Object>) overview.get("general");
+        assertEquals(557L, ((Number) ovGeneral.get("maxConcurrentUsers")).longValue());
 
         @SuppressWarnings("unchecked")
         final Map<String, Object> scorecardMeta = (Map<String, Object>) meta.get("scorecard");
@@ -527,6 +531,9 @@ public class ModernReportGeneratorTest
 
         final Map<String, Object> overview = readJsBundle(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
         assertEquals(List.of(xtcComment), overview.get("comments"));
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> ovGeneral = (Map<String, Object>) overview.get("general");
+        assertFalse("Legacy report without maxConcurrentUsers must omit field", ovGeneral.containsKey("maxConcurrentUsers"));
 
         assertEquals("25% of 840k user sessions/h + 32k bot sessions/h",
                      ModernReportGenerator.extractCommentHeadline(List.of(xtcComment)));

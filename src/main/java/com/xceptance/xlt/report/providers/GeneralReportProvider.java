@@ -71,6 +71,9 @@ public class GeneralReportProvider extends AbstractReportProvider
     {
         final ReportProviderConfiguration config = getConfiguration();
         final File chartsDir = config.getChartDirectory();
+        final long testStartTime = config.getChartStartTime();
+        final long testEndTime = config.getChartEndTime();
+        final ValueSet concurrentUsersValueSet = ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet();
 
         // create the charts
         if (config.shouldChartsGenerated())
@@ -124,7 +127,6 @@ public class GeneralReportProvider extends AbstractReportProvider
                 @Override
                 public void run()
                 {
-                    final ValueSet concurrentUsersValueSet = ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet();
                     final IntMinMaxValueSet concurrentUsers = concurrentUsersValueSet.toMinMaxValueSet(minMaxValueSetSize);
                     createChart(JFreeChartUtils.toMinMaxTimeSeries(concurrentUsers, "Concurrent Users"), true, "Concurrent Users", "Users",
                                 "ConcurrentUsers", chartsDir);
@@ -167,17 +169,40 @@ public class GeneralReportProvider extends AbstractReportProvider
         // create the report fragment
         final GeneralReport report = new GeneralReport();
 
-        final long testStartTime = config.getChartStartTime();
-        final long testEndTime = config.getChartEndTime();
-
         report.startTime = new Date(testStartTime);
         report.endTime = new Date(testEndTime);
         report.duration = Math.round((testEndTime - testStartTime) / 1000.0F);
         report.hits = totalRequests;
         report.bytesSent = totalBytesSent;
         report.bytesReceived = totalBytesReceived;
+        report.maxConcurrentUsers = computeMaxConcurrentUsers(concurrentUsersValueSet, testStartTime, testEndTime);
 
         return report;
+    }
+
+    static int computeMaxConcurrentUsers(final ValueSet valueSet, final long startTime, final long endTime)
+    {
+        if (valueSet == null || valueSet.getValueCount() == 0L)
+        {
+            return 0;
+        }
+
+        final long firstSec = valueSet.getFirstSecond();
+        final int[] values = valueSet.getValues();
+        final boolean hasBounds = startTime > 0L && endTime >= startTime && endTime < Long.MAX_VALUE;
+        final long minSec = hasBounds ? (startTime / 1000L) : Long.MIN_VALUE;
+        final long maxSec = hasBounds ? (endTime / 1000L) : Long.MAX_VALUE;
+
+        int maxUsers = 0;
+        for (int i = 0; i < values.length; i++)
+        {
+            final long sec = firstSec + i;
+            if (sec >= minSec && sec <= maxSec && values[i] > maxUsers)
+            {
+                maxUsers = values[i];
+            }
+        }
+        return maxUsers;
     }
 
     /**

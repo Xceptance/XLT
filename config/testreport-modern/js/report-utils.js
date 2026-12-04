@@ -487,12 +487,13 @@
 
   /**
    * Evaluates a search string using the XLT table filter DSL:
-   * - `|` separates OR branches (a match in any branch returns `true`).
+   * - `|` separates OR branches (a match in any non-empty branch returns `true`; empty branches are ignored).
    * - Whitespace separates AND tokens within each branch.
    * - Leading `-` negates any text token or predicate (e.g. `-bot`, `-has:errors`).
-   * - When `item` is provided, also evaluates boolean predicates (`has errors`, `no errors`,
-   *   `has events`) and numeric metric comparisons (`< 500 ms`, `count > 100`, `p95 > 10,000`).
-   * - Unrecognized tokens fall back to case-insensitive substring comparison on `haystack`.
+   * - When `item` is provided, also normalizes and evaluates boolean predicates (`has errors`,
+   *   `no errors`, `has events`) and numeric metric comparisons (`< 500 ms`, `count > 100`, `p95 > 10,000`).
+   * - Unrecognized tokens (and all tokens when `item` is omitted) fall back to case-insensitive
+   *   substring comparison on `haystack`.
    *
    * @param {string} haystack Concatenated searchable text for a row or card.
    * @param {string} query User filter input string.
@@ -502,15 +503,22 @@
   function matchesFilter(haystack, query, item) {
     var q = String(query == null ? "" : query).trim().toLowerCase();
     if (!q) return true;
+    var hasItem = !!(item && typeof item === "object");
     var text = String(haystack == null ? "" : haystack).toLowerCase();
     var branches = q.split("|");
+    var hasBranch = false;
     for (var b = 0; b < branches.length; b++) {
-      var normalized = normalizeFilterBranch(branches[b].trim());
+      var branchRaw = branches[b].trim();
+      if (!branchRaw) continue;
+      hasBranch = true;
+      var normalized = hasItem ? normalizeFilterBranch(branchRaw) : branchRaw;
       var tokens = normalized.trim().split(/\s+/);
+      var hasToken = false;
       var ok = true;
       for (var t = 0; t < tokens.length; t++) {
         var tok = tokens[t];
         if (!tok) continue;
+        hasToken = true;
         var negated = tok.charAt(0) === "-" && tok.length > 1;
         var core = negated ? tok.slice(1) : tok;
         var matched = evalSingleToken(core, text, item);
@@ -519,9 +527,9 @@
           break;
         }
       }
-      if (ok) return true;
+      if (hasToken && ok) return true;
     }
-    return false;
+    return !hasBranch;
   }
 
   var INFO_ICON_SVG =

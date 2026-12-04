@@ -36,7 +36,7 @@
  *   `loadProfile`, `loadProfileTotals`, `scorecard`)
  * - `window.XLT_META` (`startTime`, `endTime`, `durationDisplay`, `chartsGenerated`,
  *   `testReportConfig`, `scorecard`, `counts`)
- * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtBytes`, `fmtDurationHms`, `fmtThinkTime`, `getPercentile`)
+ * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtBytes`, `fmtDurationHms`, `fmtThinkTime`, `getPercentile`, `matchesFilter`)
  */
 (function () {
   "use strict";
@@ -313,19 +313,20 @@
         "</div>";
       return;
     }
+    var gen = ov.general || {};
+    var maxUsers = gen.maxConcurrentUsers;
     var tx = (ov.summary && ov.summary.transactions) || {};
     var req = (ov.summary && ov.summary.requests) || {};
     var repPctKey = UI.pickRepresentativePercentile(UI.getConfiguredPercentiles([req]));
     var repPctVal = repPctKey ? getPct(req, repPctKey) : null;
-    var lpTotals = ov.loadProfileTotals || {};
 
     sec.innerHTML =
       '<div class="chart-panel">' +
         '<div class="chart-panel-header">' +
           '<div class="chart-panel-title">Concurrent Users</div>' +
-          '<span class="chart-header-badge">' +
-            (lpTotals.usersDisplay ? "Target: " + esc(lpTotals.usersDisplay) + " Users" : "Active User Pool") +
-          "</span>" +
+          (maxUsers !== undefined && maxUsers !== null
+            ? '<span class="chart-header-badge">Max: ' + fmtInt(maxUsers) + " Users</span>"
+            : "") +
         "</div>" +
         '<div class="chart-panel-body">' +
           '<img class="zoomable-chart" src="charts/ConcurrentUsers.webp" alt="Concurrent Users Progression" data-chart-title="Concurrent Users Progression" loading="lazy" decoding="async" />' +
@@ -448,7 +449,7 @@
 
     var defaultSummary = items.length
       ? fmtInt(items.length) + " test scenario(s) configured" +
-        (totals.usersDisplay ? " • Target: " + totals.usersDisplay + " concurrent users" : "") +
+        (totals.usersDisplay ? " • " + totals.usersDisplay + " configured users" : "") +
         (totals.arrivalDisplay && totals.arrivalDisplay !== "0" ? " • " + totals.arrivalDisplay + " /h target arrival rate" : "")
       : "No load profile configured in testreport.xml";
 
@@ -505,26 +506,37 @@
       "</tr>";
 
     if (searchInput) {
-      searchInput.addEventListener("input", function () {
-        var q = searchInput.value.toLowerCase().trim();
+      function applyProfileFilter() {
+        var rawQuery = searchInput.value;
+        var trimmedQuery = rawQuery.trim();
         var rows = tbody.querySelectorAll("tr");
         var count = 0;
         Array.prototype.forEach.call(rows, function (row) {
           var cell = row.querySelector(".scenario-name");
-          var txt = cell ? cell.textContent.toLowerCase() : "";
-          var match = !q || txt.indexOf(q) !== -1;
-          row.style.display = match ? "" : "none";
+          var txt = cell ? cell.textContent : "";
+          var match = UI.matchesFilter(txt, rawQuery);
+          row.hidden = !match;
           if (match) {
             count++;
             row.cells[0].textContent = String(count);
           }
         });
         if (subtitleEl) {
-          subtitleEl.textContent = q
-            ? count + " of " + items.length + ' scenarios match "' + searchInput.value + '"'
+          subtitleEl.textContent = trimmedQuery
+            ? fmtInt(count) + " of " + fmtInt(items.length) + ' scenarios match "' + trimmedQuery + '"'
             : defaultSummary;
         }
+      }
+
+      searchInput.addEventListener("input", applyProfileFilter);
+      searchInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && searchInput.value) {
+          e.preventDefault();
+          searchInput.value = "";
+          applyProfileFilter();
+        }
       });
+      if (searchInput.value) applyProfileFilter();
     }
   }
 

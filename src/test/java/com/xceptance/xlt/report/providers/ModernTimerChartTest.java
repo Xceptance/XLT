@@ -299,6 +299,53 @@ public class ModernTimerChartTest
         }
     }
 
+    @Test
+    public void generalReportRecordsMaxConcurrentUsersWithinChartWindow() throws IOException
+    {
+        Assert.assertEquals(0, GeneralReportProvider.computeMaxConcurrentUsers(new ValueSet(), START_TIME, END_TIME));
+
+        final ReportGeneratorConfiguration config = createConfig();
+        config.disableChartsGeneration();
+        final GeneralReportProvider provider = new GeneralReportProvider();
+        provider.setConfiguration(config);
+
+        ConcurrentUsersTable.getInstance().clear();
+        try
+        {
+            // Three distinct virtual users overlapping inside [START_TIME, END_TIME] -> peak = 3
+            final long[][] inWindow = {
+                { START_TIME + 20_000L, 20_000L },
+                { START_TIME + 25_000L, 10_000L },
+                { START_TIME + 30_000L, 20_000L }
+            };
+            for (int i = 0; i < inWindow.length; i++)
+            {
+                final TransactionData txn = new TransactionData("TInWindow");
+                txn.setTestUserNumber(String.valueOf(i));
+                txn.setTime(inWindow[i][0]);
+                txn.setRunTime((int) inWindow[i][1]);
+                provider.processDataRecord(txn);
+            }
+
+            // Four users overlapping strictly after END_TIME must be excluded by window bounds
+            for (int i = 0; i < 4; i++)
+            {
+                final TransactionData outTxn = new TransactionData("TOutWindow");
+                outTxn.setTestUserNumber(String.valueOf(i));
+                outTxn.setTime(END_TIME + 20_000L);
+                outTxn.setRunTime(15_000);
+                provider.processDataRecord(outTxn);
+            }
+
+            final GeneralReport report = provider.createReportFragment();
+            Assert.assertEquals(3, report.maxConcurrentUsers);
+        }
+        finally
+        {
+            ConcurrentUsersTable.getInstance().clear();
+        }
+    }
+
     private ReportGeneratorConfiguration createConfig() throws IOException
     {
         final ReportGeneratorConfiguration config = new ReportGeneratorConfiguration(null, null, null);

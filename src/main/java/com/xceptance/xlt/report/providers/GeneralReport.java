@@ -51,4 +51,9 @@ public class GeneralReport
      * The total run time of the test.
      */
     public int duration;
+
+    /**
+     * The maximum number of concurrent users observed during the test.
+     */
+    public int maxConcurrentUsers;
 }

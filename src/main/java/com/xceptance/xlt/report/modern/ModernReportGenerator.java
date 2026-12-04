@@ -215,6 +215,10 @@ public class ModernReportGenerator
         final long bytesSent = childLong(generalEl, "bytesSent", 0L);
         final long bytesReceived = childLong(generalEl, "bytesReceived", 0L);
         final long hits = childLong(generalEl, "hits", 0L);
+        final Element maxConcurrentUsersEl = firstChildElement(generalEl, "maxConcurrentUsers");
+        final Long maxConcurrentUsers = maxConcurrentUsersEl != null && StringUtils.isNotBlank(maxConcurrentUsersEl.getTextContent())
+            ? Long.valueOf(parseLongSafe(maxConcurrentUsersEl.getTextContent(), 0L))
+            : null;
 
         final long startTimeMs = parseTimestampMs(startTimeStr);
         final long endTimeMs = parseTimestampMs(endTimeStr);
@@ -426,7 +430,7 @@ public class ModernReportGenerator
 
         // 13. Overview Bundle
         final Map<String, Object> overviewBundle = buildOverviewBundle(
-            startTimeStr, endTimeStr, durationSec, bytesSent, bytesReceived, hits,
+            startTimeStr, endTimeStr, durationSec, bytesSent, bytesReceived, hits, maxConcurrentUsers,
             comments, rating, scorecardSummary, summaryEl, agentItemCount, txBundle, errorsBundle, networkBundle, loadProfileParsed);
 
         // 14. Shared Metadata Bundle (window.XLT_META)
@@ -1841,7 +1845,7 @@ public class ModernReportGenerator
 
     private Map<String, Object> buildOverviewBundle(
         final String startTimeStr, final String endTimeStr, final long durationSec,
-        final long bytesSent, final long bytesReceived, final long hits,
+        final long bytesSent, final long bytesReceived, final long hits, final Long maxConcurrentUsers,
         final List<String> comments, final Map<String, String> rating, final Map<String, Object> scorecardSummary,
         final Element summaryEl, final int agentCount,
         final Map<String, Object> txBundle, final Map<String, Object> errorsBundle,
@@ -1849,13 +1853,17 @@ public class ModernReportGenerator
     {
         final Map<String, Object> out = new LinkedHashMap<>();
 
-        final Map<String, Object> general = new LinkedHashMap<>(6);
+        final Map<String, Object> general = new LinkedHashMap<>(7);
         general.put("startTime", startTimeStr);
         general.put("endTime", endTimeStr);
         general.put("durationSec", Long.valueOf(durationSec));
         general.put("bytesSent", Long.valueOf(bytesSent));
         general.put("bytesReceived", Long.valueOf(bytesReceived));
         general.put("hits", Long.valueOf(hits));
+        if (maxConcurrentUsers != null)
+        {
+            general.put("maxConcurrentUsers", maxConcurrentUsers);
+        }
         out.put("general", general);
         out.put("comments", comments);
         if (rating != null && !rating.isEmpty())

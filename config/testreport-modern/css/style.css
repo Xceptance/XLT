@@ -4017,6 +4017,11 @@ tr.is-jump-target .incident-error-headline::before,
   align-items: center;
   gap: 10px;
 }
+.profile-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .profile-search-input {
   padding: 5px 11px;
   border: 1px solid var(--border-medium);
@@ -4025,11 +4030,12 @@ tr.is-jump-target .incident-error-headline::before,
   outline: none;
   background: var(--bg-surface);
   color: var(--text-primary);
-  width: 190px;
+  width: min(260px, 100%);
   transition: border-color 0.15s ease;
 }
 .profile-search-input:focus {
   border-color: var(--brand-blue);
+  box-shadow: 0 0 0 2px var(--brand-blue-subtle);
 }
 .profile-table-container {
   overflow-x: auto;
