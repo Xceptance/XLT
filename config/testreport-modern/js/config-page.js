@@ -29,7 +29,7 @@
  * - `window.XLT_CONFIG` (`properties`, `loadProfile`, `loadProfileTotals`, `customJvmArgs`,
  *   `version`, `reportGeneratorConfig`) + legacy fallback `window.XLT_PROPERTIES`
  * - `window.XLT_META` (`counts`, `xltVersion`, `testReportConfig`)
- * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtDurationHms`, `fmtThinkTime`, `matchesFilter`)
+ * - `window.XLT_UI` (`esc`, `fmtInt`, `renderLoadProfileTable`)
  */
 (function () {
   "use strict";
@@ -37,9 +37,6 @@
   var UI = window.XLT_UI;
   var esc = UI.esc;
   var fmtInt = UI.fmtInt;
-  var fmtDec = UI.fmtDec;
-  var fmtDurationHms = UI.fmtDurationHms;
-  var fmtThinkTime = UI.fmtThinkTime;
 
   /**
    * Classifies a raw JVM command-line option from `jvmargs.cfg` into a readable category
@@ -115,101 +112,13 @@
     }
 
     // 2. Load Profile Table
-    var lpTitle = document.getElementById("cfg-profile-title");
-    if (lpTitle) {
-      lpTitle.textContent = "Load Profile Specification (" + fmtInt(loadProfile.length) + (loadProfile.length === 1 ? " Scenario)" : " Scenarios)");
-    }
-    var lpSubtitle = document.getElementById("cfg-profile-match-count");
-    var lpSearchInput = document.getElementById("cfg-profile-search");
-    var lpDefaultSummary = loadProfile.length
-      ? fmtInt(loadProfile.length) + " test scenario(s) configured" +
-        (lpTotals.usersDisplay ? " • " + lpTotals.usersDisplay + " configured users" : "") +
-        (lpTotals.arrivalDisplay && lpTotals.arrivalDisplay !== "0" ? " • " + lpTotals.arrivalDisplay + " /h arrival rate" : "")
-      : "No load profile entries configured in testreport.xml";
-    if (lpSubtitle) {
-      lpSubtitle.textContent = lpDefaultSummary;
-    }
-
-    var lpTbody = document.querySelector("#profile-config-table tbody");
-    var lpTfoot = document.querySelector("#profile-config-table tfoot");
-    if (lpTbody) {
-      if (!loadProfile.length) {
-        lpTbody.innerHTML = '<tr><td colspan="11" class="col-text" style="text-align:center;padding:24px;color:var(--text-muted);">No load profile entries recorded in <code>testreport.xml</code>.</td></tr>';
-        if (lpTfoot) lpTfoot.innerHTML = "";
-      } else {
-        lpTbody.innerHTML = loadProfile.map(function (tc, idx) {
-          var name = tc.name || tc.userName || tc.className || "Scenario";
-          var iters = tc.iterations && String(tc.iterations) !== "0" ? esc(tc.iterations) : "&ndash;";
-          var arr = tc.arrivalRate && String(tc.arrivalRate) !== "0" ? esc(tc.arrivalRate) : "0";
-          return (
-            "<tr>" +
-              '<td class="col-idx">' + (idx + 1) + "</td>" +
-              '<td class="col-text scenario-name" title="' + esc(tc.className || "") + '"><a href="transactions.html?item=' + encodeURIComponent(name) + '">' + esc(name) + "</a></td>" +
-              '<td class="col-num" data-val="' + (Number(tc.users) || 0) + '">' + esc(tc.users || "0") + "</td>" +
-              '<td class="col-num" data-val="' + (Number(tc.usersPct) || 0).toFixed(4) + '">' + fmtDec(tc.usersPct || 0, 2) + "%</td>" +
-              '<td class="col-num" data-val="' + (Number(tc.iterations) || 0) + '">' + iters + "</td>" +
-              '<td class="col-num" data-val="' + (Number(tc.arrivalRate) || 0) + '">' + arr + "</td>" +
-              '<td class="col-num" data-val="' + (Number(tc.arrivalPct) || 0).toFixed(4) + '">' + fmtDec(tc.arrivalPct || 0, 2) + "%</td>" +
-              '<td class="col-text" data-val="' + (Number(tc.rampUp) || 0) + '">' + esc(fmtDurationHms(tc.rampUp || 0)) + "</td>" +
-              '<td class="col-text" data-val="' + (Number(tc.measurement) || 0) + '">' + esc(fmtDurationHms(tc.measurement || 0)) + "</td>" +
-              '<td class="col-text" data-val="' + (Number(tc.shutdown) || 0) + '">' + esc(fmtDurationHms(tc.shutdown || 0)) + "</td>" +
-              '<td class="col-text" data-val="' + (Number(tc.thinkTime) || 0) + '">' + esc(fmtThinkTime(tc.thinkTime, tc.thinkTimeDev)) + "</td>" +
-            "</tr>"
-          );
-        }).join("");
-
-        if (lpTfoot) {
-          lpTfoot.innerHTML =
-            '<tr class="table-totals">' +
-              '<td class="col-idx">Σ</td>' +
-              '<td class="col-text">Totals (' + fmtInt(loadProfile.length) + " Scenarios)</td>" +
-              '<td class="col-num">' + esc(lpTotals.usersDisplay || "0") + "</td>" +
-              '<td class="col-num">100.00%</td>' +
-              '<td class="col-num">' + esc(lpTotals.iterationsDisplay || "–") + "</td>" +
-              '<td class="col-num">' + esc(lpTotals.arrivalDisplay || "0") + "</td>" +
-              '<td class="col-num">100.00%</td>' +
-              '<td class="col-text">' + esc(lpTotals.rampUpDisplay || "—") + "</td>" +
-              '<td class="col-text">' + esc(lpTotals.measurementDisplay || "—") + "</td>" +
-              '<td class="col-text">' + esc(lpTotals.shutdownDisplay || "—") + "</td>" +
-              '<td class="col-text">' + esc(lpTotals.thinkTimeDisplay || "—") + "</td>" +
-            "</tr>";
-        }
-
-        if (lpSearchInput) {
-          var applyProfileFilter = function () {
-            var rawQuery = lpSearchInput.value;
-            var trimmedQuery = rawQuery.trim();
-            var profileRows = lpTbody.querySelectorAll("tr");
-            var count = 0;
-            Array.prototype.forEach.call(profileRows, function (row) {
-              var cell = row.querySelector(".scenario-name");
-              var txt = cell ? cell.textContent : "";
-              var match = UI.matchesFilter(txt, rawQuery);
-              row.hidden = !match;
-              if (match) {
-                count++;
-                row.cells[0].textContent = String(count);
-              }
-            });
-            if (lpSubtitle) {
-              lpSubtitle.textContent = trimmedQuery
-                ? fmtInt(count) + " of " + fmtInt(loadProfile.length) + ' scenarios match "' + trimmedQuery + '"'
-                : lpDefaultSummary;
-            }
-          };
-
-          lpSearchInput.addEventListener("input", applyProfileFilter);
-          lpSearchInput.addEventListener("keydown", function (e) {
-            if (e.key === "Escape" && lpSearchInput.value) {
-              e.preventDefault();
-              lpSearchInput.value = "";
-              applyProfileFilter();
-            }
-          });
-          if (lpSearchInput.value) applyProfileFilter();
-        }
-      }
-    }
+    UI.renderLoadProfileTable({
+      table: document.getElementById("profile-config-table"),
+      subtitleEl: document.getElementById("cfg-profile-match-count"),
+      searchInput: document.getElementById("cfg-profile-search"),
+      items: loadProfile,
+      totals: lpTotals
+    });
 
     // 3. Searchable Configuration Properties Table & Dynamic Prefix Chips
     var tbody = document.querySelector("#props-table tbody");

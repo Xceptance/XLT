@@ -36,7 +36,7 @@
  *   `loadProfile`, `loadProfileTotals`, `scorecard`)
  * - `window.XLT_META` (`startTime`, `endTime`, `durationDisplay`, `chartsGenerated`,
  *   `testReportConfig`, `scorecard`, `counts`)
- * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtBytes`, `fmtDurationHms`, `fmtThinkTime`, `getPercentile`, `matchesFilter`)
+ * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtBytes`, `getPercentile`, `renderLoadProfileTable`)
  */
 (function () {
   "use strict";
@@ -45,8 +45,6 @@
   var esc = UI.esc;
   var fmtInt = UI.fmtInt;
   var fmtBytes = UI.fmtBytes;
-  var fmtDurationHms = UI.fmtDurationHms;
-  var fmtThinkTime = UI.fmtThinkTime;
 
   var COPY_ICON =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
@@ -438,106 +436,13 @@
 
   /** Renders the interactive scenario load profile table (#load-profile-table) with share bars. */
   function renderLoadProfile(ov) {
-    var tbody = document.querySelector("#load-profile-table tbody");
-    var tfoot = document.querySelector("#load-profile-table tfoot");
-    var subtitleEl = document.getElementById("profile-match-count");
-    var searchInput = document.getElementById("profile-search");
-    if (!tbody || !tfoot) return;
-
-    var items = Array.isArray(ov.loadProfile) ? ov.loadProfile : [];
-    var totals = ov.loadProfileTotals || {};
-
-    var defaultSummary = items.length
-      ? fmtInt(items.length) + " test scenario(s) configured" +
-        (totals.usersDisplay ? " • " + totals.usersDisplay + " configured users" : "") +
-        (totals.arrivalDisplay && totals.arrivalDisplay !== "0" ? " • " + totals.arrivalDisplay + " /h target arrival rate" : "")
-      : "No load profile configured in testreport.xml";
-
-    if (subtitleEl) subtitleEl.textContent = defaultSummary;
-
-    if (!items.length) {
-      tbody.innerHTML = '<tr><td colspan="9" class="col-text" style="text-align:center;padding:24px;color:var(--text-muted);">No load profile entries configured for this run.</td></tr>';
-      tfoot.innerHTML = "";
-      return;
-    }
-
-    // Default sort by scenario name ascending
-    var sortedItems = items.slice().sort(function (a, b) {
-      return UI.collator.compare(a.name || a.className || "", b.name || b.className || "");
+    UI.renderLoadProfileTable({
+      table: document.getElementById("load-profile-table"),
+      subtitleEl: document.getElementById("profile-match-count"),
+      searchInput: document.getElementById("profile-search"),
+      items: ov.loadProfile,
+      totals: ov.loadProfileTotals
     });
-
-    // Scale relative progress bars against the largest scenario share (guarded >= 1 to avoid 0/0)
-    var maxUserPct = Math.max.apply(null, sortedItems.map(function (i) { return Number(i.usersPct) || 0; }).concat([1]));
-    var maxArrPct = Math.max.apply(null, sortedItems.map(function (i) { return Number(i.arrivalPct) || 0; }).concat([1]));
-
-    tbody.innerHTML = sortedItems.map(function (tc, idx) {
-      var uPct = Number(tc.usersPct) || 0;
-      var aPct = Number(tc.arrivalPct) || 0;
-      var uBarW = Math.min(100, (uPct / maxUserPct) * 100).toFixed(1);
-      var aBarW = Math.min(100, (aPct / maxArrPct) * 100).toFixed(1);
-      var name = tc.name || tc.className || "Scenario";
-      var arrDisp = tc.arrivalRate && tc.arrivalRate !== "0" ? tc.arrivalRate : "0";
-      return (
-        "<tr>" +
-          '<td class="col-idx">' + (idx + 1) + "</td>" +
-          '<td class="col-text scenario-name"><a href="transactions.html?item=' + encodeURIComponent(name) + '">' + esc(name) + "</a></td>" +
-          '<td class="col-num cell-primary-num" data-val="' + (Number(tc.users) || 0) + '">' + esc(tc.users || "0") + "</td>" +
-          '<td class="col-num" data-val="' + uPct.toFixed(4) + '"><span class="pct-bar-container"><span class="pct-bar-track"><span class="pct-bar" style="width:' + uBarW + '%"></span></span><span class="pct-text">' + fmtDec(uPct, 2) + "%</span></span></td>" +
-          '<td class="col-num cell-primary-num" data-val="' + (Number(arrDisp) || 0) + '">' + esc(arrDisp) + "</td>" +
-          '<td class="col-num" data-val="' + aPct.toFixed(4) + '"><span class="pct-bar-container"><span class="pct-bar-track"><span class="pct-bar bar-purple" style="width:' + aBarW + '%"></span></span><span class="pct-text">' + fmtDec(aPct, 2) + "%</span></span></td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.rampUp) || 0) + '">' + esc(fmtDurationHms(tc.rampUp || 0)) + "</td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.measurement) || 0) + '">' + esc(fmtDurationHms(tc.measurement || 0)) + "</td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.thinkTime) || 0) + '">' + esc(fmtThinkTime(tc.thinkTime, tc.thinkTimeDev)) + "</td>" +
-        "</tr>"
-      );
-    }).join("");
-
-    tfoot.innerHTML =
-      "<tr>" +
-        '<td class="col-idx">Σ</td>' +
-        '<td class="col-text">Totals (' + fmtInt(items.length) + " scenarios configured)</td>" +
-        '<td class="col-num">' + esc(totals.usersDisplay || "0") + "</td>" +
-        '<td class="col-num">100.00%</td>' +
-        '<td class="col-num">' + esc(totals.arrivalDisplay || "0") + "</td>" +
-        '<td class="col-num">100.00%</td>' +
-        '<td class="col-num">' + esc(totals.rampUpDisplay || "—") + "</td>" +
-        '<td class="col-num">' + esc(totals.measurementDisplay || "—") + "</td>" +
-        '<td class="col-num">' + esc(totals.thinkTimeDisplay || "—") + "</td>" +
-      "</tr>";
-
-    if (searchInput) {
-      function applyProfileFilter() {
-        var rawQuery = searchInput.value;
-        var trimmedQuery = rawQuery.trim();
-        var rows = tbody.querySelectorAll("tr");
-        var count = 0;
-        Array.prototype.forEach.call(rows, function (row) {
-          var cell = row.querySelector(".scenario-name");
-          var txt = cell ? cell.textContent : "";
-          var match = UI.matchesFilter(txt, rawQuery);
-          row.hidden = !match;
-          if (match) {
-            count++;
-            row.cells[0].textContent = String(count);
-          }
-        });
-        if (subtitleEl) {
-          subtitleEl.textContent = trimmedQuery
-            ? fmtInt(count) + " of " + fmtInt(items.length) + ' scenarios match "' + trimmedQuery + '"'
-            : defaultSummary;
-        }
-      }
-
-      searchInput.addEventListener("input", applyProfileFilter);
-      searchInput.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" && searchInput.value) {
-          e.preventDefault();
-          searchInput.value = "";
-          applyProfileFilter();
-        }
-      });
-      if (searchInput.value) applyProfileFilter();
-    }
   }
 
   /** Renders the cross-tier Performance Summary Matrix (#perf-summary-table). */
