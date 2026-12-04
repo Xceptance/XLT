@@ -20,7 +20,7 @@
  * @fileoverview
  * Populates the test suite configuration reference page from `window.XLT_CONFIG`:
  *   1. Top KPI strip (`#cfg-kpi-grid`) — property count, scenarios, agents/JVM args, XLT engine.
- *   2. Load Profile table (`#profile-config-table`) — scenario users, arrival rates, phases, think times.
+ *   2. Searchable Load Profile table (`#profile-config-table`) — scenario users, arrival rates, phases, think times.
  *   3. Searchable XLT Properties table (`#props-table`) — live multi-token filter + namespace chips.
  *   4. Custom JVM Arguments table (`#jvm-table`) — regex-classified agent JVM flags (`jvmargs.cfg`).
  *   5. Runtime Environment & Report Generator settings (`#env-table`).
@@ -29,7 +29,7 @@
  * - `window.XLT_CONFIG` (`properties`, `loadProfile`, `loadProfileTotals`, `customJvmArgs`,
  *   `version`, `reportGeneratorConfig`) + legacy fallback `window.XLT_PROPERTIES`
  * - `window.XLT_META` (`counts`, `xltVersion`, `testReportConfig`)
- * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtDurationHms`, `fmtThinkTime`)
+ * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`, `fmtDurationHms`, `fmtThinkTime`, `matchesFilter`)
  */
 (function () {
   "use strict";
@@ -119,6 +119,17 @@
     if (lpTitle) {
       lpTitle.textContent = "Load Profile Specification (" + fmtInt(loadProfile.length) + (loadProfile.length === 1 ? " Scenario)" : " Scenarios)");
     }
+    var lpSubtitle = document.getElementById("cfg-profile-match-count");
+    var lpSearchInput = document.getElementById("cfg-profile-search");
+    var lpDefaultSummary = loadProfile.length
+      ? fmtInt(loadProfile.length) + " test scenario(s) configured" +
+        (lpTotals.usersDisplay ? " • " + lpTotals.usersDisplay + " configured users" : "") +
+        (lpTotals.arrivalDisplay && lpTotals.arrivalDisplay !== "0" ? " • " + lpTotals.arrivalDisplay + " /h arrival rate" : "")
+      : "No load profile entries configured in testreport.xml";
+    if (lpSubtitle) {
+      lpSubtitle.textContent = lpDefaultSummary;
+    }
+
     var lpTbody = document.querySelector("#profile-config-table tbody");
     var lpTfoot = document.querySelector("#profile-config-table tfoot");
     if (lpTbody) {
@@ -133,7 +144,7 @@
           return (
             "<tr>" +
               '<td class="col-idx">' + (idx + 1) + "</td>" +
-              '<td class="col-text" title="' + esc(tc.className || "") + '"><a href="transactions.html?item=' + encodeURIComponent(name) + '">' + esc(name) + "</a></td>" +
+              '<td class="col-text scenario-name" title="' + esc(tc.className || "") + '"><a href="transactions.html?item=' + encodeURIComponent(name) + '">' + esc(name) + "</a></td>" +
               '<td class="col-num" data-val="' + (Number(tc.users) || 0) + '">' + esc(tc.users || "0") + "</td>" +
               '<td class="col-num" data-val="' + (Number(tc.usersPct) || 0).toFixed(4) + '">' + fmtDec(tc.usersPct || 0, 2) + "%</td>" +
               '<td class="col-num" data-val="' + (Number(tc.iterations) || 0) + '">' + iters + "</td>" +
@@ -162,6 +173,40 @@
               '<td class="col-text">' + esc(lpTotals.shutdownDisplay || "—") + "</td>" +
               '<td class="col-text">' + esc(lpTotals.thinkTimeDisplay || "—") + "</td>" +
             "</tr>";
+        }
+
+        if (lpSearchInput) {
+          var applyProfileFilter = function () {
+            var rawQuery = lpSearchInput.value;
+            var trimmedQuery = rawQuery.trim();
+            var profileRows = lpTbody.querySelectorAll("tr");
+            var count = 0;
+            Array.prototype.forEach.call(profileRows, function (row) {
+              var cell = row.querySelector(".scenario-name");
+              var txt = cell ? cell.textContent : "";
+              var match = UI.matchesFilter(txt, rawQuery);
+              row.hidden = !match;
+              if (match) {
+                count++;
+                row.cells[0].textContent = String(count);
+              }
+            });
+            if (lpSubtitle) {
+              lpSubtitle.textContent = trimmedQuery
+                ? fmtInt(count) + " of " + fmtInt(loadProfile.length) + ' scenarios match "' + trimmedQuery + '"'
+                : lpDefaultSummary;
+            }
+          };
+
+          lpSearchInput.addEventListener("input", applyProfileFilter);
+          lpSearchInput.addEventListener("keydown", function (e) {
+            if (e.key === "Escape" && lpSearchInput.value) {
+              e.preventDefault();
+              lpSearchInput.value = "";
+              applyProfileFilter();
+            }
+          });
+          if (lpSearchInput.value) applyProfileFilter();
         }
       }
     }
