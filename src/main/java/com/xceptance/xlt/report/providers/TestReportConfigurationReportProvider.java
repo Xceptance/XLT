@@ -62,7 +62,11 @@ public class TestReportConfigurationReportProvider extends AbstractReportProvide
         }
         configReport.runtimeIntervals = intervals;
         
-        configReport.requestTableColorization =  ((ReportGeneratorConfiguration) getConfiguration()).getRequestTableColorizations();
+        final ReportGeneratorConfiguration config = (ReportGeneratorConfiguration) getConfiguration();
+        configReport.requestTableColorization = config.getRequestTableColorizations();
+
+        configReport.stackTraceHighlightInclude = new ArrayList<>(config.getStackTraceHighlightInclude());
+        configReport.stackTraceHighlightExclude = new ArrayList<>(config.getStackTraceHighlightExclude());
 
         //
         return configReport;

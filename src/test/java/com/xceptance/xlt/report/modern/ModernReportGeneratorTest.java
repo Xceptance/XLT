@@ -122,6 +122,13 @@ public class ModernReportGeneratorTest
                     </rules>
                   </colorization>
                 </requestTableColorization>
+                <stackTraceHighlightInclude>
+                  <string>com.xceptance.loadtest</string>
+                </stackTraceHighlightInclude>
+                <stackTraceHighlightExclude>
+                  <string>org.json</string>
+                  <string>com.xceptance.loadtest.api</string>
+                </stackTraceHighlightExclude>
               </testReportConfig>
               <general>
                 <startTime>2026-08-31 12:00:00 UTC</startTime>
@@ -300,6 +307,12 @@ public class ModernReportGeneratorTest
         assertEquals(2, defaultRules.size());
         assertEquals("mean", defaultRules.get(0).get("id"));
         assertEquals("p99.9", defaultRules.get(1).get("id"));
+
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> stHighlight = (Map<String, Object>) trConfig.get("stackTraceHighlight");
+        assertNotNull("Expected stackTraceHighlight in testReportConfig", stHighlight);
+        assertEquals(List.of("com.xceptance.loadtest"), stHighlight.get("include"));
+        assertEquals(List.of("org.json", "com.xceptance.loadtest.api"), stHighlight.get("exclude"));
 
         // 2. Validate transactions-data.js: labels & 24-bucket moving-average sparkline downsampling
         final Map<String, Object> txBundle = readJsBundle(new File(reportDir, "js/transactions-data.js"), "XLT_TRANSACTIONS");
@@ -623,6 +636,7 @@ public class ModernReportGeneratorTest
               </configuration>
               <testReportConfig>
                 <runtimePercentiles/>
+                <stackTraceHighlightExclude/>
               </testReportConfig>
               <general>
                 <startTime>2026-08-31 12:00:00 UTC</startTime>
@@ -661,6 +675,16 @@ public class ModernReportGeneratorTest
         @SuppressWarnings("unchecked")
         final Map<String, Object> emptyTrCfg = (Map<String, Object>) emptyMeta.get("testReportConfig");
         assertEquals(List.of(), emptyTrCfg.get("runtimePercentiles"));
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> emptyHighlight = (Map<String, Object>) emptyTrCfg.get("stackTraceHighlight");
+        assertNotNull("Expected stackTraceHighlight when stackTraceHighlightExclude tag is present", emptyHighlight);
+        assertNull(emptyHighlight.get("include"));
+        assertEquals(List.of(), emptyHighlight.get("exclude"));
+
+        // Verify legacy XML without stackTraceHighlight tags omits the stackTraceHighlight key
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> legacyTrCfg = (Map<String, Object>) customTrCfg.get("stackTraceHighlight");
+        assertNull("Expected stackTraceHighlight to be omitted when XML tags are absent", legacyTrCfg);
 
         final Map<String, Object> emptySlowest = readJsBundle(new File(emptyPctDir, "js/slowest-requests-data.js"), "XLT_SLOWEST_REQUESTS");
         @SuppressWarnings("unchecked")

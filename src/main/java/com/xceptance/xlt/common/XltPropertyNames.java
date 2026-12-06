@@ -38,6 +38,10 @@ public class XltPropertyNames
             public static final String DIRECTORY_REPLACEMENT_CHANCE = BASE + "directoryReplacementChance";
             
             public static final String STACKTRACES_LIMIT = BASE + "stackTracesLimit";
+
+            public static final String STACKTRACES_HIGHLIGHT_INCLUDE = BASE + "stackTraces.highlight.include";
+
+            public static final String STACKTRACES_HIGHLIGHT_EXCLUDE = BASE + "stackTraces.highlight.exclude";
         }
 
         public static class AiData

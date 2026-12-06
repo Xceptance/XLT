@@ -832,6 +832,23 @@ public class ModernReportGenerator
         }
         out.put("requestTableColorization", colorizationList);
 
+        // 4. stackTraceHighlight
+        final Element stIncludeEl = firstChildElement(cfgEl, "stackTraceHighlightInclude");
+        final Element stExcludeEl = firstChildElement(cfgEl, "stackTraceHighlightExclude");
+        if (stIncludeEl != null || stExcludeEl != null)
+        {
+            final Map<String, Object> stHighlight = new LinkedHashMap<>(2);
+            if (stIncludeEl != null)
+            {
+                stHighlight.put("include", readStringList(stIncludeEl, "string"));
+            }
+            if (stExcludeEl != null)
+            {
+                stHighlight.put("exclude", readStringList(stExcludeEl, "string"));
+            }
+            out.put("stackTraceHighlight", stHighlight);
+        }
+
         return out;
     }
 

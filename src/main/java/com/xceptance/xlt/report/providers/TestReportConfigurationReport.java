@@ -29,4 +29,8 @@ public class TestReportConfigurationReport
     public List<RuntimeInterval> runtimeIntervals;
     
     public List<RequestTableColorization> requestTableColorization;
+
+    public List<String> stackTraceHighlightInclude;
+
+    public List<String> stackTraceHighlightExclude;
 }

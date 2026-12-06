@@ -38,7 +38,7 @@
  * Consumes:
  * - `window.XLT_ERRORS` (`incidents`, `summary`, `overviewByMessage`, `requestErrorCharts`,
  *   `transactionErrorCharts`, `resultsPathPrefix`)
- * - `window.XLT_META` (`counts`, `linkToResultBrowser`, `chartsGenerated`)
+ * - `window.XLT_META` (`counts`, `linkToResultBrowser`, `chartsGenerated`, `testReportConfig`)
  * - `window.XLT_UI` (`esc`, `fmtInt`, `fmtDec`)
  */
 (function () {
@@ -236,21 +236,96 @@
     };
   }
 
-  var FRAMEWORK_FRAME_RE = /^\s+at\s+(org\.junit\.|java\.|javax\.|jdk\.|sun\.|com\.sun\.|org\.htmlunit\.|com\.xceptance\.xlt\.api\.actions\.Abstract|com\.xceptance\.xlt\.engine\.)/;
-  var STACK_FRAME_RE = /^\s+at\s+/;
+  var DEFAULT_TRACE_HIGHLIGHT_INCLUDE = [];
+  var DEFAULT_TRACE_HIGHLIGHT_EXCLUDE = [
+    "org.junit",
+    "java",
+    "javax",
+    "jdk",
+    "sun",
+    "com.sun",
+    "org.htmlunit",
+    "com.xceptance.xlt.api.actions.Abstract*",
+    "com.xceptance.xlt.engine"
+  ];
+  var STACK_FRAME_NAME_RE = /^\s+at\s+([^\s(]+)/;
 
   /**
-   * Escapes a Java stack trace and highlights application/test stack frames
-   * while leaving JDK, JUnit, and HtmlUnit frames visually secondary.
+   * Extracts the module-stripped qualified class/method name from a Java stack
+   * frame line, or `null` if the line is not a stack frame.
+   */
+  function extractStackFrameName(line) {
+    var m = STACK_FRAME_NAME_RE.exec(String(line || ""));
+    if (!m) return null;
+    var name = m[1];
+    var slashIdx = name.lastIndexOf("/");
+    return slashIdx !== -1 ? name.slice(slashIdx + 1) : name;
+  }
+
+  /**
+   * Matches a qualified frame name against one package/class prefix rule
+   * (trailing `*` = raw stem prefix, trailing `.` = package prefix, otherwise `.` / `$` / exact boundary).
+   */
+  function matchesPackagePrefix(fqName, rawPrefix) {
+    var rule = String(rawPrefix == null ? "" : rawPrefix).trim();
+    if (!rule) return false;
+    if (rule.charAt(rule.length - 1) === "*") {
+      var stem = rule.slice(0, -1);
+      return !stem || fqName.indexOf(stem) === 0;
+    }
+    if (rule.charAt(rule.length - 1) === ".") {
+      return fqName.indexOf(rule) === 0;
+    }
+    if (fqName === rule) return true;
+    if (fqName.indexOf(rule) !== 0) return false;
+    var next = fqName.charAt(rule.length);
+    return next === "." || next === "$";
+  }
+
+  function matchesAnyPackagePrefix(fqName, prefixes) {
+    if (!fqName || !Array.isArray(prefixes) || !prefixes.length) return false;
+    for (var i = 0; i < prefixes.length; i++) {
+      if (matchesPackagePrefix(fqName, prefixes[i])) return true;
+    }
+    return false;
+  }
+
+  function resolveStackTraceHighlightConfig(meta) {
+    var trCfg = meta && meta.testReportConfig;
+    var st = trCfg && trCfg.stackTraceHighlight;
+    var inc = st && Array.isArray(st.include) ? st.include : DEFAULT_TRACE_HIGHLIGHT_INCLUDE;
+    var exc = st && Array.isArray(st.exclude) ? st.exclude : DEFAULT_TRACE_HIGHLIGHT_EXCLUDE;
+    return { include: inc, exclude: exc };
+  }
+
+  function shouldHighlightStackFrame(line, highlightCfg) {
+    var fqName = extractStackFrameName(line);
+    if (!fqName) return false;
+    var inc = highlightCfg && Array.isArray(highlightCfg.include) ? highlightCfg.include : DEFAULT_TRACE_HIGHLIGHT_INCLUDE;
+    var exc = highlightCfg && Array.isArray(highlightCfg.exclude) ? highlightCfg.exclude : DEFAULT_TRACE_HIGHLIGHT_EXCLUDE;
+    if (inc.length && !matchesAnyPackagePrefix(fqName, inc)) return false;
+    if (exc.length && matchesAnyPackagePrefix(fqName, exc)) return false;
+    return true;
+  }
+
+  /**
+   * Escapes a Java stack trace and highlights frames matching the configured
+   * include-then-exclude package/class prefix rules while leaving excluded frames
+   * visually secondary.
    *
    * @param {string} traceStr Raw trace string.
+   * @param {{ include: Array<string>, exclude: Array<string> }} [highlightCfg] Resolved highlight rules.
    * @returns {string} HTML string safe for insertion inside `<pre>`.
    */
-  function formatStackTraceHtml(traceStr) {
+  function formatStackTraceHtml(traceStr, highlightCfg) {
+    var cfg = highlightCfg || {
+      include: DEFAULT_TRACE_HIGHLIGHT_INCLUDE,
+      exclude: DEFAULT_TRACE_HIGHLIGHT_EXCLUDE
+    };
     var lines = String(traceStr || "").replace(/\r\n/g, "\n").split("\n");
     return lines.map(function (line) {
       var escaped = esc(line);
-      if (STACK_FRAME_RE.test(line) && !FRAMEWORK_FRAME_RE.test(line)) {
+      if (shouldHighlightStackFrame(line, cfg)) {
         return '<span class="trace-frame-focus">' + escaped + "</span>";
       }
       return escaped;
@@ -260,6 +335,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     var raw = window.XLT_ERRORS || {};
     var meta = window.XLT_META || {};
+    var traceHighlightCfg = resolveStackTraceHighlightConfig(meta);
     var incidents = Array.isArray(raw) ? raw : (raw.incidents || []);
     var summary = raw.summary || {};
     var reqCharts = raw.requestErrorCharts || [];
@@ -728,7 +804,7 @@
                   '<div class="incident-main-col">' +
                     detailChartHtml +
                     '<div id="trace-wrap-' + n + '" class="incident-trace-wrap" data-trace-wrap>' +
-                      '<pre id="trace-pre-' + n + '" class="incident-trace-pre">' + formatStackTraceHtml(traceText) + "</pre>" +
+                      '<pre id="trace-pre-' + n + '" class="incident-trace-pre">' + formatStackTraceHtml(traceText, traceHighlightCfg) + "</pre>" +
                     "</div>" +
                   "</div>" +
                   dumpsPanelHtml +

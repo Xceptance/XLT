@@ -22,7 +22,9 @@ import java.net.URI;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -239,6 +241,19 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_LABELING_RULES_PREFIX = PROP_PREFIX + "labelingRules.";
 
+    /**
+     * Default stack-trace frame highlight include prefixes (empty = all stack frames are candidates).
+     */
+    public static final List<String> DEFAULT_STACKTRACES_HIGHLIGHT_INCLUDE = Collections.emptyList();
+
+    /**
+     * Default stack-trace frame highlight exclude prefixes (JDK, JUnit, HtmlUnit, and XLT internals).
+     */
+    public static final List<String> DEFAULT_STACKTRACES_HIGHLIGHT_EXCLUDE = List.of("org.junit", "java", "javax", "jdk", "sun", "com.sun",
+                                                                                     "org.htmlunit",
+                                                                                     "com.xceptance.xlt.api.actions.Abstract*",
+                                                                                     "com.xceptance.xlt.engine");
+
     // Special settings for profiling and debugging
     private static final String PROP_PARSER_THREAD_COUNT = PROP_PREFIX + "parser.threads";
 
@@ -420,6 +435,10 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     private final int stackTracesLimit;
 
+    private final List<String> stackTraceHighlightInclude;
+
+    private final List<String> stackTraceHighlightExclude;
+
     private final int maxExportedTraces;
 
     private final int maxFramesPerTrace;
@@ -589,6 +608,10 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         directoryReplacementChance = getDoubleProperty(XltPropertyNames.ReportGenerator.Errors.DIRECTORY_REPLACEMENT_CHANCE, 0.1);
 
         stackTracesLimit = getIntProperty(XltPropertyNames.ReportGenerator.Errors.STACKTRACES_LIMIT, 500);
+        stackTraceHighlightInclude = readPackagePrefixList(XltPropertyNames.ReportGenerator.Errors.STACKTRACES_HIGHLIGHT_INCLUDE,
+                                                           DEFAULT_STACKTRACES_HIGHLIGHT_INCLUDE);
+        stackTraceHighlightExclude = readPackagePrefixList(XltPropertyNames.ReportGenerator.Errors.STACKTRACES_HIGHLIGHT_EXCLUDE,
+                                                           DEFAULT_STACKTRACES_HIGHLIGHT_EXCLUDE);
 
         // ai-data settings
         maxExportedTraces = getIntProperty(XltPropertyNames.ReportGenerator.AiData.MAX_EXPORTED_TRACES, 10);
@@ -1300,6 +1323,28 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     }
 
     /**
+     * Package/class prefixes of stack trace frames to highlight in the error report. When non-empty, only matching
+     * frames are considered for highlighting before applying {@link #getStackTraceHighlightExclude()}.
+     *
+     * @return immutable list of include prefixes (empty means all frames are candidates)
+     */
+    public List<String> getStackTraceHighlightInclude()
+    {
+        return stackTraceHighlightInclude;
+    }
+
+    /**
+     * Package/class prefixes of stack trace frames not to highlight in the error report, applied after
+     * {@link #getStackTraceHighlightInclude()}.
+     *
+     * @return immutable list of exclude prefixes
+     */
+    public List<String> getStackTraceHighlightExclude()
+    {
+        return stackTraceHighlightExclude;
+    }
+
+    /**
      * @return the maximum number of error groups to include stack traces for in the AI data export
      */
     public int getAiDataMaxExportedTraces()
@@ -1603,6 +1648,42 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         {
             throw new XltException("Failed to parse runtime percentiles: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Reads a comma-, semicolon-, or whitespace-separated list of Java package/class prefixes for stack trace
+     * highlighting, returning {@code defaultValue} when the property is unset and an empty list when explicitly cleared.
+     *
+     * @param propertyName
+     *            the configuration property key
+     * @param defaultValue
+     *            the fallback list used when the property is not defined
+     * @return deduplicated immutable prefix list preserving configured order
+     */
+    private List<String> readPackagePrefixList(final String propertyName, final List<String> defaultValue)
+    {
+        final String rawValue = getStringProperty(propertyName, null);
+        if (rawValue == null)
+        {
+            return defaultValue;
+        }
+
+        final String trimmed = rawValue.trim();
+        if (trimmed.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+
+        final Set<String> entries = new LinkedHashSet<>();
+        for (final String token : trimmed.split("[,;\\s]+"))
+        {
+            final String clean = token.trim();
+            if (!clean.isEmpty())
+            {
+                entries.add(clean);
+            }
+        }
+        return List.copyOf(entries);
     }
 
     /**
