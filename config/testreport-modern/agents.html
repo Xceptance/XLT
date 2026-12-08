@@ -241,8 +241,8 @@
         if (streamSec) streamSec.hidden = true;
         if (kpiGrid) {
           kpiGrid.innerHTML =
-            '<article class="kpi-card"><span class="kpi-label">Agent Load Fleet</span><div class="kpi-val" style="color:var(--text-muted);">0 <span style="font-size:14px;font-weight:600;">nodes</span></div><div class="kpi-sub">No agent resource usage data</div></article>' +
-            '<article class="kpi-card"><span class="kpi-label">Fleet Mean CPU</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No CPU telemetry</div></article>' +
+            '<article class="kpi-card"><span class="kpi-label">Agents</span><div class="kpi-val" style="color:var(--text-muted);">0 <span style="font-size:14px;font-weight:600;">nodes</span></div><div class="kpi-sub">No agent resource usage data</div></article>' +
+            '<article class="kpi-card"><span class="kpi-label">Agents Mean CPU</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No CPU telemetry</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Minor GC Overhead</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No GC telemetry</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Full GC Pauses</span><div class="kpi-val" style="color:var(--text-muted);">0</div><div class="kpi-sub">No agent nodes</div></article>';
         }
@@ -260,12 +260,12 @@
 
         kpiGrid.innerHTML =
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Agent Load Fleet</span>' +
+            '<span class="kpi-label">Agents</span>' +
             '<div class="kpi-val">' + fmtInt(nonAgg.length) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">node' + (nonAgg.length === 1 ? '' : 's') + '</span></div>' +
             '<div class="kpi-sub">Completed workload: <strong>' + fmtInt(totalTxSum) + ' tx</strong></div>' +
           '</article>' +
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Fleet Mean CPU</span>' +
+            '<span class="kpi-label">Agents Mean CPU</span>' +
             '<div class="kpi-val">' + fmtDec(totals.totalCpuMean || 0, 1) + '%</div>' +
             '<div class="kpi-sub">Agent Process: <strong>' + fmtDec(totals.agentCpuMean || 0, 1) + '%</strong> • Peak Node: <strong>' + fmtDec(maxNodeCpu, 1) + '%</strong></div>' +
           '</article>' +
