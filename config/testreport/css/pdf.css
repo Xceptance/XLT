@@ -459,6 +459,7 @@ td.no-data, p.no-data {
 .chart img {
     max-width: 98%;
     max-height: 300px;
+    width: auto;
     height: auto;
 }
 

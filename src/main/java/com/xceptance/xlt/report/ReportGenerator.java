@@ -738,7 +738,7 @@ public class ReportGenerator
                 }
 
                 final File scorecardXmlFile = scorecardPresent ? new File(outputDir, XltConstants.SCORECARD_REPORT_XML_FILENAME) : null;
-                modernGenerator.generateReportBundles(inputXmlFile, outputDir, scorecardXmlFile);
+                modernGenerator.generateReportBundles(inputXmlFile, outputDir, scorecardXmlFile, config.isPdfReportEnabled());
             }
             finally
             {
@@ -825,6 +825,7 @@ public class ReportGenerator
         XltLogger.reportLogger.info(Console.startSection("Creating PDF Report..."));
 
         final File styleSheetFile = new File(new File(config.getConfigDirectory(), XltConstants.LOAD_REPORT_XSL_PATH), "pdf.xsl");
+        final File pdfCssFile = new File(new File(config.getConfigDirectory(), XltConstants.REPORT_RESOURCES_PATH), "css/pdf.css");
         final File outputPdfFile = new File(outputDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
 
         final Map<String, Object> parameters = new HashMap<String, Object>();
@@ -846,7 +847,7 @@ public class ReportGenerator
         final long start = TimerUtils.get().getStartTime();
         try
         {
-            PdfReportGenerator.generatePdfReport(inputXmlFile, outputDir, styleSheetFile, outputPdfFile, parameters);
+            PdfReportGenerator.generatePdfReport(inputXmlFile, outputDir, styleSheetFile, pdfCssFile, outputPdfFile, parameters);
         }
         finally
         {
@@ -1012,7 +1013,7 @@ public class ReportGenerator
             try
             {
                 final File modernResourcesDir = new File(config.getConfigDirectory(), XltConstants.MODERN_REPORT_RESOURCES_PATH);
-                new ModernReportGenerator().updateScorecardBundles(inputXmlFile, outputDir, modernResourcesDir);
+                new ModernReportGenerator().updateScorecardBundles(inputXmlFile, outputDir, modernResourcesDir, config.isPdfReportEnabled());
             }
             finally
             {

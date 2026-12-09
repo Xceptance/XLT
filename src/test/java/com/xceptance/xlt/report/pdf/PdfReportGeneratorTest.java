@@ -22,18 +22,23 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 
 import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
 import com.xceptance.xlt.report.ReportGeneratorConfigurationTestBase;
+import com.xceptance.xlt.report.modern.ModernReportGenerator;
 
 /**
  * Tests the {@link PdfReportGenerator} and its configuration.
@@ -306,5 +311,157 @@ public class PdfReportGeneratorTest extends ReportGeneratorConfigurationTestBase
         // Reload configuration and verify that property is picked up
         final ReportGeneratorConfiguration loadedConfig = readReportGeneratorProperties();
         Assert.assertTrue("PDF report should be enabled when configured in properties", loadedConfig.isPdfReportEnabled());
+    }
+
+    /**
+     * Verifies that PDF generation succeeds and applies {@code pdf.css} via fallback resolution relative to
+     * {@code styleSheetFile} even when {@code outputDir/css/pdf.css} does not exist (as in modern UI mode), and handles
+     * 2x HiDPI WebP chart images.
+     */
+    @Test
+    public void testGeneratePdfReportWithoutOutputDirCssUsesFallbackCss() throws Exception
+    {
+        final File targetDir = tempFolder.newFolder("report-output-modern-no-css");
+
+        // Provide a 2x HiDPI (1800x800) WebP chart to mirror modern chart output
+        final File txChartDir = new File(targetDir, "charts/transactions");
+        Assert.assertTrue(txChartDir.mkdirs());
+        final BufferedImage img = new BufferedImage(1800, 800, BufferedImage.TYPE_INT_RGB);
+        final Graphics2D g = img.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, 1800, 800);
+        g.setColor(Color.BLUE);
+        g.drawString("Transactions HiDPI Chart", 80, 80);
+        g.dispose();
+        ImageIO.write(img, "webp", new File(txChartDir, "All Transactions.webp"));
+
+        final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+        final Map<String, Object> parameters = new HashMap<>();
+        parameters.put("productName", "XLT");
+        parameters.put("productVersion", "10.0.0");
+        parameters.put("productUrl", "https://www.xceptance.com");
+        parameters.put("scorecardPresent", Boolean.FALSE);
+        parameters.put("pdfReportPresent", Boolean.TRUE);
+
+        PdfReportGenerator.generatePdfReport(sampleXmlFile, targetDir, styleSheetFile, outputPdfFile, parameters);
+
+        Assert.assertTrue("Output PDF file should exist", outputPdfFile.exists());
+        Assert.assertTrue("Output PDF file size should be > 0", outputPdfFile.length() > 0);
+        Assert.assertFalse("Fallback resolution should not copy css/pdf.css into outputDir",
+                           new File(targetDir, "css/pdf.css").exists());
+
+        try (final PDDocument doc = PDDocument.load(outputPdfFile))
+        {
+            Assert.assertTrue("Generated PDF should have at least one page", doc.getNumberOfPages() > 0);
+            final PDRectangle mediaBox = doc.getPage(0).getMediaBox();
+            Assert.assertTrue("Fallback pdf.css @page A4 landscape should yield width > height",
+                              mediaBox.getWidth() > mediaBox.getHeight());
+        }
+    }
+
+    /**
+     * Verifies that an explicit external {@code pdf.css} file (including paths containing spaces) is applied even when
+     * {@code outputDir/css/pdf.css} is absent.
+     */
+    @Test
+    public void testGeneratePdfReportWithExplicitExternalPdfCss() throws Exception
+    {
+        final File targetDir = tempFolder.newFolder("report-output-external-css");
+        final File externalInstallDir = tempFolder.newFolder("custom xlt install dir");
+        final File externalCssFile = new File(externalInstallDir, "pdf.css");
+        Files.writeString(externalCssFile.toPath(), "@page { size: A4 portrait; margin: 10mm; }\nbody { font-size: 9pt; }\n",
+                          StandardCharsets.UTF_8);
+
+        final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+        final Map<String, Object> parameters = new HashMap<>();
+        parameters.put("productName", "XLT");
+        parameters.put("productVersion", "10.0.0");
+        parameters.put("productUrl", "https://www.xceptance.com");
+        parameters.put("scorecardPresent", Boolean.FALSE);
+        parameters.put("pdfReportPresent", Boolean.TRUE);
+
+        PdfReportGenerator.generatePdfReport(sampleXmlFile, targetDir, styleSheetFile, externalCssFile, outputPdfFile, parameters);
+
+        Assert.assertTrue("Output PDF file should exist", outputPdfFile.exists());
+        try (final PDDocument doc = PDDocument.load(outputPdfFile))
+        {
+            Assert.assertTrue("Generated PDF should have at least one page", doc.getNumberOfPages() > 0);
+            final PDRectangle mediaBox = doc.getPage(0).getMediaBox();
+            Assert.assertTrue("Explicit external pdf.css @page A4 portrait should yield height > width",
+                              mediaBox.getHeight() > mediaBox.getWidth());
+        }
+    }
+
+    /**
+     * Verifies {@code pdfReportGenerated} propagation in {@link ModernReportGenerator} when PDF generation is expected,
+     * when {@code load-report.pdf} already exists on disk, and across {@code updateScorecardBundles}.
+     */
+    @Test
+    public void testModernReportGeneratorPdfFlagAndScorecardPreservation() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("modern-pdf-meta");
+        final File xmlFile = new File(reportDir, "testreport.xml");
+        final String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>PDF Flag Test</projectName>
+              </configuration>
+              <general>
+                <startTime>2026-09-24 08:26:38 CEST</startTime>
+                <endTime>2026-09-24 09:41:38 CEST</endTime>
+                <duration>4500</duration>
+              </general>
+              <summary/>
+              <transactions/>
+              <actions/>
+              <requests/>
+              <errors/>
+              <events/>
+              <agents/>
+            </testreport>
+            """;
+        Files.writeString(xmlFile.toPath(), xml, StandardCharsets.UTF_8);
+
+        final ModernReportGenerator generator = new ModernReportGenerator();
+        final ObjectMapper mapper = new ObjectMapper();
+
+        // 1. Neither expected nor present on disk -> false
+        generator.generateReportBundles(xmlFile, reportDir, null);
+        Assert.assertEquals(Boolean.FALSE, readJsGlobalMap(new File(reportDir, "js/report-meta.js"), mapper).get("pdfReportGenerated"));
+
+        // 2. Expected via pdf.enabled / -pdf before PDF file exists -> true
+        generator.generateReportBundles(xmlFile, reportDir, null, true);
+        Assert.assertEquals(Boolean.TRUE, readJsGlobalMap(new File(reportDir, "js/report-meta.js"), mapper).get("pdfReportGenerated"));
+
+        // 3. Present on disk during standalone regeneration (3-arg overload) -> true
+        Files.writeString(new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).toPath(), "%PDF-1.4\n", StandardCharsets.UTF_8);
+        generator.generateReportBundles(xmlFile, reportDir, null);
+        Assert.assertEquals(Boolean.TRUE, readJsGlobalMap(new File(reportDir, "js/report-meta.js"), mapper).get("pdfReportGenerated"));
+
+        // 4. Scorecard update preserves pdfReportGenerated == true
+        final File scorecardXml = new File(reportDir, "scorecard.xml");
+        Files.writeString(scorecardXml.toPath(), """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <scorecard>
+              <outcome testFailed="false" points="10" totalPoints="10" pointsPercentage="100">
+                <rating>A</rating>
+              </outcome>
+            </scorecard>
+            """, StandardCharsets.UTF_8);
+        generator.updateScorecardBundles(scorecardXml, reportDir, null, true);
+        Assert.assertEquals(Boolean.TRUE, readJsGlobalMap(new File(reportDir, "js/report-meta.js"), mapper).get("pdfReportGenerated"));
+    }
+
+    private static Map<?, ?> readJsGlobalMap(final File jsFile, final ObjectMapper mapper) throws Exception
+    {
+        final String content = Files.readString(jsFile.toPath(), StandardCharsets.UTF_8);
+        final int eqIdx = content.indexOf('=');
+        String json = content.substring(eqIdx + 1).trim();
+        if (json.endsWith(";"))
+        {
+            json = json.substring(0, json.length() - 1);
+        }
+        return mapper.readValue(json, Map.class);
     }
 }

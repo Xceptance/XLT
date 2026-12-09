@@ -23,7 +23,7 @@
  *   1. Populates project badge, subtitle execution window, `<title>`, and report footer
  *      from `window.XLT_META`.
  *   2. Hydrates header navigation count badges (`#nav-errors-pill`, `#nav-agents-pill`,
- *      `#nav-scorecard-item`, `#nav-scorecard-pill`, `#nav-ai-data-item`, `[data-nav-count]`)
+ *      `#nav-scorecard-item`, `#nav-scorecard-pill`, `#nav-ai-data-item`, `#nav-pdf-report-item`, `[data-nav-count]`)
  *      and dims links whose metric count is zero (`is-empty`).
  *   3. Wires accessible split/dropdown navigation menus (`.nav-item[data-has-menu]`) supporting
  *      pointer hover, click-to-pin, viewport-edge clamping, outside-click dismissal, focus-out
@@ -31,7 +31,8 @@
  *
  * Consumes:
  * - `window.XLT_META` (`projectName`, `loadTestName`, `productName`, `productVersion`, `productUrl`,
- *   `startTime`, `endTime`, `durationDisplay`, `counts`, `scorecard`, `aiDataGenerated`)
+ *   `startTime`, `endTime`, `durationDisplay`, `counts`, `scorecard`, `aiDataGenerated`,
+ *   `pdfReportGenerated`)
  * - `window.XLT_UI` (`fmtInt`, `fmtCompact`)
  */
 (function () {
@@ -212,6 +213,11 @@
     var aiItem = document.getElementById("nav-ai-data-item");
     if (aiItem) {
       aiItem.hidden = meta.aiDataGenerated === false;
+    }
+
+    var pdfItem = document.getElementById("nav-pdf-report-item");
+    if (pdfItem) {
+      pdfItem.hidden = meta.pdfReportGenerated !== true;
     }
 
     // 4. Dropdown sub-link badges annotated with [data-nav-count]

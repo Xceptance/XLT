@@ -187,8 +187,9 @@ Classic XSLT templates in [`config/testreport/`](../../config/testreport), [`con
    - If `ui == classic`: executes existing XSLT 1.0 transformations.
    - If `ui == modern`:
      1. Calls `copyTemplateResources(modernResourcesDir, outputDir, scorecardPresent)` (omitting `scorecard.html` if `scorecard.xml` is absent).
-     2. Calls `generateReportBundles(outputDir)` to write `js/report-meta.js` and all `js/*-data.js` bundles.
+     2. Calls `generateReportBundles(outputDir)` to write `js/report-meta.js` and all `js/*-data.js` bundles (passing `pdfReportEnabled` so `pdfReportGenerated` is set even before `createPdfReport` writes `load-report.pdf`).
      3. Preserves non-HTML auxiliary transformations (notably `ai-data.md`).
+     4. PDF export (`-pdf` / `load-report.pdf`) stays UI-independent: [`PdfReportGenerator`](../../src/main/java/com/xceptance/xlt/report/pdf/PdfReportGenerator.java) resolves `config/testreport/css/pdf.css` directly from the XLT configuration directory without copying CSS into `outputDir`, and `nav.js` surfaces a `PDF Report ↗` link under `More ▾` when `pdfReportGenerated` is `true`.
    - [`ReportGenerator.updateScorecard()`](../../src/main/java/com/xceptance/xlt/report/ReportGenerator.java#L864) delegates to `ModernReportGenerator.updateScorecardBundles(...)` when `ui == modern` or `js/report-meta.js` is already present.
 
 ### B. Standalone UI Regeneration (`bin/update_report_ui.sh` / `.cmd`)
@@ -249,6 +250,7 @@ window.XLT_META = {
   durationDisplay: "01:00:02",
   chartsGenerated: true,
   aiDataGenerated: true,
+  pdfReportGenerated: false,
   linkToResultBrowser: true,
   counts: {
     transactions: 29,
