@@ -172,7 +172,7 @@ public abstract class AbstractReader<T>
         System.out.printf("Data records read: %,d (%,d ms) - (%d lines/s)\n",
                           getLineCount(),
                           duration,
-                          Math.floor((double)getLineCount() / (double)durationInSeconds));
+                          (long) Math.floor((double) getLineCount() / (double) durationInSeconds));
     }
 
     /**
