@@ -62,6 +62,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.xlt.common.XltConstants;
+import com.xceptance.xlt.report.pdf.PdfReportGenerator;
 
 /**
  * Generates modern client-rendered report data bundles ({@code js/report-meta.js} and per-page {@code js/*-data.js})
@@ -176,6 +177,27 @@ public class ModernReportGenerator
      *             if XML parsing or JS bundle serialization fails
      */
     public void generateReportBundles(final File testReportXmlFile, final File reportDir, final File scorecardXmlFile) throws Exception
+    {
+        generateReportBundles(testReportXmlFile, reportDir, scorecardXmlFile, false);
+    }
+
+    /**
+     * Generates {@code js/report-meta.js} and all per-page {@code js/*-data.js} bundles from {@code testReportXmlFile}
+     * and optional {@code scorecardXmlFile} into {@code <reportDir>/js/}.
+     *
+     * @param testReportXmlFile
+     *            the {@code testreport.xml} file to read
+     * @param reportDir
+     *            the target report output directory
+     * @param scorecardXmlFile
+     *            optional {@code scorecard.xml} file (may be {@code null} or non-existent)
+     * @param pdfReportExpected
+     *            whether a PDF report is enabled/expected to be generated alongside the HTML report
+     * @throws Exception
+     *             if XML parsing or JS bundle serialization fails
+     */
+    public void generateReportBundles(final File testReportXmlFile, final File reportDir, final File scorecardXmlFile,
+                                      final boolean pdfReportExpected) throws Exception
     {
         if (testReportXmlFile == null || !testReportXmlFile.isFile())
         {
@@ -307,9 +329,11 @@ public class ModernReportGenerator
         final List<Map<String, Object>> colorizationGroups = (List<Map<String, Object>>) testReportConfig.get("requestTableColorization");
         final boolean hasColorizationConfig = colorizationGroups != null && !colorizationGroups.isEmpty();
 
-        // Charts & AI data flags
+        // Charts, AI data & PDF flags
         final boolean chartsGenerated = hasGeneratedCharts(reportDir);
         final boolean aiDataGenerated = new File(reportDir, "ai-data.md").isFile();
+        final boolean pdfReportGenerated = pdfReportExpected
+                                           || new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).isFile();
         final String resultsPathPrefix = childText(errorsRootEl, "resultsPathPrefix", "").trim();
         final boolean linkToResultBrowser = StringUtils.isNotBlank(resultsPathPrefix);
 
@@ -454,6 +478,7 @@ public class ModernReportGenerator
         metaBundle.put("durationDisplay", durationDisplay);
         metaBundle.put("chartsGenerated", Boolean.valueOf(chartsGenerated));
         metaBundle.put("aiDataGenerated", Boolean.valueOf(aiDataGenerated));
+        metaBundle.put("pdfReportGenerated", Boolean.valueOf(pdfReportGenerated));
         metaBundle.put("linkToResultBrowser", Boolean.valueOf(linkToResultBrowser));
         metaBundle.put("counts", counts);
         metaBundle.put("scorecard", scorecardSummary);
@@ -505,6 +530,28 @@ public class ModernReportGenerator
      */
     public void updateScorecardBundles(final File scorecardXmlFile, final File reportDir, final File templateDir) throws Exception
     {
+        updateScorecardBundles(scorecardXmlFile, reportDir, templateDir, false);
+    }
+
+    /**
+     * Updates {@code js/scorecard-data.js}, {@code js/report-meta.js}, {@code js/overview-data.js}, and
+     * {@code scorecard.html} for an existing modern report directory. If modern JS bundles do not exist yet (e.g., old
+     * report directory configured for modern UI), copies templates and generates all modern bundles.
+     *
+     * @param scorecardXmlFile
+     *            the evaluated {@code scorecard.xml} file
+     * @param reportDir
+     *            the report directory
+     * @param templateDir
+     *            optional {@code config/testreport-modern} template directory
+     * @param pdfReportExpected
+     *            whether a PDF report is enabled/expected when regenerating full bundles
+     * @throws Exception
+     *             if parsing or writing fails
+     */
+    public void updateScorecardBundles(final File scorecardXmlFile, final File reportDir, final File templateDir,
+                                       final boolean pdfReportExpected) throws Exception
+    {
         if (scorecardXmlFile == null || !scorecardXmlFile.isFile())
         {
             throw new FileNotFoundException("Scorecard XML file does not exist: " + scorecardXmlFile);
@@ -520,7 +567,8 @@ public class ModernReportGenerator
             {
                 copyTemplateResources(templateDir, reportDir, true);
             }
-            generateReportBundles(new File(reportDir, XltConstants.LOAD_REPORT_XML_FILENAME), reportDir, scorecardXmlFile);
+            generateReportBundles(new File(reportDir, XltConstants.LOAD_REPORT_XML_FILENAME), reportDir, scorecardXmlFile,
+                                  pdfReportExpected);
             return;
         }
 
