@@ -1,0 +1,160 @@
+{
+  "comment": "Official deterministic scorecard configuration for XLT report regression testing",
+  "version": 2,
+  "selectors": [
+    {
+      "id": "homepageP95",
+      "expression": "max(//requests/request[contains(labels, 'homepage')]/percentiles/p95)",
+      "comment": "Max P95 runtime across homepage-labeled requests"
+    },
+    {
+      "id": "checkoutP95",
+      "expression": "max(//requests/request[contains(labels, 'checkout')]/percentiles/p95)",
+      "comment": "Max P95 runtime across checkout-labeled requests"
+    },
+    {
+      "id": "transactionErrorPct",
+      "expression": "/testreport/summary/transactions/errorPercentage",
+      "comment": "Overall transaction error percentage"
+    },
+    {
+      "id": "agentMaxCpu",
+      "expression": "max(//agents/agent/totalCpuUsage/max)",
+      "comment": "Maximum total CPU usage across all agents"
+    }
+  ],
+  "rules": [
+    {
+      "id": "homepageLatencyOk",
+      "name": "Homepage P95 Latency",
+      "description": "Homepage requests should stay under 600 ms at P95",
+      "failsTest": false,
+      "enabled": true,
+      "checks": [
+        {
+          "selectorId": "homepageP95",
+          "condition": "<= 600"
+        }
+      ],
+      "messages": {
+        "success": "Homepage P95 is within 600 ms target",
+        "fail": "Homepage P95 exceeded 600 ms target"
+      },
+      "points": 30
+    },
+    {
+      "id": "checkoutLatencyOk",
+      "name": "Checkout P95 Latency",
+      "description": "Checkout requests must stay under 1500 ms at P95",
+      "failsTest": true,
+      "enabled": true,
+      "checks": [
+        {
+          "selectorId": "checkoutP95",
+          "condition": "<= 1500"
+        }
+      ],
+      "messages": {
+        "success": "Checkout P95 is within 1500 ms SLA",
+        "fail": "Checkout P95 breached 1500 ms SLA"
+      },
+      "points": 35
+    },
+    {
+      "id": "transactionErrorRateOk",
+      "name": "Transaction Error Rate",
+      "description": "Overall transaction error rate must stay below 4%",
+      "failsTest": true,
+      "enabled": true,
+      "checks": [
+        {
+          "selectorId": "transactionErrorPct",
+          "condition": "< 4.0"
+        }
+      ],
+      "messages": {
+        "success": "Transaction error rate is below 4%",
+        "fail": "Transaction error rate reached or exceeded 4%"
+      },
+      "points": 25
+    },
+    {
+      "id": "agentCpuHealthy",
+      "name": "Agent CPU Headroom",
+      "description": "Agent peak total CPU should stay below 85%",
+      "failsTest": false,
+      "enabled": true,
+      "checks": [
+        {
+          "selectorId": "agentMaxCpu",
+          "condition": "< 85"
+        }
+      ],
+      "messages": {
+        "success": "All load agents operated with healthy CPU headroom",
+        "fail": "Load agent CPU approached saturation"
+      },
+      "points": 10
+    }
+  ],
+  "groups": [
+    {
+      "id": "latency",
+      "name": "Response Times",
+      "description": "Key user-journey latency SLAs",
+      "enabled": true,
+      "failsTest": false,
+      "mode": "allPassed",
+      "rules": [
+        "homepageLatencyOk",
+        "checkoutLatencyOk"
+      ],
+      "messages": {
+        "success": "Latency SLAs met",
+        "fail": "One or more latency SLAs breached"
+      }
+    },
+    {
+      "id": "reliability",
+      "name": "Reliability & Agents",
+      "description": "Error budget and load generator health",
+      "enabled": true,
+      "failsTest": false,
+      "mode": "allPassed",
+      "rules": [
+        "transactionErrorRateOk",
+        "agentCpuHealthy"
+      ],
+      "messages": {
+        "success": "Error rate and agent health within thresholds",
+        "fail": "Reliability or agent health check failed"
+      }
+    }
+  ],
+  "ratings": [
+    {
+      "id": "poor",
+      "name": "Poor",
+      "enabled": true,
+      "description": "Significant SLA breach or instability",
+      "value": 50.0,
+      "failsTest": false
+    },
+    {
+      "id": "ok",
+      "name": "Acceptable",
+      "enabled": true,
+      "description": "Acceptable performance with minor warnings",
+      "value": 80.0,
+      "failsTest": false
+    },
+    {
+      "id": "success",
+      "name": "Excellent",
+      "enabled": true,
+      "description": "All SLAs and reliability targets met",
+      "value": 100.0,
+      "failsTest": false
+    }
+  ]
+}

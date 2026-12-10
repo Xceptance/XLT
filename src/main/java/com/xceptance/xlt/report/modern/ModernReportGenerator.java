@@ -398,8 +398,8 @@ public class ModernReportGenerator
         // 9. Errors
         final Map<String, Object> errorsBundle = buildErrorsBundle(errorsRootEl, summaryEl);
 
-        // 10. External Data
-        final Map<String, Object> externalBundle = buildExternalBundle(firstChildElement(root, "external"));
+        // 10. External Data (direct <genericReport> children of <testreport>, plus optional <external> wrapper)
+        final Map<String, Object> externalBundle = buildExternalBundle(root);
 
         // 11. Load Profile & Configuration Bundle
         final LoadProfileParsed loadProfileParsed = parseLoadProfile(firstChildElement(configEl, "loadProfile"));
@@ -1651,13 +1651,21 @@ public class ModernReportGenerator
         return out;
     }
 
-    private Map<String, Object> buildExternalBundle(final Element externalEl)
+    private Map<String, Object> buildExternalBundle(final Element root)
     {
         final List<Map<String, Object>> sections = new ArrayList<>();
-        if (externalEl != null)
+        final List<Element> genericReports = new ArrayList<>();
+        if (root != null)
         {
-            for (final Element grEl : childElements(externalEl, "genericReport"))
+            genericReports.addAll(childElements(root, "genericReport"));
+            final Element externalEl = firstChildElement(root, "external");
+            if (externalEl != null)
             {
+                genericReports.addAll(childElements(externalEl, "genericReport"));
+            }
+        }
+        for (final Element grEl : genericReports)
+        {
                 final Map<String, Object> sec = new LinkedHashMap<>(4);
                 sec.put("headline", childText(grEl, "headline", ""));
                 sec.put("description", childText(grEl, "description", ""));
@@ -1736,7 +1744,6 @@ public class ModernReportGenerator
                 }
                 sec.put("charts", charts);
                 sections.add(sec);
-            }
         }
         final Map<String, Object> out = new LinkedHashMap<>(1);
         out.put("sections", sections);

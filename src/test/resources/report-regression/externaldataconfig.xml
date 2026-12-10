@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<config>
+    <files>
+        <file source="external/server-metrics.csv" encoding="UTF-8"
+            parserClass="com.xceptance.xlt.api.report.external.SimpleCsvParser">
+            <headline>Backend Server Metrics</headline>
+            <description>Deterministic synthetic backend CPU, heap, and database latency samples for regression testing.</description>
+            <charts>
+                <chart title="App Server CPU &amp; Heap" yAxisTitle="CPU Usage [%]" yAxisTitle2="Heap Usage [%]">
+                    <seriesCollection>
+                        <series valueName="1" title="App CPU" axis="1" color="#2563EB" average="5" averageColor="#1D4ED8"/>
+                        <series valueName="2" title="App Heap" axis="2" color="#059669" average="5" averageColor="#047857"/>
+                    </seriesCollection>
+                </chart>
+                <chart title="Database Query Latency" yAxisTitle="Latency [ms]">
+                    <seriesCollection>
+                        <series valueName="3" title="DB P95 Latency" color="#DC2626" average="5" averageColor="#991B1B"/>
+                    </seriesCollection>
+                </chart>
+            </charts>
+            <tables>
+                <table title="Application Server Summary" type="minmaxavg">
+                    <rows>
+                        <row valueName="1" title="App CPU" unit="%"/>
+                        <row valueName="2" title="App Heap" unit="%"/>
+                        <row valueName="3" title="DB P95 Latency" unit="ms"/>
+                    </rows>
+                </table>
+            </tables>
+            <properties>
+                <property key="parser.dateFormat.pattern" value="yyyy-MM-dd HH:mm:ss"/>
+                <property key="parser.dateFormat.timeZone" value="UTC"/>
+                <property key="parser.csv.separator" value=","/>
+            </properties>
+        </file>
+
+        <file source="external/tier-summary.csv" encoding="UTF-8"
+            parserClass="com.xceptance.xlt.api.report.external.PlainDataTableCsvParser">
+            <headline>Application Tier Breakdown</headline>
+            <description>Pre-aggregated tier metrics rendered as plain tables.</description>
+            <tables>
+                <table title="Metrics by Tier" type="plain">
+                    <cols>
+                        <col valueName="0" title="Tier"/>
+                        <col valueName="1" title="Avg Time" unit="ms"/>
+                        <col valueName="2" title="Requests"/>
+                        <col valueName="3" title="Errors"/>
+                        <col valueName="4" title="Error Rate" unit="%"/>
+                    </cols>
+                </table>
+            </tables>
+            <properties>
+                <property key="parser.csv.separator" value=","/>
+            </properties>
+        </file>
+    </files>
+</config>

@@ -220,7 +220,7 @@ All data is written to `js/report-meta.js` (`window.XLT_META`) plus per-page scr
 | `js/errors-data.js` | `window.XLT_ERRORS` | `errors.html` (`errors-page.js`) | `<errors>` |
 | `js/events-data.js` | `window.XLT_EVENTS` | `events.html` (`events-page.js`) | `<events>` |
 | `js/network-data.js` | `window.XLT_NETWORK` | `network.html` (`network-page.js`) | `<summary>`, `<responseCodes>`, `<requestMethods>`, `<contentTypes>`, `<hosts>`, `<ips>` |
-| `js/external-data.js` | `window.XLT_EXTERNAL` | `external.html` (`external-page.js`) | `<external>` |
+| `js/external-data.js` | `window.XLT_EXTERNAL` | `external.html` (`external-page.js`) | `<genericReport>` (direct children of `<testreport>`, plus optional `<external>` wrapper) |
 | `js/config-data.js` | `window.XLT_CONFIG` | `configuration.html` (`config-page.js`) | `<configuration>`, `<loadProfile>`, `version`, `reportGeneratorConfiguration` |
 | `js/scorecard-data.js` | `window.XLT_SCORECARD` | `scorecard.html` (`scorecard-page.js`) | `scorecard.xml` (written only when Scorecard exists) |
 
@@ -358,3 +358,75 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 - **Single-Run Report**: `bin/create_report.sh <options> <resultsDir>` (override any property via `-Dcom.xceptance.xlt.reportgenerator.<key>=<value>`, e.g. `-Dcom.xceptance.xlt.reportgenerator.ui=classic`).
 - **Diff & Trend Reports**: `bin/create_diff_report.sh [-linkToReports yes|no] <run1> <run2>` and `bin/create_trend_report.sh [-linkToReports yes|no] <run1> <run2> <run3> ...`.
 - **Fast Modern UI Updater**: `bin/update_report_ui.sh [-linkToReports yes|no] <reportDir>` (and `.cmd` on Windows) refreshes templates and regenerates all `js/*.js` bundles from existing XML/JSON artifacts in place.
+
+---
+
+## 11. Official Regression Dataset & Automated Test Setup
+
+To test single-run, comparison (diff), and trend reporting across both **Modern** and **Classic** UIs without bloating the repository with large CSV/binary fixtures, XLT provides a deterministic, on-demand regression dataset generator paired with an automated end-to-end JUnit suite:
+
+- **Deterministic Generator**: [`ReportRegressionDatasetGenerator`](../../src/test/java/com/xceptance/xlt/report/regression/ReportRegressionDatasetGenerator.java) — serializes real XLT data records (`T`, `A`, `R`, `C`, `V`, `P`, `W`, `E`, `J`) via `CsvUtils.encode(record.toList())` along with Result Browser HTML error dumps, custom data logs, external CSVs, and configuration files.
+- **Static Config Templates**: [`src/test/resources/report-regression/`](../../src/test/resources/report-regression) — `scorecard-config.json`, `externaldataconfig.xml`, `jvmargs.cfg`, and `README.md` (~24 KB total in git).
+- **Automated Regression Suite**: [`ReportRegressionTest`](../../src/test/java/com/xceptance/xlt/report/regression/ReportRegressionTest.java) — 12 end-to-end JUnit tests exercising both Modern and Classic pipelines.
+
+### A. Canonical 3-Run Dataset (`ACME Demo Store`)
+
+Each run spans a deterministic 5-minute (300 s) window across 2 load agents (`ac0001_us-east_00`, `ac0002_eu-central_00`) on consecutive UTC days:
+
+| Run Directory | UTC Window | Latency & Throughput Profile | Errors & Forensics | Scorecard |
+| :--- | :--- | :--- | :--- | :--- |
+| `run-1-baseline` | `2026-06-01 10:00–10:05` | Healthy baseline across `TBrowse`, `TSearch`, `TOrder`; 1 slow request (`3,250 ms`) | 2 tx errors, 2 req failures, 2 Result Browser dumps, 8 events | **PASSED** |
+| `run-2-improved` | `2026-06-02 10:00–10:05` | ~20% faster browse/search, improved Web Vitals (`LCP`, `CLS`, `INP`, `FCP`, `TTFB`) | 1 tx error, 1 req failure, 1 Result Browser dump, 6 events | **PASSED** |
+| `run-3-regression` | `2026-06-03 10:00–10:05` | `TOrder`/`SubmitOrderApi` ~2.6× slower with extreme outliers (`6,600–9,200 ms`, `> 2.5× P99` for `autoSplitOutliers` & `slowest-requests.html`); `TBrowse` remains faster than baseline (drives both positive and negative Top Movers in Diff/Trend) | 7 tx errors across 3 distinct stack-trace signatures (mixing user & framework frames) + 7 clickable Result Browser dumps; 8 req failures (`404`/`500`/`503`); 16 events | **FAILED** |
+
+Additional covered features include labeling rules, request table colorization, Apdex thresholds, Load Profile (users, arrival rate, iterations, ramp-up), masked secrets (`secret.properties`), `jvmargs.cfg`, Markdown comments, rating, XTC metadata (`com.xceptance.xtc.*`), custom data logs (`custom_data_logs/order_ids.zip`), and External Data (`externaldataconfig.xml` + charts/tables).
+
+### B. Automated Coverage Matrix (`ReportRegressionTest`)
+
+Run the full regression suite via Maven:
+
+```bash
+mvn test -Dtest=ReportRegressionTest
+```
+
+| Test Area | Modern UI | Classic UI | Variants Verified |
+| :--- | :---: | :---: | :--- |
+| **Determinism** | ✓ | ✓ | Bit-for-bit identical `timers.csv` and summary counts across generations |
+| **Single-Run Reports** | ✓ | ✓ | Full charts + Scorecard (`PASSED` & `FAILED`) + PDF; Scorecard ON / PDF OFF; Scorecard OFF / PDF OFF; Scorecard OFF / PDF ON |
+| **Comparison (Diff) Reports** | ✓ | ✓ | Executed via `DiffReportGeneratorMain` (`run-1-baseline` vs `run-3-regression`) |
+| **Multi-Run Trend (`N = 3`)** | ✓ | ✓ | Executed via `TrendReportGeneratorMain` (`run-1` → `run-2` → `run-3`, V-shaped progression) |
+
+### C. Materializing Results for CLI & Browser Inspection
+
+To materialize the 3 result directories locally (e.g., into gitignored `results/regression/`) for manual or browser-based visual regression testing:
+
+```bash
+mvn test-compile
+java -cp target/test-classes:target/classes:lib/* \
+  com.xceptance.xlt.report.regression.ReportRegressionDatasetGenerator results/regression
+```
+
+Supported generator flags: `--no-scorecard`, `--no-external`, `--no-xtc`, `--no-gzip`.
+
+```bash
+# Modern reports (default)
+bin/create_report.sh -o reports/reg-run-1-modern results/regression/run-1-baseline
+bin/create_report.sh -o reports/reg-run-2-modern results/regression/run-2-improved
+bin/create_report.sh -pdf -o reports/reg-run-3-modern results/regression/run-3-regression
+bin/create_diff_report.sh -o reports/reg-diff-modern reports/reg-run-1-modern reports/reg-run-3-modern
+bin/create_trend_report.sh -o reports/reg-trend-modern \
+  reports/reg-run-1-modern reports/reg-run-2-modern reports/reg-run-3-modern
+
+# Classic reports
+bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic \
+  -o reports/reg-run-1-classic results/regression/run-1-baseline
+bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic \
+  -o reports/reg-run-2-classic results/regression/run-2-improved
+bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic -pdf \
+  -o reports/reg-run-3-classic results/regression/run-3-regression
+JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.diffreportgenerator.ui=classic" \
+  bin/create_diff_report.sh -o reports/reg-diff-classic reports/reg-run-1-classic reports/reg-run-3-classic
+JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.trendreportgenerator.ui=classic" \
+  bin/create_trend_report.sh -o reports/reg-trend-classic \
+  reports/reg-run-1-classic reports/reg-run-2-classic reports/reg-run-3-classic
+```
