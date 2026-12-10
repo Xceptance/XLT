@@ -375,9 +375,9 @@ Each run spans a deterministic 5-minute (300 s) window across 2 load agents (`ac
 
 | Run Directory | UTC Window | Latency & Throughput Profile | Errors & Forensics | Scorecard |
 | :--- | :--- | :--- | :--- | :--- |
-| `run-1-baseline` | `2026-06-01 10:00–10:05` | Healthy baseline across `TBrowse`, `TSearch`, `TOrder`; 1 slow request (`3,250 ms`) | 2 tx errors, 2 req failures, 2 Result Browser dumps, 8 events | **PASSED** |
-| `run-2-improved` | `2026-06-02 10:00–10:05` | ~20% faster browse/search, improved Web Vitals (`LCP`, `CLS`, `INP`, `FCP`, `TTFB`) | 1 tx error, 1 req failure, 1 Result Browser dump, 6 events | **PASSED** |
-| `run-3-regression` | `2026-06-03 10:00–10:05` | `TOrder`/`SubmitOrderApi` ~2.6× slower with extreme outliers (`6,600–9,200 ms`, `> 2.5× P99` for `autoSplitOutliers` & `slowest-requests.html`); `TBrowse` remains faster than baseline (drives both positive and negative Top Movers in Diff/Trend) | 7 tx errors across 3 distinct stack-trace signatures (mixing user & framework frames) + 7 clickable Result Browser dumps; 8 req failures (`404`/`500`/`503`); 16 events | **FAILED** |
+| `run-1-baseline` | `2026-06-01 10:00–10:05` | Healthy baseline (1,040 tx: `TBrowse`, `TSearch`, `TOrder`) with isolated split-axis outliers (`SearchCatalogApi` `6,400 ms`, `ProductDetailPage` `8,400 ms`, `SubmitOrderApi` `6,400 ms`) alongside dense linear charts (`HomePageHtml`, `CategoryPage`) | 8 tx errors (0.8%), 8 req failures, 8 Result Browser dumps | **PASSED** |
+| `run-2-improved` | `2026-06-02 10:00–10:05` | ~20% faster browse/search, improved Web Vitals (`LCP`, `CLS`, `INP`, `FCP`, `TTFB`), milder outliers (`1,650–3,400 ms`) | 4 tx errors (0.4%), 4 req failures, 4 Result Browser dumps | **PASSED** |
+| `run-3-regression` | `2026-06-03 10:00–10:05` | `TOrder`/`SubmitOrderApi` ~2.6× slower with extreme multi-tier split-axis outliers (`All Requests` split > `1,500 ms`, `SubmitOrderApi` `16,800 ms`, `SearchCatalogApi` `14,500 ms`, `ProductDetailPage` `8,400 ms`, `TSearch` split > `4,000 ms` -> `autoSplitOutliers` torn break & `slowest-requests.html`); `TBrowse` remains faster than baseline (drives both positive and negative Top Movers in Diff/Trend) | 45 tx errors (4.3%) across 3 distinct stack-trace signatures (mixing user & framework frames) + clickable Result Browser dumps; 46 req failures (`404`/`500`/`503`) | **FAILED** |
 
 Additional covered features include labeling rules, request table colorization, Apdex thresholds, Load Profile (users, arrival rate, iterations, ramp-up), masked secrets (`secret.properties`), `jvmargs.cfg`, Markdown comments, rating, XTC metadata (`com.xceptance.xtc.*`), custom data logs (`custom_data_logs/order_ids.zip`), and External Data (`externaldataconfig.xml` + charts/tables).
 
@@ -389,10 +389,12 @@ Run the full regression suite via Maven:
 mvn test -Dtest=ReportRegressionTest
 ```
 
+All generated raw results (`target/report-regression/results/`) and rendered full-chart HTML/PDF reports (`target/report-regression/reports/` — `modern-run-1..3`, `classic-run-1..3`, `{modern,classic}-no-scorecard-{no,with}-pdf`, `modern-{no-rating-no-comment,comment-only,rating-only}`, `diff-modern`, `diff-classic`, `trend-modern`, and `trend-classic`) are persisted under **`target/report-regression/`** by default for direct browser inspection (cleaned automatically by `mvn clean`; override with `-Dxlt.regression.outputDir=...`).
+
 | Test Area | Modern UI | Classic UI | Variants Verified |
 | :--- | :---: | :---: | :--- |
 | **Determinism** | ✓ | ✓ | Bit-for-bit identical `timers.csv` and summary counts across generations |
-| **Single-Run Reports** | ✓ | ✓ | Full charts + Scorecard (`PASSED` & `FAILED`) + PDF; Scorecard ON / PDF OFF; Scorecard OFF / PDF OFF; Scorecard OFF / PDF ON |
+| **Single-Run Reports (Full Charts)** | ✓ | ✓ | All 3 runs (`run-1..3`), Scorecard (`PASSED`/`FAILED`/OFF), PDF (ON/OFF), and Modern Rating/Comment matrix (both, comment-only, rating-only, neither) |
 | **Comparison (Diff) Reports** | ✓ | ✓ | Executed via `DiffReportGeneratorMain` (`run-1-baseline` vs `run-3-regression`) |
 | **Multi-Run Trend (`N = 3`)** | ✓ | ✓ | Executed via `TrendReportGeneratorMain` (`run-1` → `run-2` → `run-3`, V-shaped progression) |
 
@@ -406,7 +408,7 @@ java -cp target/test-classes:target/classes:lib/* \
   com.xceptance.xlt.report.regression.ReportRegressionDatasetGenerator results/regression
 ```
 
-Supported generator flags: `--no-scorecard`, `--no-external`, `--no-xtc`, `--no-gzip`.
+Supported generator flags: `--no-scorecard`, `--no-external`, `--no-xtc`, `--no-rating`, `--no-comment`, `--no-gzip`.
 
 ```bash
 # Modern reports (default)

@@ -188,52 +188,74 @@ public final class ReportRegressionDatasetGenerator
         private final boolean includeScorecard;
         private final boolean includeExternalData;
         private final boolean includeXtcMetadata;
+        private final boolean includeRating;
+        private final boolean includeComment;
         private final boolean includeCustomLogs;
         private final boolean gzipTimers;
 
         private DatasetOptions(final boolean includeScorecard, final boolean includeExternalData, final boolean includeXtcMetadata,
-                               final boolean includeCustomLogs, final boolean gzipTimers)
+                               final boolean includeRating, final boolean includeComment, final boolean includeCustomLogs,
+                               final boolean gzipTimers)
         {
             this.includeScorecard = includeScorecard;
             this.includeExternalData = includeExternalData;
             this.includeXtcMetadata = includeXtcMetadata;
+            this.includeRating = includeRating;
+            this.includeComment = includeComment;
             this.includeCustomLogs = includeCustomLogs;
             this.gzipTimers = gzipTimers;
         }
 
         public static DatasetOptions full()
         {
-            return new DatasetOptions(true, true, true, true, true);
+            return new DatasetOptions(true, true, true, true, true, true, true);
         }
 
         public static DatasetOptions withoutScorecard()
         {
-            return new DatasetOptions(false, true, true, true, true);
+            return new DatasetOptions(false, true, true, true, true, true, true);
         }
 
         public DatasetOptions withScorecard(final boolean value)
         {
-            return new DatasetOptions(value, includeExternalData, includeXtcMetadata, includeCustomLogs, gzipTimers);
+            return new DatasetOptions(value, includeExternalData, includeXtcMetadata, includeRating, includeComment, includeCustomLogs,
+                                      gzipTimers);
         }
 
         public DatasetOptions withExternalData(final boolean value)
         {
-            return new DatasetOptions(includeScorecard, value, includeXtcMetadata, includeCustomLogs, gzipTimers);
+            return new DatasetOptions(includeScorecard, value, includeXtcMetadata, includeRating, includeComment, includeCustomLogs,
+                                      gzipTimers);
         }
 
         public DatasetOptions withXtcMetadata(final boolean value)
         {
-            return new DatasetOptions(includeScorecard, includeExternalData, value, includeCustomLogs, gzipTimers);
+            return new DatasetOptions(includeScorecard, includeExternalData, value, includeRating, includeComment, includeCustomLogs,
+                                      gzipTimers);
+        }
+
+        public DatasetOptions withRating(final boolean value)
+        {
+            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, value, includeComment, includeCustomLogs,
+                                      gzipTimers);
+        }
+
+        public DatasetOptions withComment(final boolean value)
+        {
+            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, includeRating, value, includeCustomLogs,
+                                      gzipTimers);
         }
 
         public DatasetOptions withCustomLogs(final boolean value)
         {
-            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, value, gzipTimers);
+            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, includeRating, includeComment, value,
+                                      gzipTimers);
         }
 
         public DatasetOptions withGzipTimers(final boolean value)
         {
-            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, includeCustomLogs, value);
+            return new DatasetOptions(includeScorecard, includeExternalData, includeXtcMetadata, includeRating, includeComment,
+                                      includeCustomLogs, value);
         }
 
         public boolean isIncludeScorecard()
@@ -249,6 +271,16 @@ public final class ReportRegressionDatasetGenerator
         public boolean isIncludeXtcMetadata()
         {
             return includeXtcMetadata;
+        }
+
+        public boolean isIncludeRating()
+        {
+            return includeRating;
+        }
+
+        public boolean isIncludeComment()
+        {
+            return includeComment;
         }
 
         public boolean isIncludeCustomLogs()
@@ -429,16 +461,19 @@ public final class ReportRegressionDatasetGenerator
 
             writeAgentJvmMonitor(agentDir, agentName, agentIdx, profile, options);
 
-            // TBrowse: 2 virtual users per agent x 20 iterations = 80 total transactions
-            for (int u = 0; u < 2; u++)
+            // TBrowse: 3 virtual users per agent x 80 iterations = 480 total transactions
+            for (int u = 0; u < 3; u++)
             {
                 writeBrowseUser(agentDir, agentName, agentIdx, u, profile, options, counters);
             }
 
-            // TSearch: 1 virtual user per agent x 25 iterations = 50 total transactions
-            writeSearchUser(agentDir, agentName, agentIdx, 0, profile, options, counters);
+            // TSearch: 2 virtual users per agent x 110 iterations = 440 total transactions
+            for (int u = 0; u < 2; u++)
+            {
+                writeSearchUser(agentDir, agentName, agentIdx, u, profile, options, counters);
+            }
 
-            // TOrder: 1 virtual user per agent x 20 iterations = 40 total transactions
+            // TOrder: 1 virtual user per agent x 60 iterations = 120 total transactions
             writeOrderUser(agentDir, agentName, agentIdx, 0, profile, options, counters);
         }
 
@@ -487,6 +522,14 @@ public final class ReportRegressionDatasetGenerator
             else if ("--no-xtc".equals(arg))
             {
                 options = options.withXtcMetadata(false);
+            }
+            else if ("--no-rating".equals(arg))
+            {
+                options = options.withRating(false);
+            }
+            else if ("--no-comment".equals(arg))
+            {
+                options = options.withComment(false);
             }
             else if ("--no-gzip".equals(arg))
             {
@@ -609,12 +652,17 @@ public final class ReportRegressionDatasetGenerator
 
         if (options.isIncludeXtcMetadata())
         {
-            projectProps.append("\n# Synthetic XTC metadata & rating\n");
+            projectProps.append("\n# Synthetic XTC metadata\n");
             projectProps.append("com.xceptance.xtc.organization = acme-org\n");
             projectProps.append("com.xceptance.xtc.project = demo-store\n");
             projectProps.append("com.xceptance.xtc.loadtest.run.id = ").append(profile.xtcRunId).append('\n');
             projectProps.append("com.xceptance.xtc.loadtest.result.id = ").append(profile.xtcResultId).append('\n');
             projectProps.append("com.xceptance.xtc.loadtest.report.id = ").append(profile.xtcReportId).append('\n');
+        }
+
+        if (options.isIncludeRating())
+        {
+            projectProps.append("\n# Test rating\n");
             projectProps.append(XltConstants.PROPERTY_RATING_SCORE).append(" = ").append(profile.ratingScore).append('\n');
             projectProps.append(XltConstants.PROPERTY_RATING_SUMMARY).append(" = ").append(profile.ratingSummary).append('\n');
             projectProps.append(XltConstants.PROPERTY_RATING_EVALUATION).append(" = ")
@@ -623,28 +671,30 @@ public final class ReportRegressionDatasetGenerator
 
         Files.writeString(configDir.resolve("project.properties"), projectProps.toString(), StandardCharsets.UTF_8);
 
-        // test.properties (load profile + test comment)
+        // test.properties (load profile + optional test comment)
+        final String commentLine = options.isIncludeComment()
+                                   ? "com.xceptance.xlt.loadtests.comment = " + escapePropertyValue(profile.testComment) + "\n"
+                                   : "";
         final String testProps = String.format(Locale.US, """
             # Load test profile configuration
             com.xceptance.xlt.loadtests = TBrowse TSearch TOrder
-            com.xceptance.xlt.loadtests.comment = %s
-
+            %s
             com.xceptance.xlt.loadtests.default.measurementPeriod = 5m
             com.xceptance.xlt.loadtests.default.rampUpPeriod = 30s
             com.xceptance.xlt.loadtests.default.shutdownPeriod = 15s
 
-            com.xceptance.xlt.loadtests.TBrowse.users = 4
-            com.xceptance.xlt.loadtests.TBrowse.arrivalRate = 960
+            com.xceptance.xlt.loadtests.TBrowse.users = 6
+            com.xceptance.xlt.loadtests.TBrowse.arrivalRate = 5760
             com.xceptance.xlt.loadtests.TBrowse.thinkTime = 1500
 
-            com.xceptance.xlt.loadtests.TSearch.users = 2
-            com.xceptance.xlt.loadtests.TSearch.arrivalRate = 600
+            com.xceptance.xlt.loadtests.TSearch.users = 4
+            com.xceptance.xlt.loadtests.TSearch.arrivalRate = 5280
             com.xceptance.xlt.loadtests.TSearch.thinkTime = 2000
 
             com.xceptance.xlt.loadtests.TOrder.users = 2
-            com.xceptance.xlt.loadtests.TOrder.iterations = 20
+            com.xceptance.xlt.loadtests.TOrder.iterations = 60
             com.xceptance.xlt.loadtests.TOrder.thinkTime = 2500
-            """, escapePropertyValue(profile.testComment));
+            """, commentLine);
         Files.writeString(configDir.resolve("test.properties"), testProps, StandardCharsets.UTF_8);
 
         // secret.properties (exercises password/secret masking in configuration report)
@@ -779,13 +829,13 @@ public final class ReportRegressionDatasetGenerator
         final Path userDir = agentDir.resolve(testCase).resolve(userNumber);
         final List<Data> records = new ArrayList<>();
 
-        final int iterations = 20;
+        final int iterations = 80;
         final long stepMs = (RUN_DURATION_MS - 12_000L) / iterations;
 
         for (int iter = 0; iter < iterations; iter++)
         {
-            final int seed = agentIdx * 1000 + userIdx * 100 + iter;
-            final long txStart = profile.startTimeMs + 1_000L + (agentIdx * 700L) + (userIdx * 1_300L) + iter * stepMs;
+            final int seed = agentIdx * 1000 + userIdx * 200 + iter;
+            final long txStart = profile.startTimeMs + 800L + (agentIdx * 450L) + (userIdx * 900L) + iter * stepMs;
             long cursor = txStart;
 
             // Action 1: OpenHomePage (HTML + JS + Hero WebP + PageLoadTimings + WebVitals)
@@ -880,14 +930,20 @@ public final class ReportRegressionDatasetGenerator
 
             cursor += 200;
 
-            // Action 3: ViewProduct (occasional 302 redirect in addition to 200)
+            // Action 3: ViewProduct (occasional 302 redirect + CDN origin-miss outlier spikes for split-axis charts)
             final long pdpStart = cursor;
-            final boolean redirect = (iter == 7);
-            final int pdpMs = scaled(265 + jitter(seed + 10, 75), profile.browseLatencyFactor);
+            final boolean redirect = (iter == 7 || iter == 31);
+            final int pdpOutlierMs = getProductDetailOutlierMs(profile, agentIdx, userIdx, iter);
+            final int pdpMs = (pdpOutlierMs > 0) ? pdpOutlierMs
+                                                 : scaled(265 + jitter(seed + 10, 75), profile.browseLatencyFactor);
             records.add(buildRequest("ProductDetailPage.1", cursor, pdpMs, false, redirect ? 302 : 200, "GET",
                                      "https://shop.acme-demo.test/p/sku-420" + (iter % 5), "text/html",
                                      890, redirect ? 340 : 46_900, "10.10.1.12", "10.10.1.11|10.10.1.12", seed + 10));
             counters.requests++;
+            if (pdpMs >= 3000)
+            {
+                counters.slowRequests++;
+            }
             cursor += pdpMs + 25;
 
             records.add(buildAction("ViewProduct", pdpStart, (int) (cursor - pdpStart), false));
@@ -935,13 +991,13 @@ public final class ReportRegressionDatasetGenerator
         final Path userDir = agentDir.resolve(testCase).resolve(userNumber);
         final List<Data> records = new ArrayList<>();
 
-        final int iterations = 25;
+        final int iterations = 110;
         final long stepMs = (RUN_DURATION_MS - 12_000L) / iterations;
 
         for (int iter = 0; iter < iterations; iter++)
         {
-            final int seed = 5000 + agentIdx * 1000 + iter;
-            final long txStart = profile.startTimeMs + 2_000L + (agentIdx * 900L) + iter * stepMs;
+            final int seed = 5000 + agentIdx * 1000 + userIdx * 300 + iter;
+            final long txStart = profile.startTimeMs + 1_000L + (agentIdx * 500L) + (userIdx * 1_050L) + iter * stepMs;
             long cursor = txStart;
 
             // Action 1: OpenHomePage
@@ -958,21 +1014,14 @@ public final class ReportRegressionDatasetGenerator
 
             cursor += 200;
 
-            // Action 2: SearchCatalog (with outlier spikes & 2 validation errors in RUN_3_REGRESSION)
+            // Action 2: SearchCatalog (with split-axis outlier spikes across runs & validation errors in RUN_3_REGRESSION)
             final long searchStart = cursor;
-            final boolean isOutlierSpike = (profile == RunProfile.RUN_3_REGRESSION && ((agentIdx == 0 && iter == 11) || (agentIdx == 1 && iter == 19)));
-            final boolean isSearchFailure = (profile == RunProfile.RUN_3_REGRESSION && ((agentIdx == 0 && iter == 17) || (agentIdx == 1 && iter == 22)));
+            final int searchOutlierMs = getSearchOutlierMs(profile, agentIdx, userIdx, iter);
+            final boolean isOutlierSpike = searchOutlierMs > 0;
+            final boolean isSearchFailure = isSearchFailure(profile, agentIdx, userIdx, iter);
 
-            int searchMs;
-            if (isOutlierSpike)
-            {
-                // Extreme outlier > 2.5x P99 for autoSplitOutliers & slowest-requests.html
-                searchMs = (agentIdx == 0) ? 3_650 : 7_800;
-            }
-            else
-            {
-                searchMs = scaled(260 + jitter(seed + 1, 90), profile.searchLatencyFactor);
-            }
+            final int searchMs = isOutlierSpike ? searchOutlierMs
+                                                : scaled(260 + jitter(seed + 1, 90), profile.searchLatencyFactor);
 
             final int statusCode = isSearchFailure ? 500 : 200;
             records.add(buildRequest("SearchCatalogApi.1", cursor, searchMs, isSearchFailure, statusCode, "GET",
@@ -1056,8 +1105,8 @@ public final class ReportRegressionDatasetGenerator
             orderLogCsv.append("timestamp,agent,orderId,totalUsd\n");
         }
 
-        final int iterations = 20;
-        final long stepMs = (RUN_DURATION_MS - 18_000L) / iterations;
+        final int iterations = 60;
+        final long stepMs = (RUN_DURATION_MS - 20_000L) / iterations;
 
         for (int iter = 0; iter < iterations; iter++)
         {
@@ -1094,9 +1143,8 @@ public final class ReportRegressionDatasetGenerator
 
             cursor += 220;
 
-            // Action 2: CheckoutShipping (PUT) — 2 SocketTimeoutException errors in RUN_3_REGRESSION
-            final boolean shippingTimeout = (profile == RunProfile.RUN_3_REGRESSION
-                                             && ((agentIdx == 0 && iter == 8) || (agentIdx == 1 && iter == 15)));
+            // Action 2: CheckoutShipping (PUT) — SocketTimeoutException errors in RUN_3_REGRESSION
+            final boolean shippingTimeout = isShippingTimeout(profile, agentIdx, iter);
             final long shipStart = cursor;
             final int shipMs = shippingTimeout ? 4_200
                                                : scaled(240 + jitter(seed + 2, 70), profile.checkoutLatencyFactor * 0.85);
@@ -1146,35 +1194,13 @@ public final class ReportRegressionDatasetGenerator
 
             cursor += 200;
 
-            // Action 3: PlaceOrder (POST 201 or 503 failure, plus slow requests & outliers)
+            // Action 3: PlaceOrder (POST 201 or 503 failure, plus slow requests & split-axis outliers)
             final boolean placeOrderFailure = isPlaceOrderFailure(profile, agentIdx, iter);
-            final boolean isOrderOutlier = isPlaceOrderOutlier(profile, agentIdx, iter);
+            final int orderOutlierMs = getPlaceOrderOutlierMs(profile, agentIdx, iter);
 
             final long orderStart = cursor;
-            int orderMs;
-            if (isOrderOutlier)
-            {
-                if (profile == RunProfile.RUN_1_BASELINE)
-                {
-                    orderMs = 3_250; // 1 slow request in baseline so slowest-requests.html is always populated
-                }
-                else if (agentIdx == 0 && iter == 6)
-                {
-                    orderMs = 3_850;
-                }
-                else if (agentIdx == 0 && iter == 14)
-                {
-                    orderMs = 6_600;
-                }
-                else
-                {
-                    orderMs = 9_200; // > 2.5x P99 for autoSplitOutliers!
-                }
-            }
-            else
-            {
-                orderMs = scaled(495 + jitter(seed + 3, 130), profile.checkoutLatencyFactor);
-            }
+            final int orderMs = (orderOutlierMs > 0) ? orderOutlierMs
+                                                     : scaled(495 + jitter(seed + 3, 130), profile.checkoutLatencyFactor);
 
             records.add(buildRequest("SubmitOrderApi.1", cursor, orderMs, placeOrderFailure, placeOrderFailure ? 503 : 201, "POST",
                                      "https://api.acme-demo.test/api/v1/checkout/submit", "application/json",
@@ -1190,10 +1216,12 @@ public final class ReportRegressionDatasetGenerator
             }
             cursor += orderMs + 25;
 
-            // Custom Timer (C): InventoryReservation
+            // Custom Timer (C): InventoryReservation (with lock-contention outlier spikes for custom-timers split-axis)
             final CustomData invTimer = new CustomData("InventoryReservation");
             invTimer.setTime(cursor);
-            invTimer.setRunTime(scaled(62 + jitter(seed + 4, 24), profile.checkoutLatencyFactor * 0.9));
+            final int invOutlierMs = getInventoryOutlierMs(profile, agentIdx, iter);
+            invTimer.setRunTime((invOutlierMs > 0) ? invOutlierMs
+                                                   : scaled(62 + jitter(seed + 4, 24), profile.checkoutLatencyFactor * 0.9));
             invTimer.setFailed(placeOrderFailure);
             records.add(invTimer);
             counters.customTimers++;
@@ -1260,23 +1288,152 @@ public final class ReportRegressionDatasetGenerator
         }
     }
 
+    private static boolean isSearchFailure(final RunProfile profile, final int agentIdx, final int userIdx, final int iter)
+    {
+        if (profile != RunProfile.RUN_3_REGRESSION)
+        {
+            return false;
+        }
+        // 13 search failures spread across agents/users in RUN_3_REGRESSION
+        if (agentIdx == 0 && userIdx == 0)
+        {
+            return iter == 17 || iter == 42 || iter == 68 || iter == 94;
+        }
+        if (agentIdx == 0 && userIdx == 1)
+        {
+            return iter == 25 || iter == 58 || iter == 83;
+        }
+        if (agentIdx == 1 && userIdx == 0)
+        {
+            return iter == 22 || iter == 51 || iter == 89;
+        }
+        return iter == 33 || iter == 64 || iter == 99;
+    }
+
+    private static boolean isShippingTimeout(final RunProfile profile, final int agentIdx, final int iter)
+    {
+        if (profile != RunProfile.RUN_3_REGRESSION)
+        {
+            return false;
+        }
+        // 14 shipping timeouts in RUN_3_REGRESSION (spread cleanly across the 5-minute window)
+        return (agentIdx == 0 && (iter == 6 || iter == 14 || iter == 22 || iter == 30 || iter == 38 || iter == 46 || iter == 54))
+            || (agentIdx == 1 && (iter == 9 || iter == 17 || iter == 25 || iter == 33 || iter == 41 || iter == 49 || iter == 57));
+    }
+
     private static boolean isPlaceOrderFailure(final RunProfile profile, final int agentIdx, final int iter)
     {
         return switch (profile)
         {
-            case RUN_1_BASELINE -> (agentIdx == 0 && iter == 10) || (agentIdx == 1 && iter == 15);
-            case RUN_2_IMPROVED -> (agentIdx == 0 && iter == 12);
-            case RUN_3_REGRESSION -> (agentIdx == 0 && (iter == 5 || iter == 13)) || (agentIdx == 1 && iter == 11);
+            // 8 errors / 1040 tx = 0.77% (< 4% SLA -> PASSED)
+            case RUN_1_BASELINE -> (agentIdx == 0 && (iter == 10 || iter == 24 || iter == 38 || iter == 52))
+                                   || (agentIdx == 1 && (iter == 15 || iter == 29 || iter == 43 || iter == 56));
+            // 4 errors / 1040 tx = 0.38% (< 4% SLA -> PASSED)
+            case RUN_2_IMPROVED -> (agentIdx == 0 && (iter == 18 || iter == 44))
+                                   || (agentIdx == 1 && (iter == 27 || iter == 51));
+            // 18 PlaceOrder errors (+ 14 shipping + 13 search = 45 / 1040 = 4.33% >= 4% SLA -> FAILED)
+            case RUN_3_REGRESSION ->
+                (agentIdx == 0 && (iter == 4 || iter == 11 || iter == 18 || iter == 24 || iter == 32 || iter == 39 || iter == 45 || iter == 51 || iter == 58))
+                    || (agentIdx == 1 && (iter == 7 || iter == 13 || iter == 20 || iter == 27 || iter == 34 || iter == 42 || iter == 48 || iter == 53 || iter == 59));
         };
     }
 
-    private static boolean isPlaceOrderOutlier(final RunProfile profile, final int agentIdx, final int iter)
+    private static int getProductDetailOutlierMs(final RunProfile profile, final int agentIdx, final int userIdx, final int iter)
     {
+        if (profile == RunProfile.RUN_2_IMPROVED)
+        {
+            if (agentIdx == 0 && userIdx == 0 && iter == 18) return 1_650;
+            if (agentIdx == 1 && userIdx == 1 && iter == 46) return 2_450;
+            if (agentIdx == 0 && userIdx == 2 && iter == 68) return 3_100;
+            return 0;
+        }
+        // Baseline & Regression: 6 isolated CDN origin-miss spikes across 480 samples (~24 samples / 5% window)
+        // keeps moving P95 flat in the linear core so autoSplitOutliers renders a clean torn break + log upper lane
+        if (agentIdx == 0 && userIdx == 0 && iter == 10) return 1_850;
+        if (agentIdx == 1 && userIdx == 1 && iter == 24) return 2_650;
+        if (agentIdx == 0 && userIdx == 2 && iter == 37) return 3_850;
+        if (agentIdx == 1 && userIdx == 0 && iter == 50) return 5_200;
+        if (agentIdx == 0 && userIdx == 1 && iter == 63) return 6_800;
+        if (agentIdx == 1 && userIdx == 2 && iter == 74) return 8_400;
+        return 0;
+    }
+
+    private static int getSearchOutlierMs(final RunProfile profile, final int agentIdx, final int userIdx, final int iter)
+    {
+        // 440 total samples (~22 samples per 5% moving window) -> single spikes leave moving P95 flat in core!
         return switch (profile)
         {
-            case RUN_1_BASELINE -> (agentIdx == 0 && iter == 14);
-            case RUN_2_IMPROVED -> false;
-            case RUN_3_REGRESSION -> (agentIdx == 0 && (iter == 6 || iter == 14)) || (agentIdx == 1 && iter == 17);
+            case RUN_1_BASELINE ->
+            {
+                if (agentIdx == 0 && userIdx == 0 && iter == 18) yield 2_100;
+                if (agentIdx == 1 && userIdx == 1 && iter == 45) yield 3_500;
+                if (agentIdx == 0 && userIdx == 1 && iter == 72) yield 4_800;
+                if (agentIdx == 1 && userIdx == 0 && iter == 96) yield 6_400;
+                yield 0;
+            }
+            case RUN_2_IMPROVED ->
+            {
+                if (agentIdx == 0 && userIdx == 0 && iter == 28) yield 1_900;
+                if (agentIdx == 1 && userIdx == 1 && iter == 76) yield 3_200;
+                yield 0;
+            }
+            case RUN_3_REGRESSION ->
+            {
+                if (agentIdx == 0 && userIdx == 0 && iter == 12) yield 2_900;
+                if (agentIdx == 1 && userIdx == 1 && iter == 31) yield 4_100;
+                if (agentIdx == 0 && userIdx == 1 && iter == 50) yield 5_800;
+                if (agentIdx == 1 && userIdx == 0 && iter == 69) yield 8_400;
+                if (agentIdx == 0 && userIdx == 0 && iter == 88) yield 11_400;
+                if (agentIdx == 1 && userIdx == 1 && iter == 102) yield 14_500;
+                yield 0;
+            }
+        };
+    }
+
+    private static int getPlaceOrderOutlierMs(final RunProfile profile, final int agentIdx, final int iter)
+    {
+        // Lower-volume endpoint (120 samples): cluster 2 extreme spikes in one brief burst so < 8% of moving
+        // windows are affected, keeping quantile92(coreP95) in the core and cleanly triggering ModernSplitRangeAxis.
+        return switch (profile)
+        {
+            case RUN_1_BASELINE ->
+            {
+                if (agentIdx == 0 && iter == 35) yield 4_200;
+                if (agentIdx == 1 && iter == 35) yield 6_400;
+                yield 0;
+            }
+            case RUN_2_IMPROVED ->
+            {
+                if (agentIdx == 0 && iter == 34) yield 3_400;
+                yield 0;
+            }
+            case RUN_3_REGRESSION ->
+            {
+                if (agentIdx == 0 && iter == 35) yield 12_600;
+                if (agentIdx == 1 && iter == 35) yield 16_800;
+                yield 0;
+            }
+        };
+    }
+
+    private static int getInventoryOutlierMs(final RunProfile profile, final int agentIdx, final int iter)
+    {
+        // Brief lock-contention spike burst so quantile92(coreP95) stays in core and autoSplitOutliers triggers!
+        return switch (profile)
+        {
+            case RUN_1_BASELINE ->
+            {
+                if (agentIdx == 0 && iter == 35) yield 820;
+                if (agentIdx == 1 && iter == 35) yield 1_350;
+                yield 0;
+            }
+            case RUN_2_IMPROVED -> 0;
+            case RUN_3_REGRESSION ->
+            {
+                if (agentIdx == 0 && iter == 35) yield 1_850;
+                if (agentIdx == 1 && iter == 35) yield 2_600;
+                yield 0;
+            }
         };
     }
 

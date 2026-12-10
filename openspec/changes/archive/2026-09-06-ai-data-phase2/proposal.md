@@ -1,7 +1,7 @@
 ## Why
 
 `ai-data.md` ships with every load report, but measurement against a real 75-minute
-production-scale run (`reports/xlt-result-ariat-lt-2025-315-20251119-165727`, 149,707 bytes)
+production-scale run (`reports/xlt-result-acme-lt-2025-315-20251119-165727`, 149,707 bytes)
 shows the file spends its budget on the wrong things and omits the data an LLM needs most.
 
 **80% of the file is the error section.** It is 119,235 of 149,707 bytes, of which 100,300 bytes

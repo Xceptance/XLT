@@ -12,19 +12,35 @@ All three runs span a fixed **5-minute (300 s)** window on consecutive UTC days 
 
 | Run Directory | UTC Window | Latency / Throughput Story | Errors | Scorecard |
 |---|---|---|---|---|
-| `run-1-baseline` | `2026-06-01 10:00:00` – `10:05:00` | Healthy baseline (`TBrowse`, `TSearch`, `TOrder`) | 2 tx errors, 2 req failures | **PASSED** |
-| `run-2-improved` | `2026-06-02 10:00:00` – `10:05:00` | ~20% faster browse/search, improved Web Vitals | 1 tx error, 1 req failure | **PASSED** |
-| `run-3-regression` | `2026-06-03 10:00:00` – `10:05:00` | `TOrder` / `SubmitOrderApi` ~2.6× slower + `> 2.5× P99` outliers; `TBrowse` still faster than baseline (exercises both positive and negative Top Movers) | 7 tx errors (3 distinct stack-trace signatures + clickable Result Browser dumps), 8 req failures (`404`/`500`/`503`) | **FAILED** |
+| `run-1-baseline` | `2026-06-01 10:00:00` – `10:05:00` | Healthy baseline (1,040 tx: `TBrowse`, `TSearch`, `TOrder`) with isolated split-axis outliers on `SearchCatalogApi` (up to `6,400 ms`), `ProductDetailPage` (`8,400 ms`), and `SubmitOrderApi` (`6,400 ms`) | 8 tx errors (0.8%), 8 req failures | **PASSED** |
+| `run-2-improved` | `2026-06-02 10:00:00` – `10:05:00` | ~20% faster browse/search, improved Web Vitals, milder outliers (`1,650–3,400 ms`) | 4 tx errors (0.4%), 4 req failures | **PASSED** |
+| `run-3-regression` | `2026-06-03 10:00:00` – `10:05:00` | `TOrder` / `SubmitOrderApi` ~2.6× slower with extreme split-axis outliers (`SubmitOrderApi` up to `16,800 ms`, `SearchCatalogApi` up to `14,500 ms`, `ProductDetailPage` up to `8,400 ms`, `All Requests` split > `1,500 ms`); `TBrowse` still faster than baseline (exercises both positive and negative Top Movers) | 45 tx errors (4.3%, 3 distinct stack-trace signatures + clickable Result Browser dumps), 46 req failures (`404`/`500`/`503`) | **FAILED** |
 
 ## Covered Report Features
 
 - **All 9 XLT data record types**: Transactions (`T`), Actions (`A`), Requests (`R`), Custom Timers (`C`), Custom Values (`V`), Page Load Timings (`P`), Web Vitals (`W`: `LCP`, `CLS`, `INP`, `FCP`, `TTFB`), Events (`E`), Agent JVM Resource Usage (`J` across 2 agents `ac0001_us-east_00` and `ac0002_eu-central_00`).
 - **Errors & Forensics**: 3 stack-trace signatures combining user frames (`com.acme.storefront.*`) and framework frames (`com.xceptance.xlt.engine.*`, `org.junit.*`, `java.*`) for stack-trace highlighting, plus minimal Result Browser HTML dumps (`output/<timestamp>/index.html`) for `directoryHints`.
-- **Network, Slowest Requests & Chart Auto-Split**: `GET`/`POST`/`PUT`, status codes `200`/`201`/`302`/`404`/`500`/`503`, multiple hosts (`shop/api/cdn.acme-demo.test`), target IPs, content types, slow requests (`>= 3000 ms`), and extreme outliers (`6600–9200 ms`, `> 2.5× P99`) to exercise `autoSplitOutliers`.
+- **Network, Slowest Requests & Split-Outlier Charts**: `GET`/`POST`/`PUT`, status codes `200`/`201`/`302`/`404`/`500`/`503`, multiple hosts (`shop/api/cdn.acme-demo.test`), target IPs, content types, slow requests (`>= 3000 ms`), and multi-tier outlier showcase charts (`All Requests`, `SearchCatalogApi`/`SearchCatalog`/`TSearch`, `ProductDetailPage`/`ViewProduct`, `SubmitOrderApi`/`PlaceOrder`) triggering `autoSplitOutliers` (`ModernSplitRangeAxis` torn break + `↑log` upper lane + split histogram), contrasted with clean dense linear charts (`HomePageHtml`, `CategoryPage`).
 - **Configuration & Metadata**: Load Profile (users, arrival rate, iterations, ramp-up), labeling rules, request table colorization, Apdex thresholds, masked secrets (`secret.properties`), `jvmargs.cfg`, Markdown comments, rating, XTC metadata (`com.xceptance.xtc.*`), custom data logs (`custom_log_order_ids.csv`), External Data (`externaldataconfig.xml` + time-series & plain CSVs), and Scorecard v2 (`scorecard-config.json`).
 - **Config & UI Matrix**: Automated tests verify **Modern** and **Classic** UI across Single-Run, Comparison (Diff), and Trend (`N = 3`) reports, with and without Scorecard, and with and without PDF (`load-report.pdf`).
 
-## Materializing the Dataset on Disk (for CLI / Browser / Visual Regression)
+## Running the Automated Regression Suite (Persists Reports in `target/report-regression/`)
+
+```bash
+mvn test -Dtest=ReportRegressionTest
+```
+
+By default, `ReportRegressionTest` writes all generated results and rendered reports (Modern & Classic single-run, PDF/no-PDF, Scorecard/no-Scorecard, Diff, and 3-run Trend) into **`target/report-regression/`** so you can open them directly in a browser after the build (`mvn clean` wipes them automatically; override with `-Dxlt.regression.outputDir=...`):
+
+- `target/report-regression/results/` — `run-1-baseline`, `run-2-improved`, `run-3-regression`, `run-1-baseline-no-scorecard`, plus rating/comment variants
+- `target/report-regression/reports/modern-run-{1-baseline,2-improved,3-regression}/index.html` — Modern single-run reports with full charts (`run-3` includes Scorecard `FAILED` + `load-report.pdf`)
+- `target/report-regression/reports/classic-run-{1-baseline,2-improved,3-regression}/index.html` — Classic single-run reports with full charts (`run-3` includes Scorecard `FAILED` + `load-report.pdf`)
+- `target/report-regression/reports/{modern,classic}-no-scorecard-{no,with}-pdf/index.html` — Scorecard/PDF matrix variants with full charts
+- `target/report-regression/reports/modern-{no-rating-no-comment,comment-only,rating-only}/index.html` — Modern overview header/rating/comment matrix variants with full charts
+- `target/report-regression/reports/diff-modern/index.html` & `diff-classic/index.html` — Baseline vs. Regression Diff reports
+- `target/report-regression/reports/trend-modern/index.html` & `trend-classic/index.html` — 3-run Trend reports
+
+## Materializing the Dataset Manually (for CLI Scripts)
 
 Compile tests and run the generator CLI to materialize all 3 result directories into a target folder (e.g., `results/regression`, which is gitignored):
 
@@ -37,7 +53,9 @@ java -cp target/test-classes:target/classes:lib/* \
 Optional CLI flags for `ReportRegressionDatasetGenerator`:
 - `--no-scorecard` — omits `scorecard-config.json` and `com.xceptance.xlt.scorecard.config`
 - `--no-external` — omits `externaldataconfig.xml` and `external/*.csv`
-- `--no-xtc` — omits `com.xceptance.xtc.*` metadata and rating
+- `--no-xtc` — omits `com.xceptance.xtc.*` metadata
+- `--no-rating` — omits `com.xceptance.xtc.loadtest.rating.*`
+- `--no-comment` — omits `com.xceptance.xlt.loadtests.comment`
 - `--no-gzip` — writes plain `timers.csv` instead of `timers.csv.gz`
 
 ### Running Modern Reports (Default)

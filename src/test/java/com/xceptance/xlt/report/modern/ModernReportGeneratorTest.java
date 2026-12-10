@@ -509,14 +509,14 @@ public class ModernReportGeneratorTest
     public void testExtractXtcCommentStrongHeadline() throws Exception
     {
         final File reportDir = tempFolder.newFolder("xtc-comment-report");
-        final String xtcComment = "<div class='xtc_comment'><strong>25% of 840k user sessions/h + 32k bot sessions/h</strong><p>DY off, 14k authorizeCustomer/min</p></div>";
+        final String xtcComment = "<div class='xtc_comment'><strong>50% target load + background traffic</strong><p>Cache warmup off, 5k logins/min</p></div>";
         final String xml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <testreport>
               <configuration>
-                <projectName>Aritzia</projectName>
+                <projectName>Demo Shop</projectName>
                 <comments>
-                  <string>&lt;div class='xtc_comment'&gt;&lt;strong&gt;25% of 840k user sessions/h + 32k bot sessions/h&lt;/strong&gt;&lt;p&gt;DY off, 14k authorizeCustomer/min&lt;/p&gt;&lt;/div&gt;</string>
+                  <string>&lt;div class='xtc_comment'&gt;&lt;strong&gt;50% target load + background traffic&lt;/strong&gt;&lt;p&gt;Cache warmup off, 5k logins/min&lt;/p&gt;&lt;/div&gt;</string>
                 </comments>
               </configuration>
               <general>
@@ -548,7 +548,7 @@ public class ModernReportGeneratorTest
         final Map<String, Object> ovGeneral = (Map<String, Object>) overview.get("general");
         assertFalse("Legacy report without maxConcurrentUsers must omit field", ovGeneral.containsKey("maxConcurrentUsers"));
 
-        assertEquals("25% of 840k user sessions/h + 32k bot sessions/h",
+        assertEquals("50% target load + background traffic",
                      ModernReportGenerator.extractCommentHeadline(List.of(xtcComment)));
         assertEquals("50% load",
                      ModernReportGenerator.extractCommentHeadline(
@@ -703,10 +703,10 @@ public class ModernReportGeneratorTest
             <?xml version="1.0" encoding="UTF-8"?>
             <testreport>
               <configuration>
-                <projectName>Ariat</projectName>
+                <projectName>ACME Shop</projectName>
                 <properties>
-                  <property name="com.xceptance.xtc.organization" value="ariat"/>
-                  <property name="com.xceptance.xtc.project" value="lf-2024"/>
+                  <property name="com.xceptance.xtc.organization" value="acme-org"/>
+                  <property name="com.xceptance.xtc.project" value="demo-shop"/>
                   <property name="com.xceptance.xtc.loadtest.run.id" value="A12"/>
                   <property name="com.xceptance.xtc.loadtest.result.id" value="R42"/>
                   <property name="com.xceptance.xtc.loadtest.report.id" value="REP9"/>
@@ -735,8 +735,8 @@ public class ModernReportGeneratorTest
         @SuppressWarnings("unchecked")
         final Map<String, Object> xtc = (Map<String, Object>) meta.get("xtc");
         assertNotNull("Expected xtc metadata block when com.xceptance.xtc.organization is set", xtc);
-        assertEquals("ariat", xtc.get("organization"));
-        assertEquals("lf-2024", xtc.get("project"));
+        assertEquals("acme-org", xtc.get("organization"));
+        assertEquals("demo-shop", xtc.get("project"));
         assertEquals("A12", xtc.get("loadTestId"));
         assertEquals("R42", xtc.get("resultId"));
         assertEquals("REP9", xtc.get("reportId"));

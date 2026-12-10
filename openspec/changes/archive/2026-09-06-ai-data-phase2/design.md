@@ -5,7 +5,7 @@
 artifact pasted into an LLM by a human, or read by an agent alongside the report.
 
 All measurements below come from a real run:
-`reports/xlt-result-ariat-lt-2025-315-20251119-165727` — 4,500 s, 3,137,711 hits, 99,987
+`reports/xlt-result-acme-lt-2025-315-20251119-165727` — 4,500 s, 3,137,711 hits, 99,987
 transactions, 7,306 transaction errors, 4 agents.
 
 ### Baseline measurement
@@ -502,7 +502,7 @@ Worth noting for anyone reading this code later: `IntMinMaxValueSet.getFirstSeco
 
 ## Verified Outcome
 
-Measured on `reports/xlt-result-ariat-lt-2025-315-20251119-165727`, with a time series built from
+Measured on `reports/xlt-result-acme-lt-2025-315-20251119-165727`, with a time series built from
 that report's own chart data:
 
 | Section | Bytes | Share |

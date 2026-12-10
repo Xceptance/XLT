@@ -18,6 +18,7 @@ package com.xceptance.xlt.report.regression;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -32,11 +33,12 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
+import org.apache.commons.io.FileUtils;
 import org.apache.commons.vfs2.FileObject;
 import org.apache.commons.vfs2.VFS;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.junit.BeforeClass;
-import org.junit.ClassRule;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
@@ -65,8 +67,12 @@ import com.xceptance.xlt.report.trendreport.TrendReportGeneratorMain;
  */
 public class ReportRegressionTest
 {
-    @ClassRule
-    public static final TemporaryFolder TEMP_ROOT = new TemporaryFolder();
+    public static final String OUTPUT_DIR_PROPERTY = "xlt.regression.outputDir";
+
+    public static final String DEFAULT_OUTPUT_DIR = "target/report-regression";
+
+    @Rule
+    public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -123,42 +129,63 @@ public class ReportRegressionTest
         "custom-timers.html"
     );
 
+    private static File outputRoot;
+    private static File resultsRoot;
+    private static File reportsRoot;
     private static Map<RunProfile, GeneratedRunSummary> fullRuns;
     private static Path noScorecardResultsDir;
-    private static File run1ReportDir;
-    private static File run2ReportDir;
-    private static File run3ReportDir;
+    private static File modernRun1ReportDir;
+    private static File modernRun2ReportDir;
+    private static File modernRun3ReportDir;
+    private static File classicRun1ReportDir;
+    private static File classicRun2ReportDir;
+    private static File classicRun3ReportDir;
 
     @BeforeClass
     public static void generateCanonicalDatasetAndReports() throws Exception
     {
         Locale.setDefault(Locale.US);
 
-        final Path datasetRoot = TEMP_ROOT.newFolder("regression-results").toPath();
-        fullRuns = ReportRegressionDatasetGenerator.generateAllRuns(datasetRoot, DatasetOptions.full());
+        outputRoot = new File(System.getProperty(OUTPUT_DIR_PROPERTY, DEFAULT_OUTPUT_DIR)).getAbsoluteFile();
+        FileUtils.deleteQuietly(outputRoot);
+        resultsRoot = new File(outputRoot, "results");
+        reportsRoot = new File(outputRoot, "reports");
+        FileUtils.forceMkdir(resultsRoot);
+        FileUtils.forceMkdir(reportsRoot);
 
-        noScorecardResultsDir = TEMP_ROOT.newFolder("regression-results-no-scorecard").toPath();
+        fullRuns = ReportRegressionDatasetGenerator.generateAllRuns(resultsRoot.toPath(), DatasetOptions.full());
+
+        noScorecardResultsDir = new File(resultsRoot, "run-1-baseline-no-scorecard").toPath();
         ReportRegressionDatasetGenerator.generateRun(noScorecardResultsDir, RunProfile.RUN_1_BASELINE, DatasetOptions.withoutScorecard());
 
-        // Generate all 3 canonical modern reports once for single-run, diff, and trend verification:
+        // Generate all 3 canonical runs with full charts in BOTH Modern and Classic UI modes:
         // - run-1-baseline: charts + scorecard (PASSED), NO PDF
-        // - run-2-improved: fast (noCharts) + scorecard (PASSED), NO PDF
-        // - run-3-regression: FULL charts + scorecard (FAILED) + PDF
-        run1ReportDir = TEMP_ROOT.newFolder("run-1-baseline");
-        runSingleReport(fullRuns.get(RunProfile.RUN_1_BASELINE).getResultDirectory(), run1ReportDir, false, false, null);
+        // - run-2-improved: charts + scorecard (PASSED), NO PDF
+        // - run-3-regression: charts + scorecard (FAILED) + PDF
+        modernRun1ReportDir = prepareReportDir("modern-run-1-baseline");
+        runSingleReport(fullRuns.get(RunProfile.RUN_1_BASELINE).getResultDirectory(), modernRun1ReportDir, false, null);
 
-        run2ReportDir = TEMP_ROOT.newFolder("run-2-improved");
-        runSingleReport(fullRuns.get(RunProfile.RUN_2_IMPROVED).getResultDirectory(), run2ReportDir, true, false, null);
+        modernRun2ReportDir = prepareReportDir("modern-run-2-improved");
+        runSingleReport(fullRuns.get(RunProfile.RUN_2_IMPROVED).getResultDirectory(), modernRun2ReportDir, false, null);
 
-        run3ReportDir = TEMP_ROOT.newFolder("run-3-regression");
-        runSingleReport(fullRuns.get(RunProfile.RUN_3_REGRESSION).getResultDirectory(), run3ReportDir, false, true, null);
+        modernRun3ReportDir = prepareReportDir("modern-run-3-regression");
+        runSingleReport(fullRuns.get(RunProfile.RUN_3_REGRESSION).getResultDirectory(), modernRun3ReportDir, true, null);
+
+        classicRun1ReportDir = prepareReportDir("classic-run-1-baseline");
+        runSingleReport(fullRuns.get(RunProfile.RUN_1_BASELINE).getResultDirectory(), classicRun1ReportDir, false, classicUiProps());
+
+        classicRun2ReportDir = prepareReportDir("classic-run-2-improved");
+        runSingleReport(fullRuns.get(RunProfile.RUN_2_IMPROVED).getResultDirectory(), classicRun2ReportDir, false, classicUiProps());
+
+        classicRun3ReportDir = prepareReportDir("classic-run-3-regression");
+        runSingleReport(fullRuns.get(RunProfile.RUN_3_REGRESSION).getResultDirectory(), classicRun3ReportDir, true, classicUiProps());
     }
 
     @Test
     public void testDeterminism_TwoGenerationsProduceIdenticalCsvs() throws Exception
     {
-        final Path dirA = TEMP_ROOT.newFolder("det-a").toPath();
-        final Path dirB = TEMP_ROOT.newFolder("det-b").toPath();
+        final Path dirA = tempFolder.newFolder("det-a").toPath();
+        final Path dirB = tempFolder.newFolder("det-b").toPath();
 
         final DatasetOptions plainOpts = DatasetOptions.full().withGzipTimers(false);
         final GeneratedRunSummary sumA = ReportRegressionDatasetGenerator.generateRun(dirA, RunProfile.RUN_1_BASELINE, plainOpts);
@@ -186,36 +213,41 @@ public class ReportRegressionTest
         final GeneratedRunSummary expected = fullRuns.get(RunProfile.RUN_3_REGRESSION);
 
         // 1. Core files & all 16 modern HTML pages (including scorecard.html)
-        assertTrue("testreport.xml must exist", new File(run3ReportDir, XltConstants.LOAD_REPORT_XML_FILENAME).isFile());
-        assertTrue("scorecard.xml must exist", new File(run3ReportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
-        assertTrue("scorecard.html must exist", new File(run3ReportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
-        assertTrue("ai-data.md must exist", new File(run3ReportDir, "ai-data.md").isFile());
-        assertTrue("custom_data_logs/order_ids.zip must exist", new File(run3ReportDir, "custom_data_logs/order_ids.zip").isFile());
+        assertTrue("testreport.xml must exist", new File(modernRun3ReportDir, XltConstants.LOAD_REPORT_XML_FILENAME).isFile());
+        assertTrue("scorecard.xml must exist", new File(modernRun3ReportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
+        assertTrue("scorecard.html must exist", new File(modernRun3ReportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
+        assertTrue("ai-data.md must exist", new File(modernRun3ReportDir, "ai-data.md").isFile());
+        assertTrue("custom_data_logs/order_ids.zip must exist", new File(modernRun3ReportDir, "custom_data_logs/order_ids.zip").isFile());
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
-            assertTrue("Missing modern page: " + page, new File(run3ReportDir, page).isFile());
+            assertTrue("Missing modern page: " + page, new File(modernRun3ReportDir, page).isFile());
         }
 
         // 2. Valid standalone PDF report
-        assertValidPdf(new File(run3ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
+        assertValidPdf(new File(modernRun3ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
 
-        // 3. Charts & time-series JSON (transaction/request/error/event WebP charts + dynamic zoom JSON)
-        assertTrue("Transaction chart for TOrder must exist", new File(run3ReportDir, "charts/transactions/TOrder.webp").isFile());
-        assertTrue("Request chart for SubmitOrderApi must exist", new File(run3ReportDir, "charts/requests/SubmitOrderApi.webp").isFile());
-        assertTrue("Error overview chart must exist", new File(run3ReportDir, "charts/Errors.webp").isFile());
-        assertTrue("Events chart must exist", new File(run3ReportDir, "charts/Events.webp").isFile());
+        // 3. Charts & time-series JSON (transaction/request/action/custom/error/event WebP charts + dynamic zoom JSON)
+        assertTrue("Transaction chart for TOrder must exist", new File(modernRun3ReportDir, "charts/transactions/TOrder.webp").isFile());
+        assertTrue("Transaction chart for TSearch must exist", new File(modernRun3ReportDir, "charts/transactions/TSearch.webp").isFile());
+        assertTrue("Action chart for SearchCatalog must exist", new File(modernRun3ReportDir, "charts/actions/SearchCatalog.webp").isFile());
+        assertTrue("Request chart for SubmitOrderApi must exist", new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.webp").isFile());
+        assertTrue("Request chart for SearchCatalogApi must exist", new File(modernRun3ReportDir, "charts/requests/SearchCatalogApi.webp").isFile());
+        assertTrue("Request chart for ProductDetailPage must exist", new File(modernRun3ReportDir, "charts/requests/ProductDetailPage.webp").isFile());
+        assertTrue("Custom timer chart for InventoryReservation must exist", new File(modernRun3ReportDir, "charts/custom/InventoryReservation.webp").isFile());
+        assertTrue("Error overview chart must exist", new File(modernRun3ReportDir, "charts/Errors.webp").isFile());
+        assertTrue("Events chart must exist", new File(modernRun3ReportDir, "charts/Events.webp").isFile());
         assertTrue("Request JSON for SubmitOrderApi must exist",
-                   new File(run3ReportDir, "charts/requests/SubmitOrderApi.json").isFile());
+                   new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.json").isFile());
         assertTrue("External data config must be copied into report config dir",
-                   new File(run3ReportDir, "config/externaldataconfig.xml").isFile());
-        final File externalChartsDir = new File(run3ReportDir, "charts/external");
+                   new File(modernRun3ReportDir, "config/externaldataconfig.xml").isFile());
+        final File externalChartsDir = new File(modernRun3ReportDir, "charts/external");
         final File[] externalWebps = externalChartsDir.listFiles((d, n) -> n.endsWith(".webp"));
         assertTrue("External charts directory must contain generated WebP charts",
                    externalWebps != null && externalWebps.length >= 2);
 
         // 4. Metadata bundle (js/report-meta.js)
-        final Map<String, Object> meta = parseJsGlobal(new File(run3ReportDir, "js/report-meta.js"), "XLT_META");
+        final Map<String, Object> meta = parseJsGlobal(new File(modernRun3ReportDir, "js/report-meta.js"), "XLT_META");
         assertEquals(ReportRegressionDatasetGenerator.PROJECT_NAME, meta.get("projectName"));
         assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         assertEquals(Boolean.TRUE, meta.get("aiDataGenerated"));
@@ -252,7 +284,7 @@ public class ReportRegressionTest
                    ((Number) counts.get("externalCharts")).intValue() > 0);
 
         // 5. Errors bundle: 3 distinct transaction error signatures + clickable Result Browser directoryHints
-        final Map<String, Object> errors = parseJsGlobal(new File(run3ReportDir, "js/errors-data.js"), "XLT_ERRORS");
+        final Map<String, Object> errors = parseJsGlobal(new File(modernRun3ReportDir, "js/errors-data.js"), "XLT_ERRORS");
         final List<Map<String, Object>> txErrors = (List<Map<String, Object>>) errors.get("incidents");
         assertEquals("Regression run must have 3 distinct transaction error signatures", 3, txErrors.size());
         int totalDirectoryHints = 0;
@@ -261,20 +293,35 @@ public class ReportRegressionTest
             final List<String> dirs = (List<String>) err.get("directories");
             assertNotNull("Each transaction error must carry Result Browser directoryHints", dirs);
             assertFalse("Each transaction error must link at least 1 Result Browser dump", dirs.isEmpty());
+            assertTrue("Directory hints per error must respect directoryLimitPerError (10)", dirs.size() <= 10);
             totalDirectoryHints += dirs.size();
         }
-        assertEquals(expected.getResultBrowserDumpCount(), totalDirectoryHints);
+        assertTrue("Expected at least 3 Result Browser dump links across signatures", totalDirectoryHints >= 3);
 
-        // 6. Requests bundle: labels applied & SubmitOrderApi extreme outlier preserved
-        final Map<String, Object> requests = parseJsGlobal(new File(run3ReportDir, "js/requests-data.js"), "XLT_REQUESTS");
+        // 6. Requests & Custom Timers bundles: labels applied & multi-tier extreme outliers preserved for split-axis charts
+        final Map<String, Object> requests = parseJsGlobal(new File(modernRun3ReportDir, "js/requests-data.js"), "XLT_REQUESTS");
         final List<Map<String, Object>> reqItems = (List<Map<String, Object>>) requests.get("items");
         final Map<String, Object> submitOrder = findItemByName(reqItems, "SubmitOrderApi");
         assertNotNull("SubmitOrderApi must be present (index '.1' removed)", submitOrder);
         assertEquals(List.of("checkout"), submitOrder.get("labels"));
-        assertEquals(9200, ((Number) submitOrder.get("max")).intValue());
+        assertEquals(16_800, ((Number) submitOrder.get("max")).intValue());
+
+        final Map<String, Object> searchApi = findItemByName(reqItems, "SearchCatalogApi");
+        assertNotNull("SearchCatalogApi must be present", searchApi);
+        assertEquals(14_500, ((Number) searchApi.get("max")).intValue());
+
+        final Map<String, Object> pdpReq = findItemByName(reqItems, "ProductDetailPage");
+        assertNotNull("ProductDetailPage must be present", pdpReq);
+        assertEquals(8_400, ((Number) pdpReq.get("max")).intValue());
+
+        final Map<String, Object> customTimers = parseJsGlobal(new File(modernRun3ReportDir, "js/custom-timers-data.js"), "XLT_CUSTOM_TIMERS");
+        final List<Map<String, Object>> ctItems = (List<Map<String, Object>>) customTimers.get("items");
+        final Map<String, Object> invRes = findItemByName(ctItems, "InventoryReservation");
+        assertNotNull("InventoryReservation custom timer must be present", invRes);
+        assertEquals(2_600, ((Number) invRes.get("max")).intValue());
 
         // 7. Config bundle: secret properties masked, load profile + jvmargs + rating present
-        final Map<String, Object> configBundle = parseJsGlobal(new File(run3ReportDir, "js/config-data.js"), "XLT_CONFIG");
+        final Map<String, Object> configBundle = parseJsGlobal(new File(modernRun3ReportDir, "js/config-data.js"), "XLT_CONFIG");
         final String rawConfigJson = OBJECT_MAPPER.writeValueAsString(configBundle);
         assertFalse("secret.apiToken raw value must be masked", rawConfigJson.contains("regression-secret-token-value"));
         assertFalse("storefront.db.password raw value must be masked", rawConfigJson.contains("regression-db-password-value"));
@@ -282,41 +329,49 @@ public class ReportRegressionTest
         assertEquals("Load profile must list all 3 test cases", 3, loadProfile.size());
 
         // 8. Network bundle: methods, response codes, content types, hosts, IPs
-        final Map<String, Object> network = parseJsGlobal(new File(run3ReportDir, "js/network-data.js"), "XLT_NETWORK");
+        final Map<String, Object> network = parseJsGlobal(new File(modernRun3ReportDir, "js/network-data.js"), "XLT_NETWORK");
         assertTrue("Multiple HTTP methods must be recorded", ((List<?>) network.get("methods")).size() >= 3);
         assertTrue("Multiple HTTP status codes must be recorded", ((List<?>) network.get("responseCodes")).size() >= 5);
         assertTrue("Multiple content types must be recorded", ((List<?>) network.get("contentTypes")).size() >= 4);
         assertTrue("Multiple target IPs must be recorded", ((List<?>) network.get("ips")).size() >= 4);
 
         // 9. Scorecard bundle
-        final Map<String, Object> scorecard = parseJsGlobal(new File(run3ReportDir, "js/scorecard-data.js"), "XLT_SCORECARD");
+        final Map<String, Object> scorecard = parseJsGlobal(new File(modernRun3ReportDir, "js/scorecard-data.js"), "XLT_SCORECARD");
         assertNotNull("js/scorecard-data.js must exist when scorecard is configured", scorecard);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    public void testModernSingleRun_BaselineWithScorecardAndWithoutPdf() throws Exception
+    public void testModernSingleRun_BaselineAndImprovedWithScorecardAndWithoutPdf() throws Exception
     {
-        assertTrue("scorecard.xml must exist", new File(run1ReportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
-        assertTrue("scorecard.html must exist", new File(run1ReportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
-        assertFalse("load-report.pdf must NOT exist when --pdf is disabled",
-                    new File(run1ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
+        for (final File reportDir : List.of(modernRun1ReportDir, modernRun2ReportDir))
+        {
+            assertTrue("scorecard.xml must exist in " + reportDir.getName(),
+                       new File(reportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
+            assertTrue("scorecard.html must exist in " + reportDir.getName(),
+                       new File(reportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
+            assertTrue("Charts must exist in " + reportDir.getName(),
+                       new File(reportDir, "charts/requests/All Requests.webp").isFile());
+            assertFalse("load-report.pdf must NOT exist when --pdf is disabled",
+                        new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
 
-        final Map<String, Object> meta = parseJsGlobal(new File(run1ReportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("pdfReportGenerated"));
+            final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+            assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+            assertEquals(Boolean.FALSE, meta.get("pdfReportGenerated"));
 
-        final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
-        assertNotNull("Scorecard summary must be present", scorecardSummary);
-        assertEquals(Boolean.TRUE, scorecardSummary.get("present"));
-        assertEquals("PASSED", scorecardSummary.get("result"));
+            final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
+            assertNotNull("Scorecard summary must be present", scorecardSummary);
+            assertEquals(Boolean.TRUE, scorecardSummary.get("present"));
+            assertEquals("PASSED", scorecardSummary.get("result"));
+        }
     }
 
     @Test
     @SuppressWarnings("unchecked")
     public void testModernSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
-        final File reportDir = TEMP_ROOT.newFolder("report-modern-no-sc-no-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, true, false, null);
+        final File reportDir = prepareReportDir("modern-no-scorecard-no-pdf");
+        runSingleReport(noScorecardResultsDir, reportDir, false, null);
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
@@ -332,6 +387,7 @@ public class ReportRegressionTest
                     new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull("meta.scorecard object must be present with present=false", scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
@@ -342,55 +398,122 @@ public class ReportRegressionTest
     @SuppressWarnings("unchecked")
     public void testModernSingleRun_WithoutScorecardWithPdf() throws Exception
     {
-        final File reportDir = TEMP_ROOT.newFolder("report-modern-no-sc-with-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, true, true, null);
+        final File reportDir = prepareReportDir("modern-no-scorecard-with-pdf");
+        runSingleReport(noScorecardResultsDir, reportDir, true, null);
 
         assertFalse("scorecard.xml must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertValidPdf(new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull(scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
         assertEquals(Boolean.TRUE, meta.get("pdfReportGenerated"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testModernSingleRun_WithoutRatingAndWithoutComment() throws Exception
+    {
+        final Path resultsDir = new File(resultsRoot, "run-1-no-rating-no-comment").toPath();
+        ReportRegressionDatasetGenerator.generateRun(resultsDir, RunProfile.RUN_1_BASELINE,
+                                                     DatasetOptions.full().withRating(false).withComment(false));
+
+        final File reportDir = prepareReportDir("modern-no-rating-no-comment");
+        runSingleReport(resultsDir, reportDir, false, null);
+
+        final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
+
+        final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertTrue("overview.comments must be empty", ((List<?>) overview.get("comments")).isEmpty());
+        assertNull("overview.rating must be omitted when rating is disabled", overview.get("rating"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testModernSingleRun_CommentOnlyWithoutRating() throws Exception
+    {
+        final Path resultsDir = new File(resultsRoot, "run-1-comment-only").toPath();
+        ReportRegressionDatasetGenerator.generateRun(resultsDir, RunProfile.RUN_1_BASELINE,
+                                                     DatasetOptions.full().withRating(false).withComment(true));
+
+        final File reportDir = prepareReportDir("modern-comment-only");
+        runSingleReport(resultsDir, reportDir, false, null);
+
+        final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertFalse("meta.comments must be populated", ((List<?>) meta.get("comments")).isEmpty());
+
+        final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertFalse("overview.comments must be populated", ((List<?>) overview.get("comments")).isEmpty());
+        assertNull("overview.rating must be omitted when rating is disabled", overview.get("rating"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testModernSingleRun_RatingOnlyWithoutComment() throws Exception
+    {
+        final Path resultsDir = new File(resultsRoot, "run-1-rating-only").toPath();
+        ReportRegressionDatasetGenerator.generateRun(resultsDir, RunProfile.RUN_1_BASELINE,
+                                                     DatasetOptions.full().withRating(true).withComment(false));
+
+        final File reportDir = prepareReportDir("modern-rating-only");
+        runSingleReport(resultsDir, reportDir, false, null);
+
+        final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
+
+        final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertTrue("overview.comments must be empty", ((List<?>) overview.get("comments")).isEmpty());
+        final Map<String, Object> rating = (Map<String, Object>) overview.get("rating");
+        assertNotNull("overview.rating must be populated when rating is enabled", rating);
+        assertEquals("4", rating.get("score"));
+        assertEquals("Baseline release candidate", rating.get("summary"));
+    }
+
     // -------------------------------------------------------------------------
-    // Classic Single-Run Reports
+    // Classic Single-Run Reports (All 3 Runs + Config Variants)
     // -------------------------------------------------------------------------
 
     @Test
-    public void testClassicSingleRun_RegressionWithChartsScorecardAndPdf() throws Exception
+    public void testClassicSingleRun_AllThreeRunsWithChartsAndScorecard() throws Exception
     {
-        final File classicDir = TEMP_ROOT.newFolder("report-classic-full");
-        runSingleReport(fullRuns.get(RunProfile.RUN_3_REGRESSION).getResultDirectory(), classicDir, false, true, classicUiProps());
-
-        for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
+        for (final File classicDir : List.of(classicRun1ReportDir, classicRun2ReportDir, classicRun3ReportDir))
         {
-            assertTrue("Missing classic page: " + page, new File(classicDir, page).isFile());
+            for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
+            {
+                assertTrue("Missing classic page " + page + " in " + classicDir.getName(), new File(classicDir, page).isFile());
+            }
+            assertTrue("Classic scorecard.html must exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
+            assertTrue("Classic scorecard.xml must exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
+            assertTrue("Classic ai-data.md must exist", new File(classicDir, "ai-data.md").isFile());
+            assertTrue("Classic CSS must exist", new File(classicDir, "css/default.css").isFile());
+            assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
+            assertTrue("Classic SubmitOrderApi chart must exist", new File(classicDir, "charts/requests/SubmitOrderApi.webp").isFile());
+            assertFalse("Modern js/report-meta.js must NOT exist in classic mode", new File(classicDir, "js/report-meta.js").exists());
         }
-        assertTrue("Classic scorecard.html must exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
-        assertTrue("Classic scorecard.xml must exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).isFile());
-        assertTrue("Classic ai-data.md must exist", new File(classicDir, "ai-data.md").isFile());
-        assertTrue("Classic CSS must exist", new File(classicDir, "css/default.css").isFile());
-        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
-        assertTrue("Classic SubmitOrderApi chart must exist", new File(classicDir, "charts/requests/SubmitOrderApi.webp").isFile());
-        assertFalse("Modern js/report-meta.js must NOT exist in classic mode", new File(classicDir, "js/report-meta.js").exists());
 
-        assertValidPdf(new File(classicDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
+        assertFalse("Classic run-1 should not have PDF", new File(classicRun1ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
+        assertFalse("Classic run-2 should not have PDF", new File(classicRun2ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
+        assertValidPdf(new File(classicRun3ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
     }
 
     @Test
     public void testClassicSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
-        final File classicDir = TEMP_ROOT.newFolder("report-classic-no-sc-no-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, true, false, classicUiProps());
+        final File classicDir = prepareReportDir("classic-no-scorecard-no-pdf");
+        runSingleReport(noScorecardResultsDir, classicDir, false, classicUiProps());
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
             assertTrue("Missing classic page without scorecard: " + page, new File(classicDir, page).isFile());
         }
+        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("load-report.pdf must NOT exist", new File(classicDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
@@ -400,9 +523,10 @@ public class ReportRegressionTest
     @Test
     public void testClassicSingleRun_WithoutScorecardWithPdf() throws Exception
     {
-        final File classicDir = TEMP_ROOT.newFolder("report-classic-no-sc-with-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, true, true, classicUiProps());
+        final File classicDir = prepareReportDir("classic-no-scorecard-with-pdf");
+        runSingleReport(noScorecardResultsDir, classicDir, true, classicUiProps());
 
+        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("Modern js/report-meta.js must NOT exist", new File(classicDir, "js/report-meta.js").exists());
@@ -417,12 +541,12 @@ public class ReportRegressionTest
     @SuppressWarnings("unchecked")
     public void testModernDiffReport_BaselineVsRegression() throws Exception
     {
-        final File diffOutDir = TEMP_ROOT.newFolder("report-diff-modern");
+        final File diffOutDir = prepareReportDir("diff-modern");
         runJavaCli(DiffReportGeneratorMain.class,
                    Map.of(DiffReportGeneratorConfiguration.PROP_UI_MODE, "modern"),
                    "-o", diffOutDir.getAbsolutePath(),
-                   run1ReportDir.getAbsolutePath(),
-                   run3ReportDir.getAbsolutePath());
+                   modernRun1ReportDir.getAbsolutePath(),
+                   modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("diffreport.xml must exist", new File(diffOutDir, XltConstants.DIFF_REPORT_XML_FILENAME).isFile());
         assertTrue("comparison-snapshot.json must exist", new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
@@ -464,12 +588,12 @@ public class ReportRegressionTest
     @Test
     public void testClassicDiffReport_BaselineVsRegression() throws Exception
     {
-        final File diffOutDir = TEMP_ROOT.newFolder("report-diff-classic");
+        final File diffOutDir = prepareReportDir("diff-classic");
         runJavaCli(DiffReportGeneratorMain.class,
                    Map.of(DiffReportGeneratorConfiguration.PROP_UI_MODE, "classic"),
                    "-o", diffOutDir.getAbsolutePath(),
-                   run1ReportDir.getAbsolutePath(),
-                   run3ReportDir.getAbsolutePath());
+                   classicRun1ReportDir.getAbsolutePath(),
+                   classicRun3ReportDir.getAbsolutePath());
 
         assertTrue("diffreport.xml must exist", new File(diffOutDir, XltConstants.DIFF_REPORT_XML_FILENAME).isFile());
         for (final String page : CLASSIC_DIFF_HTML_PAGES)
@@ -495,13 +619,13 @@ public class ReportRegressionTest
     @SuppressWarnings("unchecked")
     public void testModernTrendReport_ThreeRunProgression() throws Exception
     {
-        final File trendOutDir = TEMP_ROOT.newFolder("report-trend-modern");
+        final File trendOutDir = prepareReportDir("trend-modern");
         runJavaCli(TrendReportGeneratorMain.class,
                    Map.of(TrendReportGeneratorConfiguration.PROP_UI_MODE, "modern"),
                    "-o", trendOutDir.getAbsolutePath(),
-                   run1ReportDir.getAbsolutePath(),
-                   run2ReportDir.getAbsolutePath(),
-                   run3ReportDir.getAbsolutePath());
+                   modernRun1ReportDir.getAbsolutePath(),
+                   modernRun2ReportDir.getAbsolutePath(),
+                   modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("trendreport.xml must exist", new File(trendOutDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile());
         assertTrue("comparison-snapshot.json must exist", new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
@@ -542,13 +666,13 @@ public class ReportRegressionTest
     @Test
     public void testClassicTrendReport_ThreeRunProgression() throws Exception
     {
-        final File trendOutDir = TEMP_ROOT.newFolder("report-trend-classic");
+        final File trendOutDir = prepareReportDir("trend-classic");
         runJavaCli(TrendReportGeneratorMain.class,
                    Map.of(TrendReportGeneratorConfiguration.PROP_UI_MODE, "classic"),
                    "-o", trendOutDir.getAbsolutePath(),
-                   run1ReportDir.getAbsolutePath(),
-                   run2ReportDir.getAbsolutePath(),
-                   run3ReportDir.getAbsolutePath());
+                   classicRun1ReportDir.getAbsolutePath(),
+                   classicRun2ReportDir.getAbsolutePath(),
+                   classicRun3ReportDir.getAbsolutePath());
 
         assertTrue("trendreport.xml must exist", new File(trendOutDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile());
         for (final String page : CLASSIC_TREND_HTML_PAGES)
@@ -572,6 +696,14 @@ public class ReportRegressionTest
     // Helpers
     // -------------------------------------------------------------------------
 
+    private static File prepareReportDir(final String name) throws IOException
+    {
+        final File dir = new File(reportsRoot, name);
+        FileUtils.deleteQuietly(dir);
+        FileUtils.forceMkdir(dir);
+        return dir;
+    }
+
     private static Properties classicUiProps()
     {
         final Properties props = new Properties();
@@ -579,12 +711,11 @@ public class ReportRegressionTest
         return props;
     }
 
-    private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean noCharts,
-                                        final boolean pdfReport, final Properties cliProps)
+    private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean pdfReport, final Properties cliProps)
         throws Exception
     {
         final FileObject inputDirObj = VFS.getManager().resolveFile(resultsDir.toAbsolutePath().toString());
-        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, noCharts, noCharts, pdfReport,
+        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, false, false, pdfReport,
                                                               null, cliProps, null, null, null, null);
         generator.generateReport(false);
     }

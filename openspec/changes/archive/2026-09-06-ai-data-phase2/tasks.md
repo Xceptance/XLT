@@ -146,7 +146,7 @@
 ## 9. Verification
 
 - [x] 9.1 Regenerate against
-      `reports/xlt-result-ariat-lt-2025-315-20251119-165727/testreport.xml` and diff section sizes
+      `reports/xlt-result-acme-lt-2025-315-20251119-165727/testreport.xml` and diff section sizes
       against the 149,707-byte baseline; confirm ~35 KB
 - [x] 9.2 Confirm the ramp-up plateau is visible in the time series and matches `rampUpPeriod`
 - [x] 9.3 Confirm the 404s and redirects are now visible via the Response Codes section
