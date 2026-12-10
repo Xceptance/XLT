@@ -271,6 +271,7 @@ public class ModernComparisonReportGeneratorTest
         }
         assertTrue(new File(outDir, "css/style.css").isFile());
         assertTrue(new File(outDir, "css/comparison.css").isFile());
+        assertTrue(new File(outDir, "js/page-loader.js").isFile());
         assertTrue(new File(outDir, "js/echarts-6.0.0.min.js").isFile());
         assertTrue(new File(outDir, "js/report-utils.js").isFile());
         assertTrue(new File(outDir, "js/table-copy-markdown.js").isFile());

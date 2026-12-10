@@ -81,7 +81,7 @@ public class ModernComparisonReportGenerator
 
     private static final List<String> WEB_VITAL_METRICS = List.of("lcp", "cls", "inp", "fcp", "fid", "ttfb");
 
-    private static final List<String> SHARED_JS_ASSETS = List.of("theme.js", "report-utils.js", "table-copy-markdown.js",
+    private static final List<String> SHARED_JS_ASSETS = List.of("theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
                                                                  "echarts-6.0.0.min.js");
 
     private final ModernReportGenerator reportHelper = new ModernReportGenerator();

@@ -7,10 +7,7 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
   <script src="js/theme.js"></script>
-  <script src="js/report-meta.js"></script>
-  <script src="js/report-utils.js"></script>
-  <script src="js/nav.js"></script>
-  <script src="js/table-copy-markdown.js"></script>
+  <script src="js/page-loader.js"></script>
 </head>
 <body>
   <!-- Header -->
@@ -243,7 +240,14 @@
     <div></div>
   </footer>
 
+  <script>window.XLT_LOADER&&window.XLT_LOADER.mount();</script>
+  <script src="js/report-meta.js"></script>
+  <script src="js/report-utils.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/table-copy-markdown.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(35,"Loading scorecard data…");</script>
   <script src="js/scorecard-data.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering scorecard…");</script>
   <script src="js/scorecard-page.js"></script>
 </body>
 </html>

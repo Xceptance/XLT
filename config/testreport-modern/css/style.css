@@ -1479,6 +1479,7 @@ html.dark-theme .wb-kpi-val.highlight-cph {
 
 .workbench-stage,
 .wb-chart-stage {
+  position: relative;
   padding: 12px 16px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -4733,8 +4734,15 @@ html.dark-theme .info-tip-popover {
   .hotspot-footer-btn,
   .chart-crosshair-overlay,
   .info-tip-wrap,
-  .info-tip-popover {
+  .info-tip-popover,
+  .xlt-top-progress-wrap,
+  .xlt-page-loader,
+  .wb-chart-loader {
     display: none !important;
+  }
+  html.xlt-loading main.main-content {
+    opacity: 1 !important;
+    pointer-events: auto !important;
   }
   .report-context-bar {
     background: #ffffff !important;
@@ -4792,6 +4800,364 @@ html.dark-theme .info-tip-popover {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   Dynamic Page Loading Progress Bar & Chart Loading Spinner
+   ============================================================================ */
+html.xlt-loading main.main-content {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.xlt-loaded-slow main.main-content {
+  animation: xlt-content-fade-in 0.18s ease-out;
+}
+
+@keyframes xlt-content-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Shared custom-styled native <progress> bar (determinate & indeterminate) */
+progress.xlt-progress-bar {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  container-type: inline-size;
+  --progress-bar-radius: 1e5px;
+  --progress-bar-track: var(--bg-subtle);
+  --progress-bar-fill: var(--brand-blue);
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.4s;
+  border-radius: var(--progress-bar-radius);
+  background: var(--progress-bar-track);
+}
+
+progress.xlt-progress-bar:dir(rtl) {
+  --progress-bar-indeterminate-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+progress.xlt-progress-bar:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
+}
+
+progress.xlt-progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.xlt-progress-bar::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.24s ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+progress.xlt-progress-bar::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.24s ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes progress-bar-indeterminate {
+  from, to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+/* 1. Slim top progress bar pinned along the bottom edge of .top-header */
+.xlt-top-progress-wrap {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 3px;
+  pointer-events: none;
+  z-index: 205;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.xlt-top-progress-wrap.is-active {
+  visibility: visible;
+  animation: xlt-loader-reveal 0.16s ease 0.08s forwards;
+}
+
+.xlt-top-progress-wrap.is-active.is-immediate {
+  animation: none;
+  opacity: 1;
+}
+
+.xlt-top-progress-wrap.is-finishing {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+progress.xlt-top-progress {
+  block-size: 3px;
+  --progress-bar-radius: 0;
+  --progress-bar-track: rgba(255, 255, 255, 0.12);
+  --progress-bar-fill: #60a5fa;
+  --progress-bar-indeterminate-size: 28%;
+  --progress-bar-indeterminate-animation-duration: 1.25s;
+}
+
+/* 2. Centered loading status card (revealed only when page load exceeds ~140ms) */
+.xlt-page-loader {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-start: calc(var(--header-height) + 76px);
+  z-index: 180;
+  display: flex;
+  justify-content: center;
+  padding-inline: 16px;
+  pointer-events: none;
+  opacity: 0;
+  animation: xlt-loader-reveal 0.18s ease 0.14s forwards;
+}
+
+@keyframes xlt-loader-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.xlt-page-loader-card {
+  pointer-events: auto;
+  inline-size: min(380px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.xlt-page-loader-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.xlt-page-loader-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.xlt-page-loader-pct {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+progress.xlt-loader-bar {
+  block-size: 6px;
+  --progress-bar-radius: 1e5px;
+  --progress-bar-track: var(--bg-subtle);
+  --progress-bar-fill: var(--brand-blue);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
+}
+
+html.dark-theme progress.xlt-loader-bar {
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.xlt-page-loader-detail {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3. Indeterminate Loading Spinner (<progress class="loading-spinner">) for chart images */
+@property --arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --progress-dash-animation {
+  syntax: "*";
+  inherits: false;
+  initial-value: , progress-dash 3s ease-in-out infinite;
+}
+
+progress.loading-spinner:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+progress.loading-spinner:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+progress.loading-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+progress.loading-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.loading-spinner:indeterminate {
+  --_from: calc(90deg + var(--arc-start, 0deg));
+  --_to: calc(90deg + var(--arc-end, 158deg));
+  --size: 32px;
+  --thickness: 3px;
+  --spinner-color: var(--brand-blue);
+  --track-color: var(--border-subtle);
+  --spinner-duration: 1.2s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: block;
+  inline-size: var(--size);
+  block-size: var(--size);
+  border-radius: 50%;
+  appearance: none;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+
+  animation:
+    progress-spin var(--_used-spinner-duration) linear infinite
+    var(--progress-dash-animation, );
+}
+
+@supports (background-clip: border-area) {
+  progress.loading-spinner:indeterminate {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.loading-spinner:indeterminate {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+}
+
+@keyframes progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes progress-dash {
+  from {
+    --arc-start: 0deg;
+    --arc-end: 3deg;
+  }
+  50% {
+    --arc-start: 100deg;
+    --arc-end: 358deg;
+  }
+  to {
+    --arc-start: 360deg;
+    --arc-end: 363deg;
+  }
+}
+
+.wb-chart-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.78);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+  opacity: 0;
+  animation: xlt-loader-reveal 0.16s ease 0.14s forwards;
+}
+
+html.dark-theme .wb-chart-loader {
+  background: rgba(18, 18, 18, 0.78);
+}
+
+.wb-chart-loader-text {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+@media (forced-colors: active) {
+  progress.xlt-progress-bar {
+    forced-color-adjust: none;
+    --progress-bar-track: Canvas;
+    --progress-bar-fill: Highlight;
+    border: 1px solid CanvasText;
+  }
+  progress.loading-spinner:indeterminate {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+}
+
+/* Preserve calm, visible progress motion under prefers-reduced-motion
+   (overrides the global 0.01ms reset above so Chromium indeterminate fills remain visible). */
+@media (prefers-reduced-motion: reduce) {
+  progress.xlt-progress-bar {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+  progress.loading-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --progress-dash-animation: ;
+    --arc-end: 158deg;
+    animation-duration: 6s !important;
+  }
+  .xlt-page-loader,
+  .xlt-top-progress-wrap.is-active,
+  .wb-chart-loader {
+    animation-delay: 0.14s !important;
     animation-duration: 0.01ms !important;
   }
 }

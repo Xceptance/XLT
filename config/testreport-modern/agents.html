@@ -7,13 +7,7 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
   <script src="js/theme.js"></script>
-  <script src="js/report-meta.js"></script>
-  <script src="js/report-utils.js"></script>
-  <script src="js/nav.js"></script>
-  <script src="js/chart-lightbox.js"></script>
-  <script src="js/table-copy-markdown.js"></script>
-  <script src="js/agents-data.js"></script>
-  <script src="js/workbench.js"></script>
+  <script src="js/page-loader.js"></script>
 </head>
 <body>
   <!-- Header -->
@@ -209,6 +203,16 @@
     <div></div>
   </footer>
 
+  <script>window.XLT_LOADER&&window.XLT_LOADER.mount();</script>
+  <script src="js/report-meta.js"></script>
+  <script src="js/report-utils.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/chart-lightbox.js"></script>
+  <script src="js/table-copy-markdown.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(35,"Loading agents data…","agents");</script>
+  <script src="js/agents-data.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering agents…","agents");</script>
+  <script src="js/workbench.js"></script>
   <script>
     /**
      * Agents telemetry view controller.

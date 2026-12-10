@@ -7,15 +7,7 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
   <script src="js/theme.js"></script>
-  <script src="js/report-meta.js"></script>
-  <script src="js/report-utils.js"></script>
-  <script src="js/nav.js"></script>
-  <script src="js/chart-lightbox.js"></script>
-  <script src="js/table-copy-markdown.js"></script>
-  <script src="js/echarts-6.0.0.min.js"></script>
-  <script src="js/dynamic-chart.js"></script>
-  <script src="js/page-load-timings-data.js"></script>
-  <script src="js/workbench.js"></script>
+  <script src="js/page-loader.js"></script>
 </head>
 <body>
   <!-- Header -->
@@ -256,6 +248,19 @@ xlt.clientperformance.recording = true</pre>
     <div></div>
   </footer>
 
+  <script>window.XLT_LOADER&&window.XLT_LOADER.mount();</script>
+  <script src="js/report-meta.js"></script>
+  <script src="js/report-utils.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/chart-lightbox.js"></script>
+  <script src="js/table-copy-markdown.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(25,"Loading chart engine…","pageLoadTimings");</script>
+  <script src="js/echarts-6.0.0.min.js"></script>
+  <script src="js/dynamic-chart.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(55,"Loading page load timings data…","pageLoadTimings");</script>
+  <script src="js/page-load-timings-data.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering page load timings…","pageLoadTimings");</script>
+  <script src="js/workbench.js"></script>
   <script>
     /**
      * Page Load Timings (W3C Navigation / Paint) view controller.

@@ -1622,8 +1622,10 @@
           window.XltDynamicChart.dispose(prevEchart);
         }
         if (!chartsAvailable) {
+          wbStage.style.minBlockSize = "";
           wbStage.innerHTML = '<div class="cell-muted" style="padding:28px;text-align:center;">Charts were not generated for this report (<code>-noCharts</code>).</div>';
         } else if (activeTabObj.type === "echart") {
+          wbStage.style.minBlockSize = "";
           wbStage.innerHTML = '<div class="wb-echart-box" id="wb-echart-canvas"></div>';
           var canvas = document.getElementById("wb-echart-canvas");
           if (window.XltDynamicChart) {
@@ -1632,7 +1634,28 @@
         } else {
           var src = buildChartUrl(item, activeTabObj);
           var title = item.name + " — " + activeTabObj.label;
+          var prevH = wbStage.offsetHeight;
+          if (prevH > 0) wbStage.style.minBlockSize = prevH + "px";
           wbStage.innerHTML = '<img class="zoomable-chart" src="' + escHtml(src) + '" alt="' + escHtml(title) + '" data-chart-title="' + escHtml(title) + '" />';
+          var stageImg = wbStage.querySelector("img.zoomable-chart");
+          if (stageImg && !stageImg.complete) {
+            var chartLoader = document.createElement("div");
+            chartLoader.className = "wb-chart-loader";
+            chartLoader.innerHTML =
+              '<progress class="loading-spinner" aria-label="Loading chart"></progress>' +
+              '<span class="wb-chart-loader-text">Loading chart\u2026</span>';
+            wbStage.appendChild(chartLoader);
+            var clearChartLoading = function () {
+              if (chartLoader.parentNode === wbStage) {
+                chartLoader.remove();
+                wbStage.style.minBlockSize = "";
+              }
+            };
+            stageImg.addEventListener("load", clearChartLoading, { once: true });
+            stageImg.addEventListener("error", clearChartLoading, { once: true });
+          } else {
+            wbStage.style.minBlockSize = "";
+          }
         }
       }
 

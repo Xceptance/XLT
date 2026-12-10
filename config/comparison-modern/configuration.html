@@ -8,12 +8,7 @@
   <link rel="stylesheet" href="css/comparison.css" />
   <link rel="icon" href="images/favicon.svg" type="image/svg+xml" />
   <script src="js/theme.js"></script>
-  <script src="js/report-meta.js"></script>
-  <script src="js/report-utils.js"></script>
-  <script src="js/comparison-nav.js"></script>
-  <script src="js/table-copy-markdown.js"></script>
-  <script src="js/config-data.js"></script>
-  <script src="js/comparison-pages.js"></script>
+  <script src="js/page-loader.js"></script>
 </head>
 <body>
   <header class="top-header">
@@ -136,6 +131,15 @@
     <div></div>
   </footer>
 
+  <script>window.XLT_LOADER&&window.XLT_LOADER.mount();</script>
+  <script src="js/report-meta.js"></script>
+  <script src="js/report-utils.js"></script>
+  <script src="js/comparison-nav.js"></script>
+  <script src="js/table-copy-markdown.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(35,"Loading configuration data…","properties");</script>
+  <script src="js/config-data.js"></script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering configuration…","properties");</script>
+  <script src="js/comparison-pages.js"></script>
   <script>window.XltComparisonPages.init("configuration");</script>
 </body>
 </html>
