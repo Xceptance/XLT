@@ -1228,9 +1228,15 @@
       if (copyBtn) {
         var preId = copyBtn.getAttribute("data-copy-trace");
         var preEl = document.getElementById(preId);
-        if (preEl && navigator.clipboard) {
+        var copyFn = UI.copyTextToClipboard || function (txt) {
+          return navigator.clipboard && navigator.clipboard.writeText
+            ? navigator.clipboard.writeText(txt).then(function () { return true; }, function () { return false; })
+            : Promise.resolve(false);
+        };
+        if (preEl) {
           clearTimeout(copyBtn._copyTimer);
-          navigator.clipboard.writeText(preEl.textContent).then(function () {
+          copyFn(preEl.textContent).then(function (ok) {
+            if (!ok) return;
             copyBtn.innerHTML = CHECK_ICON_SVG;
             copyBtn.classList.add("copied");
             copyBtn.title = "Copied stack trace";

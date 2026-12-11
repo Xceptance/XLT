@@ -155,16 +155,16 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
 
         if (!highVolumeDensity)
         {
-            drawInterquartileBand(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, ts, itemCount);
+            drawInterquartileBand(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, tsDataset, series, itemCount);
             return;
         }
 
-        drawDensityField(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, ts, itemCount);
+        drawDensityField(g2, dataArea, domainAxis, rangeAxis, domainEdge, rangeEdge, tsDataset, series, ts, itemCount);
     }
 
     private void drawInterquartileBand(final Graphics2D g2, final Rectangle2D dataArea, final ValueAxis domainAxis,
                                        final ValueAxis rangeAxis, final RectangleEdge domainEdge, final RectangleEdge rangeEdge,
-                                       final TimeSeries ts, final int itemCount)
+                                       final TimeSeriesCollection tsDataset, final int series, final int itemCount)
     {
         if (p25 == null || p75 == null)
         {
@@ -172,7 +172,7 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         }
 
         final int count = Math.min(itemCount, Math.min(p25.length, p75.length));
-        if (count < 2)
+        if (count < 1)
         {
             return;
         }
@@ -207,7 +207,7 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
                 }
             }
 
-            final double x = domainAxis.valueToJava2D(ts.getTimePeriod(i).getMiddleMillisecond(), dataArea, domainEdge);
+            final double x = domainAxis.valueToJava2D(tsDataset.getXValue(series, i), dataArea, domainEdge);
             if (!Double.isFinite(x))
             {
                 continue;
@@ -223,8 +223,40 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             rawValid++;
         }
 
-        if (rawValid < 2)
+        if (rawValid < 1)
         {
+            return;
+        }
+
+        if (rawValid == 1)
+        {
+            double yTop = rangeAxis.valueToJava2D(rawHis[0], dataArea, rangeEdge);
+            double yBot = rangeAxis.valueToJava2D(rawLos[0], dataArea, rangeEdge);
+            if (!Double.isFinite(yTop) || !Double.isFinite(yBot))
+            {
+                return;
+            }
+            if (Math.abs(yBot - yTop) < 1.5)
+            {
+                final double midY = 0.5 * (yTop + yBot);
+                yTop = midY - 1.0;
+                yBot = midY + 1.0;
+            }
+            final double x0 = Math.max(dataArea.getMinX(), rawXs[0] - 3.0);
+            final double x1 = Math.min(dataArea.getMaxX(), rawXs[0] + 3.0);
+            if (x1 > x0)
+            {
+                renderRibbonRun(g2, dataArea, new double[]
+                    {
+                        x0, x1
+                    }, new double[]
+                    {
+                        yTop, yTop
+                    }, new double[]
+                    {
+                        yBot, yBot
+                    }, 0, 2);
+            }
             return;
         }
 
@@ -481,7 +513,7 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
 
     private void drawDensityField(final Graphics2D g2, final Rectangle2D dataArea, final ValueAxis domainAxis,
                                   final ValueAxis rangeAxis, final RectangleEdge domainEdge, final RectangleEdge rangeEdge,
-                                  final TimeSeries ts, final int itemCount)
+                                  final TimeSeriesCollection tsDataset, final int series, final TimeSeries ts, final int itemCount)
     {
         final double dataMinX = dataArea.getMinX();
         final double dataW = dataArea.getWidth();
@@ -513,9 +545,9 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         for (int i = 0; i < itemCount; i++)
         {
             final TimeSeriesDataItem dataItem = ts.getDataItem(i);
-            final double xVal = dataItem.getPeriod().getMiddleMillisecond();
+            final double xVal = tsDataset.getXValue(series, i);
             final double xJ2D = domainAxis.valueToJava2D(xVal, dataArea, domainEdge);
-            if (!Double.isFinite(xJ2D))
+            if (!Double.isFinite(xJ2D) || xJ2D < dataMinX || xJ2D > dataMinX + dataW)
             {
                 continue;
             }

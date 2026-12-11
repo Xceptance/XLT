@@ -26,6 +26,7 @@ import com.xceptance.common.util.AbstractConfiguration;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.engine.XltExecutionContext;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
+import com.xceptance.xlt.report.modern.ModernComparisonReportGenerator;
 
 /**
  * The trend report generator's configuration.
@@ -138,7 +139,10 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
         threadCount = getIntProperty(PROP_THREAD_COUNT, -1);
 
         uiMode = getEnumProperty(UiMode.class, PROP_UI_MODE, UiMode.MODERN);
-        linkToReports = getBooleanProperty(PROP_LINK_TO_REPORTS, false);
+        final String rawLinkToReports = getStringProperty(PROP_LINK_TO_REPORTS, null);
+        linkToReports = rawLinkToReports != null
+                        ? ModernComparisonReportGenerator.parseLinkToReportsOptionValue(rawLinkToReports)
+                        : false;
 
         // load the transformation configuration
         outputFileNames = new ArrayList<String>();

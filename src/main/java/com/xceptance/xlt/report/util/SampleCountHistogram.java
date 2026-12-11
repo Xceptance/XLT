@@ -38,7 +38,7 @@ final class SampleCountHistogram
 
     private static final int SUB_COUNT = 1 << SUB_SHIFT;
 
-    private static final int MAX_OCTAVE = 22;
+    private static final int MAX_OCTAVE = 26;
 
     static final int BIN_COUNT = 32 + MAX_OCTAVE * SUB_COUNT;
 

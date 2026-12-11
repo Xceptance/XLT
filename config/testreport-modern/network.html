@@ -118,7 +118,7 @@
     <div class="sr-only" aria-live="polite" id="table-sort-status"></div>
 
     <!-- Network Progression Charts -->
-    <section class="card" id="net-charts-section">
+    <section class="card" id="net-charts-section" hidden>
       <div class="card-header">
         <div class="card-title">
           <span>Network Throughput &amp; Volume Progression</span>
@@ -130,25 +130,25 @@
           <div class="chart-panel">
             <div class="chart-panel-header"><strong>Requests Per Second</strong></div>
             <div class="chart-panel-body chart-canvas-light">
-              <img class="zoomable-chart" src="charts/RequestsPerSecond.webp" alt="Requests Per Second" data-chart-title="Requests Per Second" loading="lazy" decoding="async" />
+              <img class="zoomable-chart" data-src="charts/RequestsPerSecond.webp" alt="Requests Per Second" data-chart-title="Requests Per Second" loading="lazy" decoding="async" />
             </div>
           </div>
           <div class="chart-panel">
             <div class="chart-panel-header"><strong>Response Codes Progression</strong></div>
             <div class="chart-panel-body chart-canvas-light">
-              <img class="zoomable-chart" src="charts/ResponseCodesPerSecond.webp" alt="Response Codes Per Second" data-chart-title="Response Codes Per Second" loading="lazy" decoding="async" />
+              <img class="zoomable-chart" data-src="charts/ResponseCodesPerSecond.webp" alt="Response Codes Per Second" data-chart-title="Response Codes Per Second" loading="lazy" decoding="async" />
             </div>
           </div>
           <div class="chart-panel">
             <div class="chart-panel-header"><strong>Received Bandwidth (Download)</strong></div>
             <div class="chart-panel-body chart-canvas-light">
-              <img class="zoomable-chart" src="charts/ReceivedBytesPerSecond.webp" alt="Received Bytes Per Second" data-chart-title="Received Bytes Per Second" loading="lazy" decoding="async" />
+              <img class="zoomable-chart" data-src="charts/ReceivedBytesPerSecond.webp" alt="Received Bytes Per Second" data-chart-title="Received Bytes Per Second" loading="lazy" decoding="async" />
             </div>
           </div>
           <div class="chart-panel">
             <div class="chart-panel-header"><strong>Sent Bandwidth (Upload)</strong></div>
             <div class="chart-panel-body chart-canvas-light">
-              <img class="zoomable-chart" src="charts/SentBytesPerSecond.webp" alt="Sent Bytes Per Second" data-chart-title="Sent Bytes Per Second" loading="lazy" decoding="async" />
+              <img class="zoomable-chart" data-src="charts/SentBytesPerSecond.webp" alt="Sent Bytes Per Second" data-chart-title="Sent Bytes Per Second" loading="lazy" decoding="async" />
             </div>
           </div>
         </div>

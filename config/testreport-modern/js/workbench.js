@@ -901,6 +901,9 @@
       if (EXTRA_STAT_KEYS[col.key] || col.isExtraStat) classes.push("col-extra");
       if (classes.length) th.className = classes.join(" ");
       th.setAttribute("data-col-key", col.key);
+      if (col.type === "spark" || col.noCopy) {
+        th.setAttribute("data-no-copy", "true");
+      }
       if (col.title) th.title = col.title;
 
       if (col.sortable !== false) {
@@ -1345,6 +1348,21 @@
         window.scrollTo({ top: Math.max(0, window.scrollY + drift), behavior: "auto" });
       }
 
+      var pendingImgs = streamRoot.querySelectorAll
+        ? Array.prototype.slice.call(streamRoot.querySelectorAll("img.zoomable-chart"))
+        : [];
+      pendingImgs.forEach(function (img) {
+        if (!img.complete && typeof img.addEventListener === "function") {
+          img.addEventListener("load", function () {
+            if (scrollId !== currentRowScrollId || highlightedJumpRow !== card) return;
+            var settleDrift = card.getBoundingClientRect().top - getStreamCardClearance();
+            if (Math.abs(settleDrift) > 12) {
+              window.scrollTo({ top: Math.max(0, window.scrollY + settleDrift), behavior: "auto" });
+            }
+          }, { once: true });
+        }
+      });
+
       void card.offsetWidth;
       card.classList.add("is-jump-target");
       highlightedJumpRow = card;
@@ -1626,7 +1644,13 @@
           if (item.labels && item.labels.length) parts.push("Labels: " + item.labels.join(", "));
           if (item.method) parts.push("Method: " + item.method);
           if (item.urlPattern) parts.push("Rule: " + item.urlPattern);
-          else if (item.min !== undefined && item.max !== undefined) parts.push("Range: " + fmtInt(item.min) + " – " + fmtInt(item.max) + " ms");
+          else if (item.min !== undefined && item.max !== undefined) {
+            var rangeUnit = cfg.sparkUnit !== undefined ? (cfg.sparkUnit ? " " + cfg.sparkUnit : "") : " ms";
+            var fmtRangeVal = rangeUnit === ""
+              ? function (v) { return fmtDec(v, cfg.percentileDecimals !== undefined ? cfg.percentileDecimals : 1); }
+              : fmtInt;
+            parts.push("Range: " + fmtRangeVal(item.min) + " – " + fmtRangeVal(item.max) + rangeUnit);
+          }
           if (item.distinctUrls) parts.push(fmtInt(item.distinctUrls) + " distinct URLs");
           wbSub.textContent = parts.join(" • ") || (cfg.entityLabel + " Analytics");
         }
@@ -1907,9 +1931,12 @@
             existingImg.alt = title;
             existingImg.setAttribute("data-chart-title", title);
           } else {
+            var rgCfg = (window.XLT_META && window.XLT_META.reportGeneratorConfig) || {};
+            var chartW = Number(rgCfg.chartWidth) > 0 ? Math.round(Number(rgCfg.chartWidth)) : 900;
+            var chartH = Number(rgCfg.chartHeight) > 0 ? Math.round(Number(rgCfg.chartHeight)) : 400;
             var prevH = bodyEl.offsetHeight;
             if (prevH > 0) bodyEl.style.minBlockSize = prevH + "px";
-            bodyEl.innerHTML = '<img class="zoomable-chart" loading="lazy" decoding="async" src="' + escHtml(url) + '" alt="' + escHtml(title) + '" data-chart-title="' + escHtml(title) + '"/>';
+            bodyEl.innerHTML = '<img class="zoomable-chart" width="' + chartW + '" height="' + chartH + '" loading="lazy" decoding="async" src="' + escHtml(url) + '" alt="' + escHtml(title) + '" data-chart-title="' + escHtml(title) + '"/>';
             var newImg = bodyEl.querySelector("img.zoomable-chart");
             if (newImg && !newImg.complete) {
               if (prevH > 0) {

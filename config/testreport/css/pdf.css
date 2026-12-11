@@ -19,19 +19,19 @@
     margin: 12mm 12mm 14mm 12mm;
     @top-right {
         content: "XLT Performance Report";
-        font-family: Helvetica, Arial, sans-serif;
+        font-family: 'Roboto', Helvetica, Arial, sans-serif;
         font-size: 7.5pt;
         color: #888888;
     }
     @bottom-left {
         content: "Xceptance LoadTest";
-        font-family: Helvetica, Arial, sans-serif;
+        font-family: 'Roboto', Helvetica, Arial, sans-serif;
         font-size: 7.5pt;
         color: #888888;
     }
     @bottom-right {
         content: "Page " counter(page) " of " counter(pages);
-        font-family: Helvetica, Arial, sans-serif;
+        font-family: 'Roboto', Helvetica, Arial, sans-serif;
         font-size: 7.5pt;
         color: #888888;
     }
@@ -42,7 +42,7 @@
 }
 
 body {
-    font-family: Helvetica, Arial, sans-serif;
+    font-family: 'Roboto', Helvetica, Arial, sans-serif;
     font-size: 8pt;
     line-height: 1.35;
     color: #222222;

@@ -325,7 +325,8 @@ public class DoubleMinMaxValue
                 }
                 final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
                 final double lower = rangeAxis.getLowerBound();
-                final double upper = rangeAxis.getUpperBound();
+                final double upper = (rangeAxis instanceof ModernSplitRangeAxis splitAxis) ? splitAxis.getUpperMax()
+                                                                                           : rangeAxis.getUpperBound();
                 for (final double rawV : vals)
                 {
                     final double v = (logAxis && rawV < 1.0e-8) ? 1.0e-8 : rawV;

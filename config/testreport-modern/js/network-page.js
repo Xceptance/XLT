@@ -133,8 +133,17 @@
     }
 
     var chartsSec = document.getElementById("net-charts-section");
-    if (chartsSec && meta.chartsGenerated === false) {
-      chartsSec.hidden = true;
+    if (chartsSec) {
+      if (meta.chartsGenerated === false) {
+        chartsSec.hidden = true;
+      } else {
+        chartsSec.hidden = false;
+        Array.prototype.forEach.call(chartsSec.querySelectorAll("img[data-src]"), function (img) {
+          if (!img.getAttribute("src")) {
+            img.setAttribute("src", img.getAttribute("data-src"));
+          }
+        });
+      }
     }
 
     // 2. Hosts Table

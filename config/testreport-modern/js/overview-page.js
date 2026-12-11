@@ -85,12 +85,14 @@
     sec.className = "scorecard-banner" + (isFail ? " is-failed" : "");
 
     var failedRules = Array.isArray(sc.failedRules) ? sc.failedRules : [];
+    var sanitizeHtml = UI.sanitizeRichHtml || esc;
     var chipsHtml = failedRules.slice(0, 6).map(function (r) {
       var pillStyle = r.failsTest
         ? "color:var(--status-fail-text);border-color:var(--status-fail-border);background:var(--status-fail-bg);"
         : "color:var(--status-warn-text);border-color:var(--status-warn-border);background:var(--status-warn-bg);";
+      var encodedRuleId = encodeURIComponent(String(r.id == null ? "" : r.id));
       return (
-        '<a href="scorecard.html#rule-' + esc(r.id) + '" class="miss-chip" style="' + pillStyle + '">' +
+        '<a href="scorecard.html#rule-' + esc(encodedRuleId) + '" class="miss-chip" style="' + pillStyle + '">' +
           (r.failsTest ? "✕ " : "! ") + esc(r.name || r.id) +
           (r.value !== undefined && r.value !== "" ? ": <strong>" + esc(r.value) + "</strong>" : "") +
           (r.condition ? " (" + esc(r.condition) + ")" : "") +
@@ -192,8 +194,9 @@
     var containerHtml = (barHtml || summaryHtml)
       ? '<div class="rating-container">' + barHtml + summaryHtml + "</div>"
       : "";
+    var sanitizeHtml = UI.sanitizeRichHtml || esc;
     var evalHtml = evaluation
-      ? '<div class="rating-evaluation">' + evaluation + "</div>"
+      ? '<div class="rating-evaluation">' + sanitizeHtml(evaluation) + "</div>"
       : "";
 
     sec.hidden = false;
@@ -231,6 +234,7 @@
       return;
     }
 
+    var sanitizeHtml = UI.sanitizeRichHtml || esc;
     sec.hidden = false;
     sec.innerHTML =
       '<div class="comment-card">' +
@@ -241,7 +245,7 @@
         "</div>" +
         '<div class="comment-body">' +
           commentItems.map(function (c) {
-            return '<div class="paragraph">' + c + "</div>";
+            return '<div class="paragraph">' + sanitizeHtml(c) + "</div>";
           }).join("") +
         "</div>" +
       "</div>";

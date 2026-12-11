@@ -836,6 +836,7 @@ public class ReportGenerator
         parameters.put("productUrl", ProductInformation.getProductInformation().getProductURL());
         parameters.put("scorecardPresent", Boolean.valueOf(scorecardPresent));
         parameters.put("pdfReportPresent", Boolean.TRUE);
+        parameters.put("chartsEnabled", Boolean.valueOf(config.shouldChartsGenerated()));
         parameters.put("agentChartsEnabled", Boolean.valueOf(config.agentChartsEnabled()));
 
         if (scorecardPresent)

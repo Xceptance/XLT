@@ -97,7 +97,9 @@ public class ModernReportGenerator
         "<div[^>]*class\\s*=\\s*['\"][^'\"]*\\bxtc[_-]comment\\b[^'\"]*['\"][^>]*>\\s*<(?:strong|b)[^>]*>(.*?)</(?:strong|b)>",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("</?[a-zA-Z!][^>]*>");
+
+    private static final Pattern HTML_ENTITY_PATTERN = Pattern.compile("&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);");
 
     private static final Set<String> NUMERIC_CELL_TAGS = Set.of("int", "long", "double", "float", "big-decimal", "short", "byte");
 
@@ -1223,7 +1225,7 @@ public class ModernReportGenerator
             for (final Element lgEl : childElements(customLogsEl, "customLog"))
             {
                 final String scope = childText(lgEl, "scope", "");
-                final String path = childText(lgEl, "path", "").trim();
+                final String path = childText(lgEl, "path", "").trim().replace('\\', '/');
                 final long size = childLong(lgEl, "size", 0L);
                 final String fileName = path.contains("/") ? path.substring(path.lastIndexOf('/') + 1) : path;
                 final Map<String, Object> entry = new LinkedHashMap<>(4);
@@ -1327,15 +1329,26 @@ public class ModernReportGenerator
         }
 
         final List<Map<String, Object>> items = new ArrayList<>(agentNodes.size() + 1);
+        final Set<String> usedKeys = new LinkedHashSet<>();
         Map<String, Object> totals = null;
         if (summaryAgentsEl != null)
         {
             totals = parseAgentElement(summaryAgentsEl, true, agentsChartsDir);
+            usedKeys.add(String.valueOf(totals.get("key")));
             items.add(totals);
         }
         for (final Element agEl : agentNodes)
         {
-            items.add(parseAgentElement(agEl, false, agentsChartsDir));
+            final Map<String, Object> agentItem = parseAgentElement(agEl, false, agentsChartsDir);
+            final String baseKey = String.valueOf(agentItem.get("key"));
+            String uniqueKey = baseKey;
+            int suffix = 2;
+            while (!usedKeys.add(uniqueKey))
+            {
+                uniqueKey = baseKey + "#" + suffix++;
+            }
+            agentItem.put("key", uniqueKey);
+            items.add(agentItem);
         }
 
         out.put("totals", totals != null ? totals : items.get(0));
@@ -1967,6 +1980,52 @@ public class ModernReportGenerator
             rgCfg.put("slowestRequestsMaxRuntime", Long.valueOf(childLong(rgCfgEl, "slowestRequestsMaxRuntime", 0L)));
             rgCfg.put("dynamicChartsEnabled", Boolean.valueOf("true".equalsIgnoreCase(childText(rgCfgEl, "dynamicChartsEnabled", "true"))));
         }
+        long chartWidth = 900L;
+        long chartHeight = 400L;
+        Long explicitChartHeight = null;
+        Long explicitModernHeight = null;
+        if (propertiesList != null)
+        {
+            for (final Map<String, String> prop : propertiesList)
+            {
+                final String pName = prop.get("name");
+                final String pVal = prop.get("value");
+                if ("com.xceptance.xlt.reportgenerator.charts.width".equals(pName))
+                {
+                    final long parsed = parseLongSafe(pVal, 900L);
+                    if (parsed > 0L)
+                    {
+                        chartWidth = parsed;
+                    }
+                }
+                else if ("com.xceptance.xlt.reportgenerator.charts.height".equals(pName))
+                {
+                    final long parsed = parseLongSafe(pVal, 0L);
+                    if (parsed > 0L)
+                    {
+                        explicitChartHeight = Long.valueOf(parsed);
+                    }
+                }
+                else if ("com.xceptance.xlt.reportgenerator.charts.modern.height".equals(pName))
+                {
+                    final long parsed = parseLongSafe(pVal, 0L);
+                    if (parsed > 0L)
+                    {
+                        explicitModernHeight = Long.valueOf(parsed);
+                    }
+                }
+            }
+        }
+        if (explicitModernHeight != null)
+        {
+            chartHeight = explicitModernHeight.longValue();
+        }
+        else if (explicitChartHeight != null)
+        {
+            chartHeight = explicitChartHeight.longValue();
+        }
+        rgCfg.put("chartWidth", Long.valueOf(chartWidth));
+        rgCfg.put("chartHeight", Long.valueOf(chartHeight));
         out.put("reportGeneratorConfig", rgCfg);
 
         return out;
@@ -2637,7 +2696,7 @@ public class ModernReportGenerator
             final Matcher m = COMMENT_NAME_PATTERN.matcher(raw);
             if (m.find())
             {
-                final String stripped = HTML_TAG_PATTERN.matcher(m.group(1)).replaceAll("").trim();
+                final String stripped = unescapeHtmlEntities(HTML_TAG_PATTERN.matcher(m.group(1)).replaceAll("")).trim();
                 if (!stripped.isEmpty())
                 {
                     return stripped;
@@ -2646,7 +2705,7 @@ public class ModernReportGenerator
             final Matcher xtcMatcher = COMMENT_XTC_HEADING_PATTERN.matcher(raw);
             if (xtcMatcher.find())
             {
-                final String stripped = HTML_TAG_PATTERN.matcher(xtcMatcher.group(1)).replaceAll("").trim();
+                final String stripped = unescapeHtmlEntities(HTML_TAG_PATTERN.matcher(xtcMatcher.group(1)).replaceAll("")).trim();
                 if (!stripped.isEmpty())
                 {
                     return stripped;
@@ -2654,6 +2713,90 @@ public class ModernReportGenerator
             }
         }
         return "";
+    }
+
+    static String unescapeHtmlEntities(final String input)
+    {
+        if (input == null || input.indexOf('&') < 0)
+        {
+            return input == null ? "" : input;
+        }
+        final Matcher m = HTML_ENTITY_PATTERN.matcher(input);
+        final StringBuilder sb = new StringBuilder(input.length());
+        while (m.find())
+        {
+            final String entity = m.group(1);
+            String replacement = null;
+            if (entity.startsWith("#x") || entity.startsWith("#X"))
+            {
+                try
+                {
+                    final int cp = Integer.parseInt(entity.substring(2), 16);
+                    if (Character.isValidCodePoint(cp))
+                    {
+                        replacement = new String(Character.toChars(cp));
+                    }
+                }
+                catch (final NumberFormatException ignored)
+                {
+                }
+            }
+            else if (entity.startsWith("#"))
+            {
+                try
+                {
+                    final int cp = Integer.parseInt(entity.substring(1), 10);
+                    if (Character.isValidCodePoint(cp))
+                    {
+                        replacement = new String(Character.toChars(cp));
+                    }
+                }
+                catch (final NumberFormatException ignored)
+                {
+                }
+            }
+            else
+            {
+                switch (entity)
+                {
+                    case "amp":
+                        replacement = "&";
+                        break;
+                    case "lt":
+                        replacement = "<";
+                        break;
+                    case "gt":
+                        replacement = ">";
+                        break;
+                    case "quot":
+                        replacement = "\"";
+                        break;
+                    case "apos":
+                        replacement = "'";
+                        break;
+                    case "nbsp":
+                        replacement = " ";
+                        break;
+                    case "mdash":
+                        replacement = "\u2014";
+                        break;
+                    case "ndash":
+                        replacement = "\u2013";
+                        break;
+                    case "le":
+                        replacement = "\u2264";
+                        break;
+                    case "ge":
+                        replacement = "\u2265";
+                        break;
+                    default:
+                        break;
+                }
+            }
+            m.appendReplacement(sb, Matcher.quoteReplacement(replacement != null ? replacement : m.group(0)));
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     static String extractExceptionClass(final String trace, final String message)

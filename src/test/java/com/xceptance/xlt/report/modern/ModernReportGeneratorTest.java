@@ -1156,6 +1156,76 @@ public class ModernReportGeneratorTest
         assertEquals("PASSED", scSummary.get("result"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testWindowsCustomLogPathsDuplicateAgentKeysAndCommentEntityUnescaping() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("win-logs-agents");
+        final File logsDir = new File(reportDir, "custom_data_logs");
+        assertTrue(logsDir.mkdirs());
+        Files.writeString(new File(logsDir, "order_ids.zip").toPath(), "PK", StandardCharsets.UTF_8);
+
+        final String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>WinPathSuite</projectName>
+                <comments>
+                  <string>&lt;div class="name"&gt;Release &amp;amp; SLA &amp;le; 200 ms (err &lt; 1% and rps &gt; 50)&lt;/div&gt;</string>
+                </comments>
+              </configuration>
+              <general>
+                <startTime>2026-08-31 12:00:00 UTC</startTime>
+                <endTime>2026-08-31 12:05:00 UTC</endTime>
+                <duration>300</duration>
+              </general>
+              <summary>
+                <agents><name>All Agents</name><transactions>20</transactions></agents>
+              </summary>
+              <transactions/>
+              <actions/>
+              <requests/>
+              <errors/>
+              <events/>
+              <customLogs>
+                <customLog>
+                  <scope>order_ids</scope>
+                  <path>custom_data_logs\\order_ids.zip</path>
+                  <size>2</size>
+                </customLog>
+              </customLogs>
+              <agents>
+                <agent><name>Agent</name><transactions>10</transactions></agent>
+                <agent><name>Agent</name><transactions>10</transactions></agent>
+              </agents>
+            </testreport>
+            """;
+        Files.writeString(new File(reportDir, "testreport.xml").toPath(), xml, StandardCharsets.UTF_8);
+
+        final ModernReportGenerator generator = new ModernReportGenerator();
+        generator.generateReportBundles(reportDir);
+
+        // 1. Windows backslash custom log path normalized without duplicate disk entry
+        final Map<String, Object> cvBundle = readJsBundle(new File(reportDir, "js/custom-values-data.js"), "XLT_CUSTOM_VALUES");
+        final List<Map<String, Object>> logs = (List<Map<String, Object>>) cvBundle.get("logs");
+        assertEquals("Windows backslash path must not duplicate custom_data_logs entry", 1, logs.size());
+        assertEquals("order_ids.zip", logs.get(0).get("name"));
+        assertEquals("custom_data_logs/order_ids.zip", logs.get(0).get("path"));
+
+        // 2. Duplicate <agent><name>Agent</name> receives distinct keys
+        final Map<String, Object> agentsBundle = readJsBundle(new File(reportDir, "js/agents-data.js"), "XLT_AGENTS");
+        final List<Map<String, Object>> agents = (List<Map<String, Object>>) agentsBundle.get("items");
+        assertEquals(3, agents.size());
+        assertEquals("All Agents", agents.get(0).get("key"));
+        assertEquals("Agent", agents.get(1).get("key"));
+        assertEquals("Agent#2", agents.get(2).get("key"));
+
+        // 3. extractCommentHeadline preserves "< 1% and rps > 50" and unescapes HTML entities
+        assertEquals("Release & SLA \u2264 200 ms (err < 1% and rps > 50)",
+                     ModernReportGenerator.extractCommentHeadline(List.of(
+                         "<div class=\"name\">Release &amp; SLA &le; 200 ms (err < 1% and rps > 50)</div>")));
+    }
+
     private static String escapeXmlText(final String raw)
     {
         return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");

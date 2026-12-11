@@ -14,7 +14,7 @@ The system SHALL support optional generation of a standalone PDF summary report 
 - **THEN** the system SHALL generate a `load-report.pdf` file in the report output directory alongside `index.html`
 
 #### Scenario: PDF generation enabled via configuration property
-- **WHEN** `com.xceptance.xlt.reportgenerator.pdf.enable` is set to `true` in `reportgenerator.properties`
+- **WHEN** `com.xceptance.xlt.reportgenerator.pdf.enabled` is set to `true` in `reportgenerator.properties`
 - **THEN** the system SHALL generate a `load-report.pdf` file in the report output directory
 
 #### Scenario: PDF generation disabled by default
@@ -41,12 +41,12 @@ The PDF report SHALL include an executive summary section containing test metada
 
 ---
 
-### Requirement: PDF Report Content — Overview Runtime Chart
-The PDF report SHALL include the top-level overview runtime chart and SHALL omit granular per-transaction and per-request charts.
+### Requirement: PDF Report Content — Overview Charts
+The PDF report SHALL include the general overview charts and top-level section overview charts while omitting granular per-transaction, per-action, and per-request detail charts.
 
-#### Scenario: Overview chart embedded
+#### Scenario: Overview charts embedded
 - **WHEN** chart generation is enabled for the report
-- **THEN** the PDF report SHALL embed the main overview runtime chart image and omit individual timer and request charts
+- **THEN** the PDF report SHALL embed the general overview charts and section summary charts while omitting individual timer and request detail charts
 
 #### Scenario: Charts generation disabled
 - **WHEN** chart generation is disabled via `noCharts`

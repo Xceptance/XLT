@@ -21,22 +21,28 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+
+import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.vfs2.FileObject;
 import org.apache.commons.vfs2.VFS;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Rule;
@@ -281,6 +287,45 @@ public class ReportRegressionTest
         assertEquals(Boolean.TRUE, rgConfig.get("dynamicChartsEnabled"));
         assertNotNull("timeZoneLabel must be emitted", rgConfig.get("timeZoneLabel"));
         assertNotNull("timeZoneOffset must be emitted", rgConfig.get("timeZoneOffset"));
+        assertEquals(900, ((Number) rgConfig.get("chartWidth")).intValue());
+        assertEquals(400, ((Number) rgConfig.get("chartHeight")).intValue());
+
+        // Verify UTF-8 em-dash preservation (no ISO-8859-1 mojibake)
+        final List<String> metaComments = (List<String>) meta.get("comments");
+        assertFalse("meta.comments must be populated", metaComments.isEmpty());
+        assertTrue("Comment must preserve Unicode em-dash U+2014",
+                   metaComments.get(0).contains("\u2014"));
+        assertFalse("Comment must NOT contain ISO-8859-1 mojibake",
+                    metaComments.get(0).contains("\u00e2\u0080\u0094"));
+
+        // Verify distinct per-agent keys & chart directories (no "Agent" overwrite collision)
+        final Map<String, Object> agentsBundle = parseJsGlobal(new File(modernRun3ReportDir, "js/agents-data.js"), "XLT_AGENTS");
+        final List<Map<String, Object>> agentItems = (List<Map<String, Object>>) agentsBundle.get("items");
+        final Set<String> agentKeys = new HashSet<>();
+        int nonAggAgents = 0;
+        for (final Map<String, Object> ag : agentItems)
+        {
+            final String key = String.valueOf(ag.get("key"));
+            assertTrue("Duplicate agent key in agents-data.js: " + key, agentKeys.add(key));
+            if (!Boolean.TRUE.equals(ag.get("isAggregate")))
+            {
+                nonAggAgents++;
+                final String chartBase = String.valueOf(ag.get("chartBase"));
+                assertTrue("Agent CpuUsage chart must exist for " + chartBase,
+                           new File(modernRun3ReportDir, "charts/agents/" + chartBase + "/CpuUsage.webp").isFile());
+            }
+        }
+        assertEquals("Expected 2 distinct non-aggregate agents", 2, nonAggAgents);
+
+        // Verify Load Profile think times are populated (> 0 ms)
+        final Map<String, Object> cfgBundleForThink = parseJsGlobal(new File(modernRun3ReportDir, "js/config-data.js"), "XLT_CONFIG");
+        final List<Map<String, Object>> loadProfileEntries = (List<Map<String, Object>>) cfgBundleForThink.get("loadProfile");
+        assertEquals(3, loadProfileEntries.size());
+        for (final Map<String, Object> lp : loadProfileEntries)
+        {
+            assertTrue("Expected positive thinkTime for " + lp.get("name"),
+                       ((Number) lp.get("thinkTime")).intValue() > 0);
+        }
 
         final Map<String, Object> xtc = (Map<String, Object>) meta.get("xtc");
         assertNotNull("XTC metadata must be populated", xtc);
@@ -526,6 +571,15 @@ public class ReportRegressionTest
             assertTrue("Classic SubmitOrderApi chart must exist", new File(classicDir, "charts/requests/SubmitOrderApi.webp").isFile());
             assertFalse("Modern js/report-meta.js must NOT exist in classic mode", new File(classicDir, "js/report-meta.js").exists());
         }
+
+        // Verify classic external charts render at classic height 300 (900x300 @ 1x), not modern 400
+        final File[] classicExtCharts = new File(classicRun1ReportDir, "charts/external").listFiles((d, n) -> n.endsWith(".webp"));
+        assertNotNull("Classic external charts dir must exist", classicExtCharts);
+        assertTrue("Classic external charts must be generated", classicExtCharts.length >= 1);
+        final BufferedImage extImg = ImageIO.read(classicExtCharts[0]);
+        assertNotNull("Classic external WebP must be readable", extImg);
+        assertEquals("Classic external chart width must be 900", 900, extImg.getWidth());
+        assertEquals("Classic external chart height must be 300", 300, extImg.getHeight());
 
         assertFalse("Classic run-1 should not have PDF", new File(classicRun1ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
         assertFalse("Classic run-2 should not have PDF", new File(classicRun2ReportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
@@ -804,6 +858,13 @@ public class ReportRegressionTest
         try (PDDocument pdfDoc = PDDocument.load(pdfFile))
         {
             assertTrue("Generated PDF must contain at least 1 page", pdfDoc.getNumberOfPages() >= 1);
+            final String pdfText = new PDFTextStripper().getText(pdfDoc);
+            assertTrue("Generated PDF must render Unicode U+2264 (\u22641,000) via embedded Roboto instead of #1,000",
+                       pdfText.contains("\u22641,000"));
+            assertFalse("Generated PDF must NOT corrupt U+2264 into #1,000",
+                        pdfText.contains("#1,000"));
+            assertFalse("Generated PDF must NOT contain ISO-8859-1 em-dash mojibake",
+                        pdfText.contains("\u00e2\u0080\u0094"));
         }
     }
 

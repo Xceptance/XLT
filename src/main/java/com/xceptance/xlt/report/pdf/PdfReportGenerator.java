@@ -63,6 +63,10 @@ public class PdfReportGenerator
      */
     public static final String DEFAULT_PDF_FILENAME = "load-report.pdf";
 
+    private static final String ROBOTO_REGULAR_RESOURCE = "/com/xceptance/xlt/report/util/Roboto-Regular.ttf";
+
+    private static final String ROBOTO_MEDIUM_RESOURCE = "/com/xceptance/xlt/report/util/Roboto-Medium.ttf";
+
     /**
      * Generates a PDF report from the given XML input using the specified XSL stylesheet.
      *
@@ -143,6 +147,7 @@ public class PdfReportGenerator
         {
             final PdfRendererBuilder builder = new PdfRendererBuilder();
             builder.useFastMode();
+            registerBundledFonts(builder);
             builder.useProtocolsStreamImplementation(new WebpConvertingStreamFactory(fallbackPdfCssFile), "file", "http", "https");
             builder.withHtmlContent(htmlContent, baseUri);
             builder.toStream(os);
@@ -150,6 +155,28 @@ public class PdfReportGenerator
         }
 
         LOG.info("PDF report generated successfully: {}", outputPdfFile.getAbsolutePath());
+    }
+
+    private static void registerBundledFonts(final PdfRendererBuilder builder)
+    {
+        if (PdfReportGenerator.class.getResource(ROBOTO_REGULAR_RESOURCE) != null)
+        {
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_REGULAR_RESOURCE), "Roboto", 400,
+                            PdfRendererBuilder.FontStyle.NORMAL, true);
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_REGULAR_RESOURCE), "Roboto", 400,
+                            PdfRendererBuilder.FontStyle.ITALIC, true);
+        }
+        if (PdfReportGenerator.class.getResource(ROBOTO_MEDIUM_RESOURCE) != null)
+        {
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_MEDIUM_RESOURCE), "Roboto", 500,
+                            PdfRendererBuilder.FontStyle.NORMAL, true);
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_MEDIUM_RESOURCE), "Roboto", 600,
+                            PdfRendererBuilder.FontStyle.NORMAL, true);
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_MEDIUM_RESOURCE), "Roboto", 700,
+                            PdfRendererBuilder.FontStyle.NORMAL, true);
+            builder.useFont(() -> PdfReportGenerator.class.getResourceAsStream(ROBOTO_MEDIUM_RESOURCE), "Roboto", 700,
+                            PdfRendererBuilder.FontStyle.ITALIC, true);
+        }
     }
 
     /**

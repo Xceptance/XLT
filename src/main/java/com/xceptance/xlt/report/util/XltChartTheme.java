@@ -130,7 +130,11 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final RectangleInsets MODERN_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 56);
 
+    private static final RectangleInsets MODERN_ZERO_ERR_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 76);
+
     private static final RectangleInsets MODERN_SPLIT_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 196);
+
+    private static final RectangleInsets MODERN_SPLIT_ZERO_ERR_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 264);
 
     private static final RectangleInsets MODERN_LEGEND_PADDING = new RectangleInsets(4, 8, 2, 8);
 
@@ -394,7 +398,13 @@ public class XltChartTheme extends StandardChartTheme
                 title.setHorizontalAlignment(HorizontalAlignment.LEFT);
                 title.setTextAlignment(HorizontalAlignment.LEFT);
                 final boolean hasSplitAxis = JFreeChartUtils.findSplitRangeAxis(chart.getPlot()) != null;
-                title.setPadding(hasSplitAxis ? MODERN_SPLIT_TEXTTITLE_PADDING : MODERN_TEXTTITLE_PADDING);
+                final boolean hasZeroErrBadge = JFreeChartUtils.hasZeroErrorsBadge(chart);
+                final RectangleInsets pad = hasSplitAxis
+                                                         ? (hasZeroErrBadge ? MODERN_SPLIT_ZERO_ERR_TEXTTITLE_PADDING
+                                                                            : MODERN_SPLIT_TEXTTITLE_PADDING)
+                                                         : (hasZeroErrBadge ? MODERN_ZERO_ERR_TEXTTITLE_PADDING
+                                                                            : MODERN_TEXTTITLE_PADDING);
+                title.setPadding(pad);
             }
         }
         else

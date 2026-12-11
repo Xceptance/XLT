@@ -43,9 +43,9 @@ In `modern` mode, the system SHALL generate separate per-page JavaScript data bu
 - **WHEN** `transactions-data.js`, `actions-data.js`, `requests-data.js`, `custom-timers-data.js`, or `page-load-timings-data.js` is generated from `testreport.xml`
 - **THEN** each item SHALL include its summary statistics (`count`, `rate`, `cpm`, `cph`, `cpd`, `errors`, `errPct`, `events`, `mean`, `min`, `max`, `dev`, `median`), all `<percentiles>` entries configured in `<testReportConfig>`, whitespace-split `<labels>` array (`labels: [...]`), `<apdex>` data on actions, and `<colorizationGroupName>`, `<countPerInterval>`, `<percentagePerInterval>`, network timing breakdown, and byte statistics on requests
 
-#### Scenario: Duration-agnostic 20-bucket sparkline computation from chart JSON
+#### Scenario: Duration-agnostic 24-bucket sparkline computation from chart JSON
 - **WHEN** `<outputDir>/charts/<section>/<chartBase>.json` exists for a timer item
-- **THEN** the generator SHALL downsample the time-series runtime mean values across the full test window into a 20-bucket `spark` array on that item
+- **THEN** the generator SHALL downsample the time-series runtime mean values across the full test window into a 24-bucket `spark` array on that item
 
 #### Scenario: Chart JSON absent or charts disabled
 - **WHEN** `create_report` runs with `-noCharts` or a chart `.json` file does not exist for an item
@@ -54,14 +54,14 @@ In `modern` mode, the system SHALL generate separate per-page JavaScript data bu
 ---
 
 ### Requirement: Standalone UI Regeneration CLI
-The system SHALL provide `bin/update_report_ui.sh` and `bin/update_report_ui.cmd` (invoking `com.xceptance.xlt.report.UpdateReportUiMain`) to regenerate the modern HTML/CSS/JS templates and `js/*-data.js` bundles directly from an existing report directory containing `testreport.xml`.
+The system SHALL provide `bin/update_report_ui.sh` and `bin/update_report_ui.cmd` (invoking `com.xceptance.xlt.report.UpdateReportUiMain`) to regenerate the modern HTML/CSS/JS templates and `js/*-data.js` bundles directly from an existing single-run, diff, or trend report directory (`testreport.xml`, `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`).
 
 #### Scenario: Standalone regeneration on an existing report directory
-- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory containing `testreport.xml`
-- **THEN** the tool SHALL copy the latest templates and assets from `config/testreport-modern/` into `<reportDir>` and regenerate `js/report-meta.js` and all `js/*-data.js` bundles from `<reportDir>/testreport.xml`, optional `<reportDir>/scorecard.xml`, and `<reportDir>/charts/*/*.json` without reading raw timer logs
+- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory containing `testreport.xml` (or diff/trend artifacts `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`)
+- **THEN** the tool SHALL copy the latest modern templates and assets (`config/testreport-modern/` or `config/comparison-modern/`) into `<reportDir>` and regenerate `js/report-meta.js` and all `js/*-data.js` bundles without reading raw timer logs
 
-#### Scenario: Missing testreport.xml error handling
-- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory that does not contain `testreport.xml`
+#### Scenario: Missing report XML error handling
+- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory that does not contain `testreport.xml`, `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`
 - **THEN** the tool SHALL exit with a non-zero status code and log a clear error message
 
 ---

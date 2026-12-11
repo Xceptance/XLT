@@ -1193,4 +1193,71 @@ public class ModernComparisonReportGeneratorTest
             System.setProperty(key, prevVal);
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testComparisonPlainCommentPreservesInequalitiesUnescapesEntitiesAndConfigAcceptsYesNo() throws Exception
+    {
+        // 1. Diff/Trend configuration accepts yes/no as well as true/false for linkToReports
+        final Properties yesProps = new Properties();
+        yesProps.setProperty(DiffReportGeneratorConfiguration.PROP_LINK_TO_REPORTS, "yes");
+        final DiffReportGeneratorConfiguration diffCfgYes = new DiffReportGeneratorConfiguration(
+            new File("."), new File("config"), yesProps);
+        assertTrue(diffCfgYes.isLinkToReports());
+
+        final Properties noProps = new Properties();
+        noProps.setProperty(TrendReportGeneratorConfiguration.PROP_LINK_TO_REPORTS, "no");
+        final TrendReportGeneratorConfiguration trendCfgNo = new TrendReportGeneratorConfiguration(
+            new File("."), new File("config"), noProps);
+        assertFalse(trendCfgNo.isLinkToReports());
+
+        // 2. commentPlain preserves "< 1% and rps > 50" and unescapes HTML entities (&amp;, &lt;=)
+        final File run1Dir = tempFolder.newFolder("cmp-ent-1");
+        final File run2Dir = tempFolder.newFolder("cmp-ent-2");
+        final File outDir = tempFolder.newFolder("cmp-ent-out");
+        final String runXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>EntityShop</projectName>
+                <comments>
+                  <string>&lt;div class="markdown"&gt;&lt;p&gt;R&amp;amp;D target: err &amp;lt; 1% and rps &amp;gt; 50&lt;/p&gt;&lt;/div&gt;</string>
+                  <string>Plain check: latency &lt; 250 ms &amp; throughput &gt; 40/s</string>
+                </comments>
+              </configuration>
+              <general>
+                <startTime>2026-08-31 12:00:00 UTC</startTime>
+                <endTime>2026-08-31 12:05:00 UTC</endTime>
+                <duration>300</duration>
+              </general>
+              <summary/>
+              <transactions/>
+              <actions/>
+              <requests/>
+            </testreport>
+            """;
+        Files.writeString(new File(run1Dir, "testreport.xml").toPath(), runXml, StandardCharsets.UTF_8);
+        Files.writeString(new File(run2Dir, "testreport.xml").toPath(), runXml, StandardCharsets.UTF_8);
+
+        final Document doc1 = ModernReportGenerator.parseXmlDocument(new File(run1Dir, "testreport.xml"));
+        final Document doc2 = ModernReportGenerator.parseXmlDocument(new File(run2Dir, "testreport.xml"));
+        final ModernComparisonReportGenerator gen = new ModernComparisonReportGenerator();
+        gen.generateFromTestReports(
+            "diff",
+            "EntityShop",
+            List.of(
+                new ModernComparisonReportGenerator.RunInput("run-1", run1Dir, doc1),
+                new ModernComparisonReportGenerator.RunInput("run-2", run2Dir, doc2)),
+            new File("config"),
+            outDir,
+            false);
+
+        final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
+        final List<Map<String, Object>> runs = (List<Map<String, Object>>) meta.get("runs");
+        final String plain = String.valueOf(runs.get(0).get("commentPlain"));
+        assertTrue("Expected unescaped '&' and '< 1% and rps > 50' in commentPlain, got: " + plain,
+                   plain.contains("R&D target: err < 1% and rps > 50"));
+        assertTrue("Expected plain inequality preserved without tag stripping, got: " + plain,
+                   plain.contains("Plain check: latency < 250 ms & throughput > 40/s"));
+    }
 }

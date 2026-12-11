@@ -270,6 +270,21 @@ final class ModernSplitRangeAxis extends NumberAxis
         final SplitLayout layout = computeLayout(area);
         final double lower = getLowerBound();
 
+        if (isInverted())
+        {
+            if (java2DValue <= layout.yTop + layout.lowerPx)
+            {
+                final double frac = (java2DValue - layout.yTop) / layout.lowerPx;
+                return lower + frac * (splitValue - lower);
+            }
+            if (java2DValue >= layout.yBottom - layout.upperUsableHeight)
+            {
+                final double logFrac = 1.0 - ((layout.yBottom - java2DValue) / layout.upperUsableHeight);
+                return splitValue * Math.exp(logFrac * logUpperSpan);
+            }
+            return splitValue;
+        }
+
         if (java2DValue >= layout.yTearBottom)
         {
             final double frac = (layout.yBottom - java2DValue) / layout.lowerPx;
@@ -295,10 +310,12 @@ final class ModernSplitRangeAxis extends NumberAxis
         // 1) Lower linear zone ticks: evenly spaced from 0 up to splitValue inclusive
         final double lowerStep = chooseLowerTickStep(splitValue, layout.lowerPx);
         final int lowerIntervals = Math.max(1, (int) Math.round(splitValue / lowerStep));
+        final boolean suppressSplitTickLabel = (layout.yTearBottom - layout.yTop) < MIN_UPPER_TICK_GAP_PX;
         for (int i = 0; i <= lowerIntervals; i++)
         {
             final double v = (i == lowerIntervals) ? splitValue : i * lowerStep;
-            ticks.add(new NumberTick(TickType.MAJOR, v, formatTickLabel(v, nf, fracFormat), anchor, anchor, 0.0));
+            final String label = (i == lowerIntervals && suppressSplitTickLabel) ? "" : formatTickLabel(v, nf, fracFormat);
+            ticks.add(new NumberTick(TickType.MAJOR, v, label, anchor, anchor, 0.0));
         }
 
         // 2) Upper log-compressed zone ticks: labeled major ticks plus unlabeled logarithmic minor sublines
@@ -327,7 +344,11 @@ final class ModernSplitRangeAxis extends NumberAxis
 
     private double chooseLowerTickStep(final double maxLinear, final double lowerPx)
     {
-        final int maxIntervals = Math.max(2, (int) Math.floor(lowerPx / 17.5));
+        final int maxIntervals = Math.max(1, (int) Math.floor(lowerPx / 17.5));
+        if (maxIntervals <= 1)
+        {
+            return maxLinear;
+        }
         final double minStep = maxLinear / maxIntervals;
         final double exponent = Math.floor(Math.log10(Math.max(1.0, minStep)));
         final double base = Math.pow(10.0, exponent);

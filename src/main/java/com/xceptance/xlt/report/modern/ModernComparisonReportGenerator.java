@@ -75,7 +75,7 @@ public class ModernComparisonReportGenerator
     private static final Pattern COMMENT_BLOCK_BREAK_PATTERN = Pattern.compile("</?(?:p|div|li|br|h[1-6])[^>]*>",
                                                                        Pattern.CASE_INSENSITIVE);
 
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("</?[a-zA-Z!][^>]*>");
 
     private static final List<String> SUMMARY_TIERS = List.of("transactions", "actions", "requests", "customTimers", "pageLoadTimings");
 
@@ -2185,8 +2185,14 @@ public class ModernComparisonReportGenerator
             {
                 continue;
             }
-            String text = COMMENT_BLOCK_BREAK_PATTERN.matcher(raw).replaceAll("\n");
+            String text = raw.trim();
+            if (text.regionMatches(true, 0, "::markdown::", 0, "::markdown::".length()))
+            {
+                text = text.substring("::markdown::".length()).trim();
+            }
+            text = COMMENT_BLOCK_BREAK_PATTERN.matcher(text).replaceAll("\n");
             text = HTML_TAG_PATTERN.matcher(text).replaceAll("");
+            text = ModernReportGenerator.unescapeHtmlEntities(text);
             text = text.replaceAll("[ \\t\\r]+", " ").replaceAll("\\n\\s*\\n+", "\n").trim();
             if (StringUtils.isNotBlank(headline) && text.startsWith(headline))
             {

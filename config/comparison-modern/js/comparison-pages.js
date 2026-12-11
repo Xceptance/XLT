@@ -197,7 +197,9 @@
         var cells = metrics.map(function (m) {
           var d = CMP.calcDelta(rA[m.key], rB[m.key]);
           var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: 2.0 });
-          var sortVal = d.valB !== null ? String(d.valB) : "";
+          var sortVal = st.viewMode === "pct"
+            ? (Number.isFinite(d.rel) ? String(d.rel) : (d.status === "added" ? "1e12" : (d.status === "removed" ? "-1e12" : "")))
+            : (d.valB !== null ? String(d.valB) : "");
           return '<td class="col-num" data-val="' + esc(sortVal) + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
         }).join("");
         return (
@@ -310,7 +312,7 @@
         if (row.cA === 0 && row.cB === 0) return false;
         if (statusFilter !== "all" && row.status !== statusFilter) return false;
         if (hasQuery) {
-          var txt = [row.item.testCaseName, row.item.actionName, row.item.requestName, row.item.message, row.status].join(" ");
+          var txt = [row.item.testCaseName, row.item.actionName, row.item.requestName, row.item.exceptionClass, row.item.message, row.item.traceSample, row.status].join(" ");
           if (!matchesQuery(txt, q, { count: row.cB, errors: row.cB })) return false;
         }
         return true;
@@ -343,10 +345,11 @@
 
         var tr = document.createElement("tr");
         var scopeText = (it.actionName || "") + (it.requestName ? " / " + it.requestName : "");
+        var scopeCopy = (it.testCaseName || "—") + (scopeText ? " (" + scopeText + ")" : "");
         tr.innerHTML =
           '<td class="col-idx">' + (idx + 1) + "</td>" +
           '<td class="col-cat"><span class="cmp-delta-pill ' + pillCls + '">' + esc(row.status.toUpperCase()) + "</span></td>" +
-          '<td class="col-text"><strong>' + esc(it.testCaseName || "—") + '</strong><div class="name-cell-sub">' + esc(scopeText) + "</div></td>" +
+          '<td class="col-text" data-copy="' + esc(scopeCopy) + '"><strong>' + esc(it.testCaseName || "—") + '</strong><div class="name-cell-sub">' + esc(scopeText) + "</div></td>" +
           '<td class="col-text" style="white-space:normal;max-width:460px">' + esc(it.message || "(no message)") + "</td>" +
           '<td class="col-num" data-val="' + sortVal + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
           '<td class="col-idx"><button type="button" class="drawer-btn" aria-expanded="false" aria-label="Toggle trace">▸</button></td>';
@@ -431,9 +434,14 @@
       if (kpis) {
         var dTot = CMP.calcDelta(totA, totB);
         var pc = CMP.polarityClass(dTot, "warn", 0, { isEvent: true });
+        var deltaWarnCls = dTot.abs > 0 ? " cell-warn" : "";
+        var newGroups = enriched.filter(function (r) { return r.cA === 0 && r.cB > 0; }).length;
+        var clearedGroups = enriched.filter(function (r) { return r.cA > 0 && r.cB === 0; }).length;
         kpis.innerHTML =
-          '<article class="kpi-card"><span class="kpi-label">Target Events (B)</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + fmtInt(totB) + '</div><div class="kpi-sub">Baseline (A): ' + fmtInt(totA) + "</div></article>" +
-          '<article class="kpi-card"><span class="kpi-label">Net Events Delta</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">Distinct event groups: ' + fmtInt(items.length) + "</div></article>";
+          '<article class="kpi-card"><span class="kpi-label">Target Events (B)</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + fmtInt(totB) + '</div><div class="kpi-sub">Logged in active Target run</div></article>' +
+          '<article class="kpi-card"><span class="kpi-label">Baseline Events (A)</span><div class="kpi-val' + (totA > 0 ? " cell-warn" : "") + '">' + fmtInt(totA) + '</div><div class="kpi-sub">Logged in active Baseline run</div></article>' +
+          '<article class="kpi-card"><span class="kpi-label">Net Events Delta</span><div class="kpi-val' + deltaWarnCls + '">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">' + fmtInt(newGroups) + " new · " + fmtInt(clearedGroups) + " cleared</div></article>" +
+          '<article class="kpi-card"><span class="kpi-label">Active Event Groups</span><div class="kpi-val">' + fmtInt(activePairCount) + '</div><div class="kpi-sub">Of ' + fmtInt(items.length) + " total event groups</div></article>";
       }
 
       var hasQuery = Boolean(q.trim());
@@ -694,8 +702,9 @@
 
       var sig = seriesDefs.map(function (d) { return d.key + ":" + d.label; }).join("|");
       if (bar.getAttribute("data-net-sig") === sig) {
+        var netBtns = Array.prototype.slice.call(bar.querySelectorAll("button[data-net-series]"));
         seriesDefs.forEach(function (d) {
-          var btn = bar.querySelector('button[data-net-series="' + d.key + '"]');
+          var btn = netBtns.find(function (b) { return b.getAttribute("data-net-series") === d.key; });
           if (!btn) return;
           btn.setAttribute("aria-pressed", d.active ? "true" : "false");
           btn.style.setProperty("--swatch-color", d.color);
@@ -1357,11 +1366,14 @@
         var d = CMP.calcDelta(cA, cB);
         var cd = CMP.buildComparisonCellData(d, fmtInt, "", "neutral", st.viewMode, {});
         var lbl = labelFn(r);
+        var sortNum = st.viewMode === "pct"
+          ? (Number.isFinite(d.rel) ? d.rel : (d.status === "added" ? 1e12 : (d.status === "removed" ? -1e12 : 0)))
+          : cB;
         return (
           "<tr>" +
             '<td class="col-idx">' + (idx + 1) + "</td>" +
             '<td class="col-text" data-copy="' + esc(lbl) + '">' + esc(lbl) + "</td>" +
-            '<td class="col-num" data-val="' + cB + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
+            '<td class="col-num" data-val="' + sortNum + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
           "</tr>"
         );
       }).join("");
@@ -1534,9 +1546,10 @@
                 : (row.status === "changed"
                   ? '<span class="cmp-delta-pill delta-warn">Changed</span>'
                   : '<span class="cmp-delta-pill delta-flat">Same</span>'));
+            var lpCopy = lp.name + (lp.className ? " (" + lp.className + ")" : "");
             return (
               "<tr>" +
-                '<td class="col-text"><strong>' + esc(lp.name) + '</strong><div class="name-cell-sub">' + esc(lp.className) + "</div></td>" +
+                '<td class="col-text" data-copy="' + esc(lpCopy) + '"><strong>' + esc(lp.name) + '</strong><div class="name-cell-sub">' + esc(lp.className) + "</div></td>" +
                 '<td class="col-num">' + fmtValPair(fmtOptionalCount(a && a.users), fmtOptionalCount(b && b.users)) + "</td>" +
                 '<td class="col-num">' + fmtValPair(fmtOptionalCount(row.iterA), fmtOptionalCount(row.iterB)) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a && a.arrivalRate, b && b.arrivalRate) + "</td>" +

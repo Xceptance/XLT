@@ -154,7 +154,7 @@
     window.addEventListener("xlt-cmp-change", function () {
       syncToolbarPressedState();
       refreshAllRowCells();
-      applyFilterAndSort(false);
+      applyFilterAndSort(true);
       updateWorkbench();
       refreshOpenDrawers();
     });
@@ -315,8 +315,10 @@
         '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
         '<div role="group" class="cmp-toggle-group" aria-label="Status filter">' +
           '<button type="button" class="cmp-toggle-btn" data-status-filter="all" aria-pressed="true">All</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-status-filter="regressed" aria-pressed="false">Regressed</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-status-filter="improved" aria-pressed="false">Improved</button>' +
+          (config.neutralPolarity
+            ? ""
+            : '<button type="button" class="cmp-toggle-btn" data-status-filter="regressed" aria-pressed="false">Regressed</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-status-filter="improved" aria-pressed="false">Improved</button>') +
           '<button type="button" class="cmp-toggle-btn" data-status-filter="changed" aria-pressed="false">Added / Removed</button>' +
         "</div>";
 
@@ -787,8 +789,13 @@
 
       if (updatePager) {
         if (!uiState.activeList.some(function (x) { return (x.key || x.name) === uiState.selectedKey; })) {
-          if (uiState.activeList.length) selectItem(uiState.activeList[0].key || uiState.activeList[0].name, false);
-          else updateWorkbench();
+          if (uiState.activeList.length) {
+            selectItem(uiState.activeList[0].key || uiState.activeList[0].name, false);
+          } else {
+            uiState.selectedKey = null;
+            rowMap.forEach(function (tr) { tr.classList.remove("is-selected"); });
+            updateWorkbench();
+          }
         } else {
           updatePagerControls();
         }
@@ -978,13 +985,14 @@
       var rightSide = "";
       if (runs.length >= 2) {
         var pctHead = repPctKey ? "<th>P" + esc(repPctKey) + "</th>" : "";
+        var missingColspan = 3 + (pctHead ? 1 : 0) + (showErrors ? 1 : 0);
         rightSide +=
           '<table class="cmp-subtable"><thead><tr><th>Run</th><th>1/s</th><th>Mean</th>' + pctHead + "<th>Min–Max</th>" + (showErrors ? "<th>Errors</th>" : "") + "</tr></thead><tbody>" +
           runs.map(function (run, idx) {
             var rm = item.runs && item.runs[idx];
             var tag = idx === st.baseIdx ? " [A]" : (idx === st.targetIdx ? " [B]" : "");
             if (!rm) {
-              return "<tr><td>#" + (idx + 1) + " " + esc(run.name) + tag + '</td><td colspan="' + (pctHead ? 5 : 4) + '" class="cell-muted">Not present</td></tr>';
+              return "<tr><td>#" + (idx + 1) + " " + esc(run.name) + tag + '</td><td colspan="' + missingColspan + '" class="cell-muted">Not present</td></tr>';
             }
             var pv = repPctKey ? UI.getPercentile(rm, repPctKey) : null;
             return (
@@ -1251,7 +1259,7 @@
     }
 
     function updateWorkbench() {
-      var item = items.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0];
+      var item = uiState.activeList.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0] || null;
       updatePagerControls();
 
       var nameEl = document.getElementById("wb-name");
@@ -1262,11 +1270,14 @@
       var fnEl = document.getElementById("wb-footnote");
 
       if (!item) {
-        if (nameEl) nameEl.textContent = "No matching item";
+        if (nameEl) { nameEl.textContent = "No matching item"; nameEl.title = ""; }
         if (subEl) subEl.textContent = "";
+        if (badgeEl) badgeEl.hidden = true;
         if (labelsEl) { labelsEl.hidden = true; labelsEl.innerHTML = ""; }
         if (kpisEl) kpisEl.innerHTML = "";
         if (fnEl) fnEl.innerHTML = "";
+        var trajBar = document.getElementById("wb-traj-controls");
+        if (trajBar) trajBar.hidden = true;
         if (echartInst && !echartInst.isDisposed()) echartInst.clear();
         return;
       }
@@ -1408,7 +1419,7 @@
         }
       }
 
-      var item = items.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0];
+      var item = uiState.activeList.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0] || null;
       if (!item) {
         if (trajEls.bar) trajEls.bar.hidden = true;
         echartInst.clear();

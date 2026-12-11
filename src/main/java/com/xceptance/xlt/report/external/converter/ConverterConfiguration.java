@@ -22,6 +22,7 @@ import com.xceptance.common.util.AbstractConfiguration;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.engine.XltExecutionContext;
 import com.xceptance.xlt.report.external.config.DataFileConfig;
+import com.xceptance.xlt.report.util.JFreeChartUtils;
 
 /**
  * Configuration of external data converters.
@@ -32,7 +33,7 @@ public class ConverterConfiguration extends AbstractConfiguration
 {
     private static final Object SYNC = new Object();
 
-    private static boolean INITIALIZED = false;
+    private static volatile boolean INITIALIZED = false;
 
     private static final String PROP_PREFIX = XltConstants.XLT_PACKAGE_PATH + ".reportgenerator.";
 
@@ -40,11 +41,15 @@ public class ConverterConfiguration extends AbstractConfiguration
 
     private static final String PROP_CHARTS_HEIGHT = PROP_CHARTS_PREFIX + "height";
 
+    private static final String PROP_CHARTS_MODERN_HEIGHT = PROP_CHARTS_PREFIX + "modern.height";
+
     private static final String PROP_CHARTS_WIDTH = PROP_CHARTS_PREFIX + "width";
 
     private static int chartsWidth;
 
     private static int chartsHeight;
+
+    private static int chartsModernHeight;
 
     private File externalChartsDir;
 
@@ -85,7 +90,10 @@ public class ConverterConfiguration extends AbstractConfiguration
                     loadProperties(new File(configDirectory, XltConstants.LOAD_REPORT_PROPERTY_FILENAME));
 
                     chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 600);
-                    chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 400);
+                    chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
+                    chartsModernHeight = getStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
+                                         ? getIntProperty(PROP_CHARTS_MODERN_HEIGHT, 400)
+                                         : getIntProperty(PROP_CHARTS_HEIGHT, 400);
 
                     INITIALIZED = true;
                 }
@@ -153,7 +161,7 @@ public class ConverterConfiguration extends AbstractConfiguration
      */
     public int getChartHeight()
     {
-        return chartsHeight;
+        return JFreeChartUtils.isModernChartStyle() ? chartsModernHeight : chartsHeight;
     }
 
     /**

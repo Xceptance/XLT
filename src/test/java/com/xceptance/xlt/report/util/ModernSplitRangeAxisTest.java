@@ -505,4 +505,79 @@ public class ModernSplitRangeAxisTest
                                 0, (bandCanvas.getRGB(x, tearMidY) >>> 24));
         }
     }
+
+    @Test
+    public void testSampleCountHistogramFullIntegerRangeAndInvertedSplitAxisRoundTrip()
+    {
+        // 1. SampleCountHistogram above 134,217,728 (up to Integer.MAX_VALUE) must not clamp to 134M
+        final SampleCountHistogram hist = new SampleCountHistogram();
+        for (int i = 0; i < 16; i++)
+        {
+            hist.add(1_000 + i * 100, 1);
+        }
+        hist.add(500_000_000, 100);
+        hist.add(Integer.MAX_VALUE, 10);
+
+        final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
+        hist.adjustPool(pooledBins, 1);
+        final long totalCount = 16L + 100L + 10L;
+        final double p50 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.50, 0.0, 1_000.0, Integer.MAX_VALUE);
+        final double p99 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.99, 0.0, 1_000.0, Integer.MAX_VALUE);
+        Assert.assertTrue("Expected P50 near 500M (not clamped to 134M), got: " + p50, p50 > 450_000_000.0 && p50 < 560_000_000.0);
+        Assert.assertTrue("Expected P99 near Integer.MAX_VALUE, got: " + p99, p99 > 1_900_000_000.0);
+
+        // 2. Inverted ModernSplitRangeAxis round-trip + compact < 35 px lower-zone tick spacing
+        final ModernSplitRangeAxis axis = new ModernSplitRangeAxis("Runtime [ms]", 400.0, 10000.0);
+        axis.setInverted(true);
+        final Rectangle2D area = new Rectangle2D.Double(60.0, 10.0, 700.0, 150.0);
+        for (final double v : new double[]
+            {
+                0.0, 120.0, 400.0, 1500.0, 10000.0
+            })
+        {
+            final double py = axis.valueToJava2D(v, area, RectangleEdge.LEFT);
+            final double back = axis.java2DToValue(py, area, RectangleEdge.LEFT);
+            Assert.assertEquals("Inverted round-trip failed for " + v, v, back, 0.25);
+        }
+
+        // 3. Single-item runtime series in DENSITY mode must paint visible IQR pixels instead of blank canvas
+        final TimeSeries singleTs = new TimeSeries("SinglePoint");
+        singleTs.add(new Second(new Date(1_700_000_000_000L)), 120.0);
+        final TimeSeriesCollection singleDs = new TimeSeriesCollection(singleTs);
+        final ModernSplitRangeAxis linAxis = new ModernSplitRangeAxis("Runtime [ms]", 300.0, 1200.0);
+        final XYPlot singlePlot = new ModernSplitXYPlot(singleDs, new org.jfree.chart.axis.DateAxis(), linAxis, null, true);
+        singlePlot.getDomainAxis().setRange(1_699_999_995_000.0, 1_700_000_005_000.0);
+        final ModernDensityRenderer singleRenderer = new ModernDensityRenderer(true, false, new double[]
+            {
+                80.0
+            }, new double[]
+            {
+                180.0
+            });
+        final BufferedImage singleImg = new BufferedImage(400, 160, BufferedImage.TYPE_INT_ARGB);
+        final Rectangle2D singleArea = new Rectangle2D.Double(40.0, 10.0, 320.0, 130.0);
+        final Graphics2D g2 = singleImg.createGraphics();
+        try
+        {
+            final var st = singleRenderer.initialise(g2, singleArea, singlePlot, singleDs, null);
+            st.startSeriesPass(singleDs, 0, 0, 0, 0, 1);
+            singleRenderer.drawItem(g2, st, singleArea, null, singlePlot, singlePlot.getDomainAxis(), linAxis, singleDs, 0, 0, null, 0);
+        }
+        finally
+        {
+            g2.dispose();
+        }
+        int painted = 0;
+        for (int y = 0; y < 160; y++)
+        {
+            for (int x = 0; x < 400; x++)
+            {
+                if ((singleImg.getRGB(x, y) >>> 24) > 0)
+                {
+                    painted++;
+                }
+            }
+        }
+        Assert.assertTrue("1-item DENSITY series must render visible IQR capsule pixels", painted > 0);
+    }
 }

@@ -616,6 +616,145 @@
     return trimmed;
   }
 
+  var FORBIDDEN_RICH_TAGS = {
+    script: true, iframe: true, frame: true, frameset: true, object: true,
+    embed: true, applet: true, svg: true, math: true, style: true,
+    link: true, meta: true, base: true, form: true, input: true,
+    button: true, textarea: true, select: true, option: true,
+    template: true, noscript: true, audio: true, video: true,
+    source: true, track: true, canvas: true, portal: true
+  };
+
+  var URL_RICH_ATTRS = {
+    href: true, src: true, action: true, "xlink:href": true, poster: true
+  };
+
+  /**
+   * Sanitizes rich HTML snippets (such as Flexmark-rendered test comments and rating evaluations)
+   * before assigning to `innerHTML`, stripping executable elements, inline event handlers, unsafe
+   * URI schemes (`javascript:`, `data:`, `vbscript:`), and inline styles, while also gracefully
+   * formatting legacy unrendered `::markdown::` text comments.
+   *
+   * @param {*} raw Input HTML or plain/markdown comment string.
+   * @returns {string} Sanitized HTML fragment safe for `innerHTML`.
+   */
+  function sanitizeRichHtml(raw) {
+    var str = String(raw == null ? "" : raw).trim();
+    if (!str) return "";
+
+    if (/^::markdown::/i.test(str)) {
+      var mdBody = str.replace(/^::markdown::\s*/i, "");
+      return mdBody
+        .split(/\n{2,}/)
+        .map(function (para) {
+          return "<p>" + esc(para.trim()).replace(/\n/g, "<br/>") + "</p>";
+        })
+        .join("");
+    }
+
+    if (typeof DOMParser !== "undefined") {
+      try {
+        var doc = new DOMParser().parseFromString("<body>" + str + "</body>", "text/html");
+        var body = doc && doc.body;
+        if (body) {
+          var all = Array.prototype.slice.call(body.querySelectorAll("*"));
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            var tag = String(el.tagName || "").toLowerCase();
+            if (FORBIDDEN_RICH_TAGS[tag]) {
+              if (el.parentNode) el.parentNode.removeChild(el);
+              continue;
+            }
+            var attrs = el.attributes ? Array.prototype.slice.call(el.attributes) : [];
+            for (var j = 0; j < attrs.length; j++) {
+              var aName = String(attrs[j].name || "");
+              var lowerName = aName.toLowerCase();
+              if (
+                lowerName.indexOf("on") === 0 ||
+                lowerName === "style" ||
+                lowerName === "srcdoc" ||
+                lowerName === "formaction"
+              ) {
+                el.removeAttribute(aName);
+              } else if (URL_RICH_ATTRS[lowerName]) {
+                var cleanUrl = safeHref(attrs[j].value, "");
+                if (!cleanUrl) {
+                  el.removeAttribute(aName);
+                } else {
+                  el.setAttribute(aName, cleanUrl);
+                }
+              }
+            }
+            if (tag === "a" && String(el.getAttribute("target") || "").toLowerCase() === "_blank") {
+              el.setAttribute("rel", "noopener noreferrer");
+            }
+          }
+          return body.innerHTML;
+        }
+      } catch (_) {
+        // Fall through to deterministic string sanitizer
+      }
+    }
+
+    return str
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|template|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+      .replace(/<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|link|meta|base|form|input|button|textarea|select|option|template|noscript|portal)\b[^>]*>/gi, "")
+      .replace(/\s+(?:on[a-z0-9_-]+|style|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s+(href|src|action|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, function (_m, attr, dq, sq, uq) {
+        var val = dq !== undefined ? dq : (sq !== undefined ? sq : uq);
+        var clean = safeHref(val, "");
+        return clean ? " " + attr + '="' + esc(clean) + '"' : "";
+      });
+  }
+
+  /**
+   * Copies plain text to the system clipboard using `navigator.clipboard.writeText` when
+   * available in secure contexts, falling back to an offscreen `<textarea>` + `execCommand("copy")`
+   * on plain HTTP or `file://` report origins.
+   *
+   * @param {string} text Text to copy.
+   * @returns {Promise<boolean>} Resolves to `true` when copied, `false` otherwise.
+   */
+  function copyTextToClipboard(text) {
+    var payload = String(text == null ? "" : text);
+    function execFallback() {
+      if (typeof document === "undefined" || !document.body || typeof document.createElement !== "function") {
+        return false;
+      }
+      var ta = document.createElement("textarea");
+      ta.value = payload;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      if (typeof ta.focus === "function") ta.focus();
+      if (typeof ta.select === "function") ta.select();
+      var ok = false;
+      try {
+        ok = Boolean(document.execCommand && document.execCommand("copy"));
+      } catch (_) {
+        ok = false;
+      }
+      if (ta.parentNode) ta.parentNode.removeChild(ta);
+      return ok;
+    }
+
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        return navigator.clipboard.writeText(payload).then(
+          function () { return true; },
+          function () { return execFallback(); }
+        );
+      } catch (_) {
+        return Promise.resolve(execFallback());
+      }
+    }
+    return Promise.resolve(execFallback());
+  }
+
   function hasPhaseValue(disp, rawNum) {
     if (disp !== undefined && disp !== null) {
       var s = String(disp).trim();
@@ -1516,6 +1655,8 @@
     partitionPercentilesForKpis: partitionPercentilesForKpis,
     matchesFilter: matchesFilter,
     safeHref: safeHref,
+    sanitizeRichHtml: sanitizeRichHtml,
+    copyTextToClipboard: copyTextToClipboard,
     renderLoadProfileTable: renderLoadProfileTable,
     renderLabelPills: renderLabelPills,
     initLabelPopovers: initLabelPopovers,

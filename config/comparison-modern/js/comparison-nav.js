@@ -95,7 +95,7 @@
   }
 
   function syncNavQueryLinks() {
-    var links = document.querySelectorAll(".site-nav a.nav-btn[href], .site-nav a.nav-sublink[href]");
+    var links = document.querySelectorAll(".top-header a.brand-link[href], .site-nav a.nav-btn[href], .site-nav a.nav-sublink[href]");
     Array.prototype.forEach.call(links, function (a) {
       var rawHref = a.getAttribute("data-base-href") || a.getAttribute("href");
       if (!rawHref || rawHref.charAt(0) === "#" || /^https?:/i.test(rawHref)) return;
@@ -1545,8 +1545,9 @@
 
     if (prevSig === sig) {
       // Update aria-pressed and swatch colors in-place so keyboard focus is preserved
+      var trajBtns = Array.prototype.slice.call(barEl.querySelectorAll("button[data-traj-key]"));
       seriesDefs.forEach(function (d) {
-        var btn = barEl.querySelector('button[data-traj-key="' + d.key + '"]');
+        var btn = trajBtns.find(function (b) { return b.getAttribute("data-traj-key") === d.key; });
         if (!btn) return;
         btn.setAttribute("aria-pressed", d.active ? "true" : "false");
         btn.style.setProperty("--swatch-color", d.color);

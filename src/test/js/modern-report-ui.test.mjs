@@ -155,6 +155,9 @@ function createMockElement(tagName, opts = {}) {
     getBoundingClientRect() {
       return opts.rect || { top: 100, bottom: 120, left: 50, right: 90, width: 40, height: 20 };
     },
+    getClientRects() {
+      return [this.getBoundingClientRect()];
+    },
     focus() {}
   };
   if (opts.textContent === undefined && opts.children) {
@@ -253,6 +256,9 @@ function createSandbox(overrides = {}) {
     XLT_META: overrides.XLT_META || {},
     fetch: overrides.fetch
   };
+  Object.keys(overrides).forEach((k) => {
+    if (k.startsWith("XLT_")) windowObj[k] = overrides[k];
+  });
 
   const context = vm.createContext({
     window: windowObj,
@@ -272,6 +278,8 @@ function createSandbox(overrides = {}) {
     Error,
     URLSearchParams,
     CustomEvent: windowObj.CustomEvent,
+    HTMLElement: function HTMLElement() {},
+    getComputedStyle() { return { direction: "ltr" }; },
     navigator: windowObj.navigator,
     sessionStorage: windowObj.sessionStorage,
     localStorage: windowObj.localStorage,
@@ -745,4 +753,189 @@ test("workbench.js: clicking a table row updates upper chart only; clicking tren
   assert.equal(card28.classList.contains("is-jump-target"), true, "Target stream card must receive jump highlight");
   // Expected top = (1200 + 27*500) - (42 + 48 + 14) = 14700 - 104 = 14596
   assert.equal(window.scrollY, 14596);
+});
+
+test("report-utils.js & overview-page.js: sanitizeRichHtml strips XSS payloads, renders ::markdown:: fallback, and copyTextToClipboard falls back on plain HTTP", async () => {
+  const secVerdict = createMockElement("section", { id: "sec-verdict" });
+  const secRating = createMockElement("section", { id: "sec-rating" });
+  const secComment = createMockElement("section", { id: "sec-comment" });
+
+  let execCopied = "";
+  const { context, window, document } = createSandbox({
+    XLT_META: { chartsGenerated: false },
+    XLT_OVERVIEW: {
+      scorecard: {
+        present: true,
+        result: "FAILED",
+        points: 40,
+        maxPoints: 100,
+        pointsPercentage: 40,
+        failedRules: [{ id: "checkout p95/sla", name: "Checkout SLA", value: "2100 ms", failsTest: true }]
+      },
+      rating: {
+        score: "B",
+        summary: "Solid run",
+        evaluation: '<div class="markdown"><h3>Notes</h3><img src="x" onerror="alert(1)"/><script>window.pwn=1</script><a href="javascript:alert(2)">bad</a><a href="https://example.com/report" target="_blank">good</a></div>'
+      },
+      comments: [
+        '::markdown::First paragraph with <tag> & symbols.\n\nSecond line',
+        '<div onclick="evil()"><svg onload="evil()"></svg><strong>Safe bold</strong></div>'
+      ],
+      summary: { transactions: { count: 100 }, requests: { mean: 120 } }
+    },
+    elementsById: {
+      "sec-verdict": secVerdict,
+      "sec-rating": secRating,
+      "sec-comment": secComment
+    }
+  });
+  // Simulate plain HTTP (navigator.clipboard undefined) with execCommand("copy")
+  delete context.navigator.clipboard;
+  delete window.navigator.clipboard;
+  document.execCommand = (cmd) => {
+    if (cmd === "copy") {
+      const ta = document.body.children.find((c) => c.tagName === "TEXTAREA");
+      execCopied = ta ? ta.value : "";
+      return true;
+    }
+    return false;
+  };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/overview-page.js"), context);
+  document.dispatchEvent({ type: "DOMContentLoaded" });
+
+  assert.doesNotMatch(secRating.innerHTML, /onerror|script|javascript:/i);
+  assert.match(secRating.innerHTML, /<h3>Notes<\/h3>/);
+  assert.match(secRating.innerHTML, /href="https:\/\/example\.com\/report"/);
+
+  assert.doesNotMatch(secComment.innerHTML, /onclick|onload|<svg/i);
+  assert.match(secComment.innerHTML, /<strong>Safe bold<\/strong>/);
+  assert.match(secComment.innerHTML, /<p>First paragraph with &lt;tag&gt; &amp; symbols\.<\/p>/);
+
+  assert.match(secVerdict.innerHTML, /scorecard\.html#rule-checkout%20p95%2Fsla/);
+
+  const copiedOk = await window.XLT_UI.copyTextToClipboard("java.lang.RuntimeException: boom");
+  assert.equal(copiedOk, true);
+  assert.equal(execCopied, "java.lang.RuntimeException: boom");
+});
+
+test("external-page.js: honors chartsGenerated=false, preserves authored row order, and scans past n/a row-0 for numeric columns", () => {
+  const kpiGrid = createMockElement("section", { id: "ext-kpi-grid" });
+  const emptySec = createMockElement("section", { id: "ext-empty-section" });
+  const contentSec = createMockElement("div", { id: "ext-sections-container" });
+
+  const { context, document } = createSandbox({
+    XLT_META: { chartsGenerated: false },
+    XLT_EXTERNAL: {
+      sections: [{
+        headline: "CPU Metrics",
+        tables: [{
+          title: "Summary",
+          headers: ["Statistic", "CPU %"],
+          rows: [
+            ["Minimum", "n/a"],
+            ["Maximum", { value: 88.5, numeric: true }],
+            ["Mean", { value: 41.2, numeric: true }]
+          ]
+        }],
+        charts: [{ src: "charts/external/cpu.webp", title: "CPU" }]
+      }]
+    },
+    elementsById: {
+      "ext-kpi-grid": kpiGrid,
+      "ext-empty-section": emptySec,
+      "ext-sections-container": contentSec
+    }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/external-page.js"), context);
+  document.dispatchEvent({ type: "DOMContentLoaded" });
+
+  assert.doesNotMatch(contentSec.innerHTML, /zoomable-chart/);
+  assert.match(kpiGrid.innerHTML, /Chart generation disabled \(-noCharts\)/);
+
+  const minIdx = contentSec.innerHTML.indexOf("Minimum");
+  const maxIdx = contentSec.innerHTML.indexOf("Maximum");
+  const meanIdx = contentSec.innerHTML.indexOf("Mean");
+  assert.ok(minIdx > 0 && minIdx < maxIdx && maxIdx < meanIdx, "Authored row order Minimum -> Maximum -> Mean must be preserved");
+  assert.match(contentSec.innerHTML, /data-col-idx="1" data-type="number"/);
+});
+
+test("comparison-workbench.js: empty filter shows 'No matching item', xlt-cmp-change updates pager, and neutralPolarity omits regressed/improved chips", () => {
+  const wbName = createMockElement("span", { id: "wb-name" });
+  const wbBadge = createMockElement("span", { id: "wb-badge" });
+  const wbCounter = createMockElement("span", { id: "wb-counter" });
+  const wbPrev = createMockElement("button", { id: "wb-prev" });
+  const wbNext = createMockElement("button", { id: "wb-next" });
+  const wbKpis = createMockElement("div", { id: "wb-kpis" });
+  const wbTabs = createMockElement("div", { id: "wb-tabs" });
+  const toolbar = createMockElement("div", { id: "cmp-table-controls" });
+  const searchInput = createMockElement("input", { id: "dir-filter-input" });
+  const thead = createMockElement("thead");
+  const tbody = createMockElement("tbody");
+  const tfoot = createMockElement("tfoot");
+  const dirTable = createMockElement("table", { id: "dir-table", children: [thead, tbody, tfoot] });
+  dirTable.tHead = thead;
+  dirTable.tBodies = [tbody];
+  dirTable.tFoot = tfoot;
+
+  const { context, window } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "trend",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      runs: [
+        { idx: 0, name: "Run 1" },
+        { idx: 1, name: "Run 2" },
+        { idx: 2, name: "Run 3" }
+      ],
+      testReportConfig: { runtimePercentiles: ["95"] }
+    },
+    elementsById: {
+      "wb-name": wbName,
+      "wb-badge": wbBadge,
+      "wb-counter": wbCounter,
+      "wb-prev": wbPrev,
+      "wb-next": wbNext,
+      "wb-kpis": wbKpis,
+      "wb-tabs": wbTabs,
+      "cmp-table-controls": toolbar,
+      "dir-filter-input": searchInput,
+      "dir-table": dirTable
+    },
+    queryMap: {
+      "#dir-table thead": [thead],
+      "#dir-table tbody": [tbody],
+      "#dir-table tfoot": [tfoot]
+    }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-workbench.js"), context);
+
+  window.XltComparisonWorkbench.init({
+    badgeLabel: "VAL",
+    valueUnit: "",
+    showCounts: true,
+    showErrors: false,
+    neutralPolarity: true,
+    items: [
+      { key: "MetricA", name: "MetricA", runs: [{ count: 10, rate: 1, cph: 3600, mean: 50, min: 10, max: 90, percentiles: { "95": 80 } }, { count: 10, rate: 1, cph: 3600, mean: 55, min: 12, max: 95, percentiles: { "95": 85 } }, null] }
+    ]
+  });
+
+  assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="regressed"/);
+  assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="improved"/);
+  assert.match(toolbar.innerHTML, /data-status-filter="changed"/);
+  assert.equal(wbName.textContent, "MetricA");
+
+  // Filter that matches 0 rows must transition workbench to "No matching item" instead of keeping stale MetricA
+  searchInput.value = "nonexistent_xyz";
+  searchInput.dispatchEvent({ type: "input" });
+  assert.equal(wbName.textContent, "No matching item");
+  assert.equal(wbBadge.hidden, true);
 });

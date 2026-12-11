@@ -43,6 +43,7 @@
 <xsl:param name="projectName" select="''" />
 <xsl:param name="scorecardPresent" select="false()" />
 <xsl:param name="scorecardXmlUrl" select="''" />
+<xsl:param name="chartsEnabled" select="true()" />
 
 <xsl:template match="/testreport">
 <html lang="en">
@@ -104,6 +105,7 @@
         <!-- General Info -->
         <xsl:call-template name="general">
             <xsl:with-param name="rootNode" select="general" />
+            <xsl:with-param name="showCharts" select="$chartsEnabled = true() or $chartsEnabled = 'true'" />
         </xsl:call-template>
 
         <!-- Agent Summary -->
@@ -135,9 +137,11 @@
             <div class="section" id="transactions-section">
                 <h2>Transactions</h2>
                 <xsl:call-template name="description-transaction-summary"/>
-                <div class="chart-container">
-                    <img src="charts/transactions/All%20Transactions.webp" alt="Transactions Overview Chart" />
-                </div>
+                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                    <div class="chart-container">
+                        <img src="charts/transactions/All%20Transactions.webp" alt="Transactions Overview Chart" />
+                    </div>
+                </xsl:if>
                 <xsl:call-template name="timer-table">
                     <xsl:with-param name="elements" select="transactions/*"/>
                     <xsl:with-param name="summaryElement" select="summary/transactions"/>
@@ -154,9 +158,11 @@
             <div class="section" id="actions-section">
                 <h2>Actions</h2>
                 <xsl:call-template name="description-action-summary"/>
-                <div class="chart-container">
-                    <img src="charts/actions/All%20Actions.webp" alt="Actions Overview Chart" />
-                </div>
+                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                    <div class="chart-container">
+                        <img src="charts/actions/All%20Actions.webp" alt="Actions Overview Chart" />
+                    </div>
+                </xsl:if>
                 <xsl:call-template name="timer-table">
                     <xsl:with-param name="elements" select="actions/*"/>
                     <xsl:with-param name="summaryElement" select="summary/actions"/>
@@ -173,9 +179,11 @@
             <div class="section" id="requests-section">
                 <h2>Requests</h2>
                 <xsl:call-template name="description-request-summary"/>
-                <div class="chart-container">
-                    <img src="charts/requests/All%20Requests.webp" alt="Requests Overview Chart" />
-                </div>
+                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                    <div class="chart-container">
+                        <img src="charts/requests/All%20Requests.webp" alt="Requests Overview Chart" />
+                    </div>
+                </xsl:if>
                 <xsl:call-template name="timer-table">
                     <xsl:with-param name="elements" select="requests/*"/>
                     <xsl:with-param name="summaryElement" select="summary/requests"/>
@@ -193,9 +201,11 @@
             <div class="section" id="custom-timers-section">
                 <h2>Custom Timers</h2>
                 <xsl:call-template name="description-custom-timer-summary"/>
-                <div class="chart-container">
-                    <img src="charts/custom/All%20Custom%20Timers.webp" alt="Custom Timers Overview Chart" />
-                </div>
+                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                    <div class="chart-container">
+                        <img src="charts/custom/All%20Custom%20Timers.webp" alt="Custom Timers Overview Chart" />
+                    </div>
+                </xsl:if>
                 <xsl:call-template name="timer-table">
                     <xsl:with-param name="elements" select="customTimers/*"/>
                     <xsl:with-param name="summaryElement" select="summary/customTimers"/>

@@ -52,6 +52,8 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     var data = window.XLT_EXTERNAL || {};
+    var meta = window.XLT_META || {};
+    var chartsEnabled = meta.chartsGenerated !== false;
     var sections = Array.isArray(data) ? data : (data.sections || []);
     var kpiGrid = document.getElementById("ext-kpi-grid");
     var emptySec = document.getElementById("ext-empty-section");
@@ -61,7 +63,9 @@
     var totalCharts = 0;
     sections.forEach(function (s) {
       totalTables += Array.isArray(s.tables) ? s.tables.length : 0;
-      totalCharts += Array.isArray(s.charts) ? s.charts.length : 0;
+      if (chartsEnabled) {
+        totalCharts += Array.isArray(s.charts) ? s.charts.length : 0;
+      }
     });
 
     // 1. Summary KPI strip (always rendered even when external sections are absent)
@@ -81,7 +85,7 @@
         '<article class="kpi-card">' +
           '<span class="kpi-label">External Charts</span>' +
           '<div class="kpi-val">' + fmtInt(totalCharts) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">charts</span></div>' +
-          '<div class="kpi-sub">Time-synchronized WebP telemetry plots</div>' +
+          '<div class="kpi-sub">' + (chartsEnabled ? "Time-synchronized WebP telemetry plots" : "Chart generation disabled (-noCharts)") + "</div>" +
         "</article>" +
         '<article class="kpi-card">' +
           '<span class="kpi-label">Report Correlation</span>' +
@@ -104,27 +108,30 @@
       var tablesHtml = (sec.tables || []).map(function (tbl, tIdx) {
         var tableId = "ext-table-" + sIdx + "-" + tIdx;
         var headers = Array.isArray(tbl.headers) ? tbl.headers : [];
-        var rawRows = Array.isArray(tbl.rows) ? tbl.rows : [];
-        var firstColIsNum = rawRows[0] && rawRows[0][0] && typeof rawRows[0][0] === "object"
-          ? Boolean(rawRows[0][0].numeric)
-          : false;
-        var rows = rawRows.slice().sort(function (a, b) {
-          var ca = a && a[0] !== undefined ? a[0] : "";
-          var cb = b && b[0] !== undefined ? b[0] : "";
-          var va = ca !== null && typeof ca === "object" ? ca.value : ca;
-          var vb = cb !== null && typeof cb === "object" ? cb.value : cb;
-          return firstColIsNum
-            ? (Number(va) || 0) - (Number(vb) || 0)
-            : UI.collator.compare(String(va || ""), String(vb || ""));
-        });
+        var rows = Array.isArray(tbl.rows) ? tbl.rows.slice() : [];
+        function isColumnNumeric(cIdx) {
+          for (var rIdx = 0; rIdx < rows.length; rIdx++) {
+            var cell = rows[rIdx] && rows[rIdx][cIdx];
+            if (cell === null || cell === undefined || cell === "") continue;
+            if (typeof cell === "object") {
+              var objVal = cell.value;
+              if (objVal === null || objVal === undefined || objVal === "" || String(objVal).toLowerCase() === "n/a") {
+                if (cell.numeric) return true;
+                continue;
+              }
+              return Boolean(cell.numeric);
+            }
+            if (String(cell).toLowerCase() === "n/a") continue;
+            return typeof cell === "number" || (cIdx > 0 && !Number.isNaN(Number(cell)));
+          }
+          return cIdx > 0;
+        }
+        var colIsNum = headers.map(function (_h, cIdx) { return isColumnNumeric(cIdx); });
         var theadHtml = headers.length
           ? "<thead><tr>" + headers.map(function (h, cIdx) {
-              var firstRowCell = rows[0] && rows[0][cIdx];
-              // Treat column 0 as label text unless the cell object explicitly marks it numeric
-              var isNum = firstRowCell && typeof firstRowCell === "object" ? Boolean(firstRowCell.numeric) : cIdx > 0;
-              var sortAttr = cIdx === 0 ? ' aria-sort="ascending"' : "";
+              var isNum = colIsNum[cIdx];
               return (
-                '<th scope="col" class="' + (isNum ? "col-num" : "col-text") + '" data-col-idx="' + cIdx + '" data-type="' + (isNum ? "number" : "text") + '"' + sortAttr + ">" +
+                '<th scope="col" class="' + (isNum ? "col-num" : "col-text") + '" data-col-idx="' + cIdx + '" data-type="' + (isNum ? "number" : "text") + '">' +
                   '<button type="button" class="th-sort-btn"><span>' + esc(h) + '</span><span class="sort-icon"></span></button>' +
                 "</th>"
               );
@@ -153,7 +160,7 @@
         );
       }).join("");
 
-      var chartsHtml = (sec.charts || []).length
+      var chartsHtml = (chartsEnabled && (sec.charts || []).length)
         ? '<div class="charts-2x2" style="margin-top:12px;">' +
             sec.charts.map(function (ch) {
               var src = typeof ch === "string" ? ch : ch.src;

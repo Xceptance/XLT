@@ -156,8 +156,19 @@
         "</article>";
     }
 
-    if (chartWrap && meta.chartsGenerated === false) {
-      chartWrap.hidden = true;
+    if (chartWrap) {
+      if (meta.chartsGenerated === false) {
+        chartWrap.hidden = true;
+        if (chartWrap.parentElement) {
+          chartWrap.parentElement.style.gridTemplateColumns = "1fr";
+        }
+      } else {
+        chartWrap.hidden = false;
+        var evImg = chartWrap.querySelector("img[data-src]");
+        if (evImg && !evImg.getAttribute("src")) {
+          evImg.setAttribute("src", evImg.getAttribute("data-src"));
+        }
+      }
     }
 
     // Empty State when 0 events

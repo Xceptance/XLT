@@ -18,6 +18,7 @@ package com.xceptance.xlt.report.util;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.Paint;
 import java.awt.Shape;
 import java.awt.Stroke;
 import java.awt.geom.Rectangle2D;
@@ -42,6 +43,8 @@ final class ModernHaloLineRenderer extends XYLineAndShapeRenderer
 
     private final Color strokePaint;
 
+    private final int strokeAlpha;
+
     private final Color haloPaint;
 
     private final Stroke haloStroke;
@@ -58,10 +61,11 @@ final class ModernHaloLineRenderer extends XYLineAndShapeRenderer
         setLegendLine(new Rectangle2D.Double(-6.0, -0.5, 12.0, 1.0));
         setSeriesPaint(0, lineColor);
         setSeriesStroke(0, new BasicStroke(lineWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        this.strokePaint = (strokeAlpha == lineColor.getAlpha())
-                                                                 ? lineColor
-                                                                 : new Color(lineColor.getRed(), lineColor.getGreen(), lineColor.getBlue(),
-                                                                             Math.clamp(strokeAlpha, 0, 255));
+        this.strokeAlpha = Math.clamp(strokeAlpha, 0, 255);
+        this.strokePaint = (this.strokeAlpha == lineColor.getAlpha())
+                                                                      ? lineColor
+                                                                      : new Color(lineColor.getRed(), lineColor.getGreen(),
+                                                                                  lineColor.getBlue(), this.strokeAlpha);
         this.haloPaint = haloColor;
         this.haloStroke = new BasicStroke(haloWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
     }
@@ -147,7 +151,20 @@ final class ModernHaloLineRenderer extends XYLineAndShapeRenderer
         g2.setPaint(haloPaint);
         g2.setStroke(haloStroke);
         g2.draw(shape);
-        g2.setPaint(strokePaint);
+        Paint paint = strokePaint;
+        if (series > 0)
+        {
+            final Paint itemPaint = getItemPaint(series, item);
+            if (itemPaint instanceof Color c && c.getAlpha() != strokeAlpha)
+            {
+                paint = new Color(c.getRed(), c.getGreen(), c.getBlue(), strokeAlpha);
+            }
+            else if (itemPaint != null)
+            {
+                paint = itemPaint;
+            }
+        }
+        g2.setPaint(paint);
         g2.setStroke(getItemStroke(series, item));
         g2.draw(shape);
     }

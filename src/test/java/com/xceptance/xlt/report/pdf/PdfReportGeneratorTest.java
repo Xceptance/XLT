@@ -31,6 +31,7 @@ import javax.imageio.ImageIO;
 import org.apache.commons.io.FileUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -451,6 +452,38 @@ public class PdfReportGeneratorTest extends ReportGeneratorConfigurationTestBase
             """, StandardCharsets.UTF_8);
         generator.updateScorecardBundles(scorecardXml, reportDir, null, true);
         Assert.assertEquals(Boolean.TRUE, readJsGlobalMap(new File(reportDir, "js/report-meta.js"), mapper).get("pdfReportGenerated"));
+    }
+
+    @Test
+    public void testGeneratePdfReport_EmbedsRobotoForUnicodeAndHonorsChartsDisabled() throws Exception
+    {
+        final File targetDir = tempFolder.newFolder("report-output-unicode-nocharts");
+        String xmlContent = FileUtils.readFileToString(sampleXmlFile, StandardCharsets.UTF_8);
+        final String commentXml = "<comments><string>Latency target \u2264 250 ms \u2014 steady run</string></comments>";
+        xmlContent = xmlContent.replace("</configuration>", commentXml + "</configuration>");
+        final File customXml = new File(targetDir, "testreport.xml");
+        FileUtils.writeStringToFile(customXml, xmlContent, StandardCharsets.UTF_8);
+
+        final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+        final Map<String, Object> parameters = new HashMap<>();
+        parameters.put("productName", "XLT");
+        parameters.put("productVersion", "10.0.0");
+        parameters.put("productUrl", "https://www.xceptance.com");
+        parameters.put("scorecardPresent", Boolean.FALSE);
+        parameters.put("pdfReportPresent", Boolean.TRUE);
+        parameters.put("chartsEnabled", Boolean.FALSE);
+
+        PdfReportGenerator.generatePdfReport(customXml, targetDir, styleSheetFile, outputPdfFile, parameters);
+        Assert.assertTrue("PDF must be generated without chart files when chartsEnabled=false", outputPdfFile.isFile());
+
+        try (PDDocument doc = PDDocument.load(outputPdfFile))
+        {
+            final String text = new PDFTextStripper().getText(doc);
+            Assert.assertTrue("Expected Unicode \u2264 and \u2014 in extracted PDF text, got:\n" + text,
+                              text.contains("Latency target \u2264 250 ms \u2014 steady run"));
+            Assert.assertFalse("Expected no WinAnsi '#' substitution in PDF text",
+                               text.contains("Latency target # 250 ms"));
+        }
     }
 
     private static Map<?, ?> readJsGlobalMap(final File jsFile, final ObjectMapper mapper) throws Exception

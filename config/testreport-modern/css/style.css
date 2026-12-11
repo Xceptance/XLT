@@ -4899,7 +4899,16 @@ html.dark-theme .info-tip-popover {
   .rating-container {
     break-inside: avoid;
   }
-  .card, .kpi-card, .verdict-banner {
+  .card {
+    box-shadow: none !important;
+  }
+  .kpi-card, .scorecard-banner, .verdict-banner {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .stream-card {
+    content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
     box-shadow: none !important;
     break-inside: avoid;
   }

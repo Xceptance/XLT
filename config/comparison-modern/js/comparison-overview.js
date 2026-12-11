@@ -250,13 +250,13 @@
       if (part.headKey) {
         var phA = tierPct(baseRun, "transactions", part.headKey);
         var phB = tierPct(targetRun, "transactions", part.headKey);
-        if (phA != null || phB != null) tailExtras.push("P" + part.headKey + ": " + fmtInt(phA, "—") + " → " + fmtInt(phB, "—"));
+        if (phA != null || phB != null) tailExtras.push("P" + esc(part.headKey) + ": " + fmtInt(phA, "—") + " → " + fmtInt(phB, "—"));
       }
       var extraSecond = part.subKey || (part.tailKeys.length > 1 ? part.tailKeys[1] : null);
       if (extraSecond && extraSecond !== tailKey) {
         var psA = tierPct(baseRun, "transactions", extraSecond);
         var psB = tierPct(targetRun, "transactions", extraSecond);
-        if (psA != null || psB != null) tailExtras.push("P" + extraSecond + ": " + fmtInt(psA, "—") + " → " + fmtInt(psB, "—"));
+        if (psA != null || psB != null) tailExtras.push("P" + esc(extraSecond) + ": " + fmtInt(psA, "—") + " → " + fmtInt(psB, "—"));
       }
       card3 = renderKpiCardHtml("Transaction P" + tailKey, pTailA, pTailB, fmtInt, "ms", "lower",
         tailExtras.length ? tailExtras.join(" · ") : "Configured tail latency");
@@ -282,7 +282,7 @@
     if (reqRepPctKey) {
       var rpA = tierPct(baseRun, "requests", reqRepPctKey);
       var rpB = tierPct(targetRun, "requests", reqRepPctKey);
-      if (rpA != null || rpB != null) reqSubParts.push("P" + reqRepPctKey + " " + fmtInt(rpA, "—") + " → " + fmtInt(rpB, "—") + " ms");
+      if (rpA != null || rpB != null) reqSubParts.push("P" + esc(reqRepPctKey) + " " + fmtInt(rpA, "—") + " → " + fmtInt(rpB, "—") + " ms");
     }
     var card4 = renderKpiCardHtml("Request Throughput", reqRateA, reqRateB, function (n) { return fmtDec(n, 1); }, "req/s", "higher",
       reqSubParts.length ? reqSubParts.join(" · ") : "HTTP request rate");
@@ -424,7 +424,8 @@
     var valsB = [tierVal(targetRun, activeProfileTier, "mean")];
     var profMedA = tierVal(baseRun, activeProfileTier, "median");
     var profMedB = tierVal(targetRun, activeProfileTier, "median");
-    if (profMedA != null || profMedB != null) {
+    var hasConfiguredP50 = pcts.some(function (p) { return Number(p) === 50; });
+    if (!hasConfiguredP50 && (profMedA != null || profMedB != null)) {
       cats.push("Median");
       valsA.push(profMedA);
       valsB.push(profMedB);
@@ -516,7 +517,11 @@
     var pool = (ov.transactions && ov.transactions.length) ? ov.transactions
       : ((ov.actions && ov.actions.length) ? ov.actions : (ov.requests || []));
 
-    var ranked = pool.map(function (it) {
+    var ranked = pool.filter(function (it) {
+      var rA = it.runs && it.runs[st.baseIdx];
+      var rB = it.runs && it.runs[st.targetIdx];
+      return (rA && rA.mean != null) || (rB && rB.mean != null);
+    }).map(function (it) {
       var rA = it.runs && it.runs[st.baseIdx];
       var rB = it.runs && it.runs[st.targetIdx];
       var mA = rA && rA.mean != null ? Number(rA.mean) : 0;
@@ -608,7 +613,21 @@
       var effRelMag = isInfReg ? Math.max(100, absMs * 100) : (rel > 0 ? rel : -rel);
       var score = effRelMag + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
 
-      if (((isInfReg || rel >= 2.0) && absMs >= 3) || absErr > 0) {
+      var hasMeanReg = (isInfReg || rel >= 2.0) && absMs >= 3;
+      var hasMeanImp = rel <= -2.0 && absMs <= -3;
+
+      if (absErr < 0 && !hasMeanImp && (!hasMeanReg || Math.abs(absErr) * 5 >= score)) {
+        improvements.push({
+          type: b.type,
+          href: b.href,
+          name: b.item.name,
+          key: b.item.key || b.item.name,
+          valA: fmtInt(rA.errors),
+          valB: fmtInt(rB.errors) + " err",
+          pillText: CMP.formatAbsDelta(dErr, fmtInt, "err"),
+          rank: score + Math.abs(absErr) * 5
+        });
+      } else if (hasMeanReg || absErr > 0) {
         var useErr = absErr > 0 && !isInfReg && rel < 5.0;
         regressions.push({
           type: b.type,
@@ -621,7 +640,7 @@
           pillText: useErr ? CMP.formatAbsDelta(dErr, fmtInt, "err") : CMP.formatPct(dMean),
           rank: score + (absErr > 0 ? absErr * 5 : 0)
         });
-      } else if ((rel <= -2.0 && absMs <= -3) || absErr < 0) {
+      } else if (hasMeanImp || absErr < 0) {
         var useErrImp = absErr < 0 && rel > -5.0;
         improvements.push({
           type: b.type,

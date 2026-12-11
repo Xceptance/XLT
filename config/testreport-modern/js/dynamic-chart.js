@@ -95,8 +95,8 @@
    * Returns theme-aware chart palette tokens for light and dark UI modes.
    * @returns {object} Color tokens for ECharts typography, gridlines, tooltip, dataZoom, and series.
    */
-  function themePalette() {
-    var dark = document.documentElement.classList.contains("dark-theme");
+  function themePalette(forceLight) {
+    var dark = !forceLight && document.documentElement.classList.contains("dark-theme");
     return {
       dark: dark,
       title: dark ? "#f4f4f5" : "#18181b",
@@ -658,8 +658,8 @@
     });
   }
 
-  window.addEventListener("xlt-theme-changed", function () {
-    var patch = buildThemePatch(themePalette());
+  function applyDynamicTheme(forceLight, shouldResize) {
+    var patch = buildThemePatch(themePalette(forceLight));
     activeContainers.forEach(function (container) {
       if (!container || !container.isConnected) {
         disposeDynamicChart(container);
@@ -671,7 +671,22 @@
         return;
       }
       chart.setOption(patch);
+      if (shouldResize && typeof chart.resize === "function") {
+        chart.resize();
+      }
     });
+  }
+
+  window.addEventListener("xlt-theme-changed", function () {
+    applyDynamicTheme(false, false);
+  });
+
+  window.addEventListener("beforeprint", function () {
+    applyDynamicTheme(true, true);
+  });
+
+  window.addEventListener("afterprint", function () {
+    applyDynamicTheme(false, true);
   });
 
   window.XltDynamicChart = { render: renderDynamicChart, dispose: disposeDynamicChart };

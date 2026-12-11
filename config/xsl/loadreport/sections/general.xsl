@@ -3,6 +3,7 @@
 
     <xsl:template name="general">
         <xsl:param name="rootNode"/>
+        <xsl:param name="showCharts" select="true()"/>
 
         <div class="section" id="general">
             <xsl:call-template name="headline-general"/>
@@ -46,32 +47,34 @@
                         </tbody>
                     </table>
                 </div>
-                <div class="charts">
-                    <div class="chart">
-                        <img>
-                            <xsl:attribute name="src">charts/ConcurrentUsers.webp</xsl:attribute>
-                            <xsl:attribute name="alt">Concurrent Users</xsl:attribute>
-                        </img>
+                <xsl:if test="$showCharts = true() or $showCharts = 'true'">
+                    <div class="charts">
+                        <div class="chart">
+                            <img>
+                                <xsl:attribute name="src">charts/ConcurrentUsers.webp</xsl:attribute>
+                                <xsl:attribute name="alt">Concurrent Users</xsl:attribute>
+                            </img>
+                        </div>
+                        <div class="chart">
+                            <img>
+                                <xsl:attribute name="src">charts/RequestsPerSecond.webp</xsl:attribute>
+                                <xsl:attribute name="alt">Requests</xsl:attribute>
+                            </img>
+                        </div>
+                        <div class="chart">
+                            <img>
+                                <xsl:attribute name="src">charts/RequestRuntime.webp</xsl:attribute>
+                                <xsl:attribute name="alt">Request Runtime</xsl:attribute>
+                            </img>
+                        </div>
+                        <div class="chart">
+                            <img>
+                                <xsl:attribute name="src">charts/TransactionErrors.webp</xsl:attribute>
+                                <xsl:attribute name="alt">Transaction Errors</xsl:attribute>
+                            </img>
+                        </div>
                     </div>
-                    <div class="chart">
-                        <img>
-                            <xsl:attribute name="src">charts/RequestsPerSecond.webp</xsl:attribute>
-                            <xsl:attribute name="alt">Requests</xsl:attribute>
-                        </img>
-                    </div>
-                    <div class="chart">
-                        <img>
-                            <xsl:attribute name="src">charts/RequestRuntime.webp</xsl:attribute>
-                            <xsl:attribute name="alt">Request Runtime</xsl:attribute>
-                        </img>
-                    </div>
-                    <div class="chart">
-                        <img>
-                            <xsl:attribute name="src">charts/TransactionErrors.webp</xsl:attribute>
-                            <xsl:attribute name="alt">Transaction Errors</xsl:attribute>
-                        </img>
-                    </div>
-                </div>
+                </xsl:if>
             </div>
         </div>
 

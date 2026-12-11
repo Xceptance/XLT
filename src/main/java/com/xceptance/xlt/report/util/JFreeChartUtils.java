@@ -2990,7 +2990,7 @@ public final class JFreeChartUtils
         }
     }
 
-    private static boolean hasZeroErrorsBadge(final JFreeChart chart)
+    static boolean hasZeroErrorsBadge(final JFreeChart chart)
     {
         for (int i = 0; i < chart.getSubtitleCount(); i++)
         {

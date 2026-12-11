@@ -665,7 +665,8 @@ public final class ReportRegressionDatasetGenerator
         {
             projectProps.append("\n# Test rating\n");
             projectProps.append(XltConstants.PROPERTY_RATING_SCORE).append(" = ").append(profile.ratingScore).append('\n');
-            projectProps.append(XltConstants.PROPERTY_RATING_SUMMARY).append(" = ").append(profile.ratingSummary).append('\n');
+            projectProps.append(XltConstants.PROPERTY_RATING_SUMMARY).append(" = ")
+                        .append(escapePropertyValue(profile.ratingSummary)).append('\n');
             projectProps.append(XltConstants.PROPERTY_RATING_EVALUATION).append(" = ")
                         .append(escapePropertyValue(profile.ratingEvaluation)).append('\n');
         }
@@ -686,15 +687,18 @@ public final class ReportRegressionDatasetGenerator
 
             com.xceptance.xlt.loadtests.TBrowse.users = 6
             com.xceptance.xlt.loadtests.TBrowse.arrivalRate = 5760
-            com.xceptance.xlt.loadtests.TBrowse.thinkTime = 1500
+            TBrowse.com.xceptance.xlt.thinktime.action = 1500
+            TBrowse.com.xceptance.xlt.thinktime.action.deviation = 250
 
             com.xceptance.xlt.loadtests.TSearch.users = 4
             com.xceptance.xlt.loadtests.TSearch.arrivalRate = 5280
-            com.xceptance.xlt.loadtests.TSearch.thinkTime = 2000
+            TSearch.com.xceptance.xlt.thinktime.action = 2000
+            TSearch.com.xceptance.xlt.thinktime.action.deviation = 300
 
             com.xceptance.xlt.loadtests.TOrder.users = 2
             com.xceptance.xlt.loadtests.TOrder.iterations = 60
-            com.xceptance.xlt.loadtests.TOrder.thinkTime = 2500
+            TOrder.com.xceptance.xlt.thinktime.action = 2500
+            TOrder.com.xceptance.xlt.thinktime.action.deviation = 400
             """, commentLine);
         Files.writeString(configDir.resolve("test.properties"), testProps, StandardCharsets.UTF_8);
 
@@ -787,7 +791,8 @@ public final class ReportRegressionDatasetGenerator
             fullGcCount += fullDiff;
             fullGcTime += fullTimeDiff;
 
-            final JvmResourceUsageData jvm = new JvmResourceUsageData("Agent");
+            final String jvmName = "Agent-" + agentName + "-10.0.0." + (agentIdx + 1) + "-8500";
+            final JvmResourceUsageData jvm = new JvmResourceUsageData(jvmName);
             jvm.setAgentName(agentName);
             jvm.setTime(ts);
             jvm.setCpuUsage(cpuUsage);
@@ -1619,7 +1624,41 @@ public final class ReportRegressionDatasetGenerator
 
     private static String escapePropertyValue(final String raw)
     {
-        return raw.replace("\\", "\\\\").replace("\n", "\\n");
+        if (raw == null || raw.isEmpty())
+        {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder(raw.length() + 16);
+        for (int i = 0; i < raw.length(); i++)
+        {
+            final char c = raw.charAt(i);
+            switch (c)
+            {
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                default:
+                    if (c < 0x20 || c > 0x7F)
+                    {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", Integer.valueOf(c)));
+                    }
+                    else
+                    {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        return sb.toString();
     }
 
     private static void copyResource(final String resourceName, final Path destination) throws IOException

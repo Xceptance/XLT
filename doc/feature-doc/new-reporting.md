@@ -345,7 +345,7 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 | :--- | :--- | :--- | :--- |
 | `ui` | `modern` | `modern` \| `classic` | Selects dynamic JS/HTML modern UI (`config/testreport-modern/`) or legacy XSLT 1.0 HTML UI (`config/testreport/`). Also configurable via `-Dcom.xceptance.xlt.reportgenerator.ui=classic`. |
 | `linkToResultBrowsers` | `false` | `true` \| `false` | Controls whether error entries link to Result Browser dumps (`resultBrowsers/<dir>/index.html`). |
-| `pdf.enabled` | `false` | `true` \| `false` | Generates `load-report.pdf` alongside the HTML report (also enabled via `-pdf` CLI option) and exposes `PDF Report ↗` under `More ▾`. |
+| `pdf.enabled` | `false` | `true` \| `false` | Generates `load-report.pdf` alongside the HTML report (also enabled via `-pdf` / `--pdf` CLI option) and exposes `PDF Report ↗` under `More ▾`. |
 | `dynamicCharts.enabled` | `true` | `true` \| `false` | Enables interactive ECharts `Dynamic Overview` tabs and emits `charts/*/*.json` + `charts/*/*.js` time-series files. |
 | `runtimePercentiles` | `50, 95, 99` *(updated from `50, 95, 99, 99.9`)* | Comma-separated doubles in `(0, 100]` | Quantiles computed into `testreport.xml` and rendered as dynamic percentile columns (empty disables percentiles). |
 | `errors.stackTraces.highlight.include` | *(empty — all frames are candidates)* | Comma-, semicolon-, or whitespace-separated Java package/class prefixes (optional trailing `*`) | **Step 1 filter** for stack trace highlighting on `errors.html`. When non-empty, only matching frames are candidates before exclusions apply. |
@@ -364,9 +364,9 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 | File | Property Key | Default | Valid Values | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.ui` | `modern` | `modern` \| `classic` | Selects modern JS comparison UI (`config/comparison-modern/`) or classic XSLT diff UI. |
-| `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.linkToReports` | `false` | `true` \| `false` | Emits/strips relative `reportHref` metadata back to individual single-run reports (rendered by classic XSLT; modern comparison UI link rendering is currently deferred). |
+| `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.linkToReports` | `false` | `true` \| `false` (`yes` \| `no`) | Emits/strips relative `run.reportHref` metadata in `js/report-meta.js` pointing to individual single-run reports (modern comparison UI link rendering is currently deferred). |
 | `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.ui` | `modern` | `modern` \| `classic` | Selects modern JS trend UI (`config/comparison-modern/`) or classic XSLT trend UI. |
-| `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.linkToReports` | `false` | `true` \| `false` | Emits/strips relative `reportHref` metadata back to individual single-run reports (rendered by classic XSLT; modern comparison UI link rendering is currently deferred). |
+| `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.linkToReports` | `false` | `true` \| `false` (`yes` \| `no`) | Emits/strips relative `run.reportHref` metadata in `js/report-meta.js` pointing to individual single-run reports (modern comparison UI link rendering is currently deferred). |
 
 ### C. CLI Commands & Overrides
 - **Single-Run Report**: `bin/create_report.sh <options> <resultsDir>` (override any property via `-Dcom.xceptance.xlt.reportgenerator.<key>=<value>`, e.g. `-Dcom.xceptance.xlt.reportgenerator.ui=classic`).
