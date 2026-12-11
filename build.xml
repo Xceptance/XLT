@@ -54,9 +54,12 @@
             <srcfilelist dir="${basedir}">
                 <file name="pom.xml" />
             </srcfilelist>
-            <targetfileset dir="${build.dir}">
+            <targetfileset dir="${build.dir}" erroronmissingdir="false">
                 <include name="build-dependencies.xml" />
                 <include name="lib/**/*.jar" />
+            </targetfileset>
+            <targetfileset dir="${lib.dir}" erroronmissingdir="false">
+                <include name="**/*.jar" />
             </targetfileset>
         </dependset>
 

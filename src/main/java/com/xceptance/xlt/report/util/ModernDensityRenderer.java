@@ -26,6 +26,8 @@ import java.awt.Stroke;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.jfree.chart.LegendItem;
 import org.jfree.chart.axis.LogarithmicAxis;
@@ -176,10 +178,14 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         }
 
         final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
-        final double[] xs = new double[count];
-        final double[] yTops = new double[count];
-        final double[] yBots = new double[count];
-        int valid = 0;
+        final ModernSplitRangeAxis splitAxis = (rangeAxis instanceof ModernSplitRangeAxis sa) ? sa : null;
+        final double splitVal = (splitAxis != null) ? splitAxis.getSplitValue() : Double.POSITIVE_INFINITY;
+
+        final double[] rawXs = new double[count];
+        final double[] rawLos = new double[count];
+        final double[] rawHis = new double[count];
+        int rawValid = 0;
+        boolean crossesSplit = false;
 
         for (int i = 0; i < count; i++)
         {
@@ -202,14 +208,46 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             }
 
             final double x = domainAxis.valueToJava2D(ts.getTimePeriod(i).getMiddleMillisecond(), dataArea, domainEdge);
-            final double yTop = rangeAxis.valueToJava2D(hi, dataArea, rangeEdge);
-            final double yBot = rangeAxis.valueToJava2D(lo, dataArea, rangeEdge);
-            if (!Double.isFinite(x) || !Double.isFinite(yTop) || !Double.isFinite(yBot))
+            if (!Double.isFinite(x))
             {
                 continue;
             }
 
-            xs[valid] = x;
+            rawXs[rawValid] = x;
+            rawLos[rawValid] = lo;
+            rawHis[rawValid] = hi;
+            if (splitAxis != null && hi > splitVal)
+            {
+                crossesSplit = true;
+            }
+            rawValid++;
+        }
+
+        if (rawValid < 2)
+        {
+            return;
+        }
+
+        if (splitAxis != null && crossesSplit)
+        {
+            drawSplitInterquartileBand(g2, dataArea, splitAxis, rangeEdge, rawXs, rawLos, rawHis, rawValid);
+            return;
+        }
+
+        final double[] xs = new double[rawValid];
+        final double[] yTops = new double[rawValid];
+        final double[] yBots = new double[rawValid];
+        int valid = 0;
+
+        for (int i = 0; i < rawValid; i++)
+        {
+            final double yTop = rangeAxis.valueToJava2D(rawHis[i], dataArea, rangeEdge);
+            final double yBot = rangeAxis.valueToJava2D(rawLos[i], dataArea, rangeEdge);
+            if (!Double.isFinite(yTop) || !Double.isFinite(yBot))
+            {
+                continue;
+            }
+            xs[valid] = rawXs[i];
             yTops[valid] = yTop;
             yBots[valid] = yBot;
             valid++;
@@ -220,20 +258,166 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             return;
         }
 
+        final Rectangle2D clipArea;
+        if (splitAxis != null)
+        {
+            final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(dataArea);
+            clipArea = new Rectangle2D.Double(dataArea.getMinX(), layout.yTearBottom, dataArea.getWidth(),
+                                              Math.max(0.0, dataArea.getMaxY() - layout.yTearBottom));
+        }
+        else
+        {
+            clipArea = dataArea;
+        }
+        renderRibbonRun(g2, clipArea, xs, yTops, yBots, 0, valid);
+    }
+
+    private void drawSplitInterquartileBand(final Graphics2D g2, final Rectangle2D dataArea, final ModernSplitRangeAxis splitAxis,
+                                            final RectangleEdge rangeEdge, final double[] rawXs, final double[] rawLos,
+                                            final double[] rawHis, final int rawValid)
+    {
+        final double splitVal = splitAxis.getSplitValue();
+        final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(dataArea);
+        final List<double[]> pts = new ArrayList<>(rawValid + 8);
+        pts.add(new double[]
+            {
+                rawXs[0], rawLos[0], rawHis[0]
+            });
+
+        for (int i = 1; i < rawValid; i++)
+        {
+            final double x0 = rawXs[i - 1];
+            final double lo0 = rawLos[i - 1];
+            final double hi0 = rawHis[i - 1];
+            final double x1 = rawXs[i];
+            final double lo1 = rawLos[i];
+            final double hi1 = rawHis[i];
+
+            double tA = Double.NaN;
+            double tB = Double.NaN;
+            if ((hi0 < splitVal && hi1 > splitVal) || (hi0 > splitVal && hi1 < splitVal))
+            {
+                tA = Math.clamp((splitVal - hi0) / (hi1 - hi0), 0.0, 1.0);
+            }
+            if ((lo0 < splitVal && lo1 > splitVal) || (lo0 > splitVal && lo1 < splitVal))
+            {
+                tB = Math.clamp((splitVal - lo0) / (lo1 - lo0), 0.0, 1.0);
+            }
+            if (Double.isFinite(tA) && Double.isFinite(tB) && tB < tA)
+            {
+                final double tmp = tA;
+                tA = tB;
+                tB = tmp;
+            }
+            if (Double.isFinite(tA))
+            {
+                pts.add(new double[]
+                    {
+                        x0 + tA * (x1 - x0), lo0 + tA * (lo1 - lo0), hi0 + tA * (hi1 - hi0)
+                    });
+            }
+            if (Double.isFinite(tB) && (!Double.isFinite(tA) || Math.abs(tB - tA) > 1.0e-6))
+            {
+                pts.add(new double[]
+                    {
+                        x0 + tB * (x1 - x0), lo0 + tB * (lo1 - lo0), hi0 + tB * (hi1 - hi0)
+                    });
+            }
+            pts.add(new double[]
+                {
+                    x1, lo1, hi1
+                });
+        }
+
+        final int m = pts.size();
+        final double[] xs = new double[m];
+        final double[] yTops = new double[m];
+        final double[] yBots = new double[m];
+
+        // 1) Lower linear zone runs (where lo <= splitVal)
+        final Rectangle2D lowerClip = new Rectangle2D.Double(dataArea.getMinX(), layout.yTearBottom, dataArea.getWidth(),
+                                                             Math.max(0.0, dataArea.getMaxY() - layout.yTearBottom));
+        int idx = 0;
+        while (idx < m)
+        {
+            while (idx < m && pts.get(idx)[1] > splitVal + 1.0e-6)
+            {
+                idx++;
+            }
+            int runLen = 0;
+            while (idx < m && pts.get(idx)[1] <= splitVal + 1.0e-6)
+            {
+                final double[] p = pts.get(idx);
+                final double loClamped = Math.min(p[1], splitVal);
+                final double hiClamped = Math.min(p[2], splitVal);
+                xs[runLen] = p[0];
+                yTops[runLen] = splitAxis.valueToJava2D(hiClamped, dataArea, rangeEdge);
+                yBots[runLen] = splitAxis.valueToJava2D(loClamped, dataArea, rangeEdge);
+                runLen++;
+                idx++;
+            }
+            if (runLen >= 2)
+            {
+                renderRibbonRun(g2, lowerClip, xs, yTops, yBots, 0, runLen);
+            }
+        }
+
+        // 2) Upper log-compressed zone runs (where hi >= splitVal and at least one vertex strictly exceeds splitVal)
+        final Rectangle2D upperClip = new Rectangle2D.Double(dataArea.getMinX(), layout.yTop, dataArea.getWidth(),
+                                                             Math.max(0.0, layout.upperUsableBottom - layout.yTop));
+        idx = 0;
+        while (idx < m)
+        {
+            while (idx < m && pts.get(idx)[2] < splitVal - 1.0e-6)
+            {
+                idx++;
+            }
+            int runLen = 0;
+            boolean anyAbove = false;
+            while (idx < m && pts.get(idx)[2] >= splitVal - 1.0e-6)
+            {
+                final double[] p = pts.get(idx);
+                if (p[2] > splitVal + 1.0e-6)
+                {
+                    anyAbove = true;
+                }
+                xs[runLen] = p[0];
+                yTops[runLen] = (p[2] <= splitVal + 1.0e-6) ? layout.upperUsableBottom
+                                                            : splitAxis.valueToJava2D(p[2], dataArea, rangeEdge);
+                yBots[runLen] = (p[1] <= splitVal + 1.0e-6) ? layout.upperUsableBottom
+                                                            : splitAxis.valueToJava2D(p[1], dataArea, rangeEdge);
+                runLen++;
+                idx++;
+            }
+            if (runLen >= 2 && anyAbove)
+            {
+                renderRibbonRun(g2, upperClip, xs, yTops, yBots, 0, runLen);
+            }
+        }
+    }
+
+    private static void renderRibbonRun(final Graphics2D g2, final Rectangle2D clipArea, final double[] xs, final double[] yTops,
+                                        final double[] yBots, final int start, final int length)
+    {
+        if (length < 2 || clipArea.getWidth() <= 0.0 || clipArea.getHeight() <= 0.0)
+        {
+            return;
+        }
+
         final Path2D.Double fillPath = new Path2D.Double();
         final Path2D.Double upperPath = new Path2D.Double();
         final Path2D.Double lowerPath = new Path2D.Double();
 
-        fillPath.moveTo(xs[0], yTops[0]);
-        upperPath.moveTo(xs[0], yTops[0]);
-        lowerPath.moveTo(xs[0], yBots[0]);
-        for (int i = 1; i < valid; i++)
+        fillPath.moveTo(xs[start], yTops[start]);
+        upperPath.moveTo(xs[start], yTops[start]);
+        lowerPath.moveTo(xs[start], yBots[start]);
+        for (int i = start + 1; i < start + length; i++)
         {
             fillPath.lineTo(xs[i], yTops[i]);
             upperPath.lineTo(xs[i], yTops[i]);
             lowerPath.lineTo(xs[i], yBots[i]);
         }
-        for (int i = valid - 1; i >= 0; i--)
+        for (int i = start + length - 1; i >= start; i--)
         {
             fillPath.lineTo(xs[i], yBots[i]);
         }
@@ -245,7 +429,7 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         final Stroke prevStroke = g2.getStroke();
         try
         {
-            g2.clip(dataArea);
+            g2.clip(clipArea);
             g2.setComposite(AlphaComposite.SrcOver);
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
@@ -358,7 +542,15 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         }
 
         // Pass 2: horizontal [0.22, 0.56, 0.22] smoothing across populated neighbors + noise-floor subtraction
+        // Pre-seed 0-alpha texels with pure DENSITY_RGB (#2563EB, alpha 0) so bilinear upscaling never blends black (#000000) fringes
         final BufferedImage img = new BufferedImage(nx, NY, BufferedImage.TYPE_INT_ARGB);
+        for (int tx = 0; tx < nx; tx++)
+        {
+            for (int yIdx = 0; yIdx < NY; yIdx++)
+            {
+                img.setRGB(tx, yIdx, DENSITY_RGB);
+            }
+        }
         boolean hasAnyDensityPixel = false;
         for (int tx = 0; tx < nx; tx++)
         {
@@ -492,11 +684,6 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         {
             return null;
         }
-        final Range range = DatasetUtils.findRangeBounds(dataset, true);
-        if (range != null && getPlot() != null && getPlot().getRangeAxis() instanceof LogarithmicAxis && range.getLowerBound() <= 0.0)
-        {
-            return new Range(MIN_LOG_VALUE, Math.max(MIN_LOG_VALUE, range.getUpperBound()));
-        }
-        return range;
+        return JFreeChartUtils.clampRangeForLogarithmicAxis(DatasetUtils.findRangeBounds(dataset, true), getPlot(), dataset);
     }
 }

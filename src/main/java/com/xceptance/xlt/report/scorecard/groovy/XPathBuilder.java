@@ -193,6 +193,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the request time.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param regex The regex matching the request name(s)
      * @return the constructed XPath expression
@@ -204,6 +208,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the request time matching the given criteria.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param args The criteria map
      * @return the constructed XPath expression
@@ -463,6 +471,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the transaction time.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param regex The regex matching the transaction name(s)
      * @return the constructed XPath expression
@@ -474,6 +486,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the transaction time matching the given criteria.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param args The criteria map
      * @return the constructed XPath expression
@@ -733,6 +749,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the action time.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param regex The regex matching the action name(s)
      * @return the constructed XPath expression
@@ -744,6 +764,10 @@ public final class XPathBuilder
 
     /**
      * Returns the XPath expression for the 99.9th percentile of the action time matching the given criteria.
+     * <p>
+     * Note: {@code 99.9} must be included in {@code com.xceptance.xlt.reportgenerator.runtimePercentiles}
+     * (which defaults to {@code 50, 95, 99} since XLT 10.0) for {@code p99.9} elements to be present in {@code testreport.xml}.
+     * </p>
      * 
      * @param args The criteria map
      * @return the constructed XPath expression

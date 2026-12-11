@@ -114,7 +114,7 @@ final class ModernSplitXYPlot extends XYPlot
         }
 
         final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(area);
-        final double upperH = Math.max(0.0, (layout.yTearTop + 2.5) - area.getMinY());
+        final double upperH = Math.max(0.0, (layout.yTearTop + 1.5) - area.getMinY());
         if (upperH > 0.0)
         {
             final Shape prevClip = g2.getClip();
@@ -208,9 +208,13 @@ final class ModernSplitXYPlot extends XYPlot
         final double dx = width / steps;
         final double phaseShift = sideHistogram ? 780.0 : 0.0;
 
-        final double topBase = layout.yTearTop + 1.7;
-        final double botBase = layout.yTearBottom - 1.7;
-        final double minGap = Math.max(3.6, (botBase - topBase) * 0.62);
+        final double tearTopLim = layout.yTearTop - 0.8;
+        final double tearBotLim = Math.max(tearTopLim + 3.0, layout.yTearBottom - ModernSplitRangeAxis.LOWER_TOP_CUSHION_PX);
+        final double bandH = tearBotLim - tearTopLim;
+        final double inset = Math.min(1.3, bandH * 0.16);
+        final double topBase = tearTopLim + inset;
+        final double botBase = tearBotLim - inset;
+        final double minGap = Math.max(2.6, Math.min(bandH - 0.6, (botBase - topBase) * 0.62));
 
         final double[] xs = new double[steps + 1];
         final double[] topYs = new double[steps + 1];
@@ -229,8 +233,8 @@ final class ModernSplitXYPlot extends XYPlot
             double ty = topBase + macro + fiberTop;
             double by = botBase + macro + fiberBot;
 
-            ty = Math.clamp(ty, layout.yTearTop + 0.35, layout.yTearBottom - minGap - 0.35);
-            by = Math.clamp(by, ty + minGap, layout.yTearBottom - 0.35);
+            ty = Math.clamp(ty, tearTopLim, tearBotLim - minGap);
+            by = Math.clamp(by, ty + minGap, tearBotLim);
 
             xs[i] = x;
             topYs[i] = ty;
@@ -273,7 +277,7 @@ final class ModernSplitXYPlot extends XYPlot
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
             // Clean paper-white gap with whisper-warm top recess (masks gridlines / histogram spine across the tear)
-            g2.setPaint(new GradientPaint(0.0f, (float) layout.yTearTop, TEAR_RECESS_TOP, 0.0f, (float) layout.yTearBottom,
+            g2.setPaint(new GradientPaint(0.0f, (float) tearTopLim, TEAR_RECESS_TOP, 0.0f, (float) tearBotLim,
                                           TEAR_RECESS_BOTTOM));
             g2.fill(channelPoly);
 

@@ -117,6 +117,78 @@ public class IntMinMaxValue
     }
 
     /**
+     * Returns exact distinct sample values when available (constant or &lt;= {@link SampleCountHistogram#EXACT_CAPACITY}
+     * distinct samples), falling back to quantized values clamped and anchored to {@code [minimum, maximum]}.
+     */
+    double[] getDisplayValues()
+    {
+        if (valueCount <= 0)
+        {
+            return new double[0];
+        }
+        if (minimum == maximum)
+        {
+            return new double[]
+                {
+                    minimum
+                };
+        }
+        if (histogram != null)
+        {
+            final double[] exact = histogram.getExactValues();
+            if (exact != null)
+            {
+                return exact;
+            }
+        }
+        return refineQuantizedExtremes(valueSet.getValues(), minimum, maximum);
+    }
+
+    static double[] refineQuantizedExtremes(final double[] approx, final double exactMin, final double exactMax)
+    {
+        if (!Double.isFinite(exactMin) || !Double.isFinite(exactMax))
+        {
+            return approx != null ? approx : new double[0];
+        }
+        if (Math.abs(exactMax - exactMin) <= 1.0e-9)
+        {
+            return new double[]
+                {
+                    exactMax
+                };
+        }
+        if (approx == null || approx.length <= 1)
+        {
+            return new double[]
+                {
+                    exactMin, exactMax
+                };
+        }
+
+        final double[] refined = approx.clone();
+        if (refined[0] < exactMin)
+        {
+            refined[0] = exactMin;
+        }
+        if (refined[refined.length - 1] <= exactMax)
+        {
+            refined[refined.length - 1] = exactMax;
+        }
+        for (int i = 1; i < refined.length - 1; i++)
+        {
+            if (refined[i] < exactMin)
+            {
+                refined[i] = exactMin;
+            }
+            else if (refined[i] > exactMax)
+            {
+                refined[i] = exactMax;
+            }
+        }
+        return refined;
+    }
+
+    /**
      * Returns the number of values added to this min-max value.
      * 
      * @return the value count

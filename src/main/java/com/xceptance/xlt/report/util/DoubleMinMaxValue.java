@@ -116,6 +116,32 @@ public class DoubleMinMaxValue
     }
 
     /**
+     * Returns exact distinct sample values when available (constant or &lt;= {@link SampleCountHistogram#EXACT_CAPACITY}
+     * distinct samples), falling back to quantized values clamped and anchored to {@code [minimum, maximum]}.
+     */
+    double[] getDisplayValues()
+    {
+        if (valueCount <= 0)
+        {
+            return new double[0];
+        }
+        if (exactSize == 0 || Double.compare(minimum, maximum) == 0)
+        {
+            return new double[]
+                {
+                    minimum
+                };
+        }
+        if (exactSize > 0)
+        {
+            final double[] exact = new double[exactSize];
+            System.arraycopy(exactValues, 0, exact, 0, exactSize);
+            return exact;
+        }
+        return IntMinMaxValue.refineQuantizedExtremes(valueSet.getValues(), minimum, maximum);
+    }
+
+    /**
      * @return the valueCount
      */
     public int getValueCount()

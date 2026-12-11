@@ -121,13 +121,20 @@
   function resolveResultBrowserHref(prefix, dir) {
     var cleanDir = String(dir || "").trim();
     if (!cleanDir || cleanDir === "...") return null;
-    if (/\.html?$/i.test(cleanDir)) return cleanDir;
-    var p = String(prefix || "resultBrowsers/").trim();
-    if (p && p.charAt(p.length - 1) !== "/") p += "/";
-    if (cleanDir.indexOf("resultBrowsers/") === 0 || cleanDir.indexOf("./resultBrowsers/") === 0) {
-      return cleanDir.replace(/\/+$/, "") + "/index.html";
+    var candidate;
+    if (/\.html?$/i.test(cleanDir)) {
+      candidate = cleanDir;
+    } else {
+      var p = String(prefix || "resultBrowsers/").trim();
+      if (p && p.charAt(p.length - 1) !== "/") p += "/";
+      if (cleanDir.indexOf("resultBrowsers/") === 0 || cleanDir.indexOf("./resultBrowsers/") === 0) {
+        candidate = cleanDir.replace(/\/+$/, "") + "/index.html";
+      } else {
+        candidate = p + cleanDir.replace(/^\/+/, "").replace(/\/+$/, "") + "/index.html";
+      }
     }
-    return p + cleanDir.replace(/^\/+/, "").replace(/\/+$/, "") + "/index.html";
+    var safe = UI.safeHref ? UI.safeHref(candidate, "") : candidate;
+    return safe || null;
   }
 
   /**
@@ -475,11 +482,12 @@
       incidents.forEach(function (inc) {
         var msg = normalizeErrorMsg(inc.message);
         if (!byMsg[msg]) {
+          var rawOvId = inc.overviewChartId !== undefined ? inc.overviewChartId : inc.overviewChartID;
           byMsg[msg] = {
             message: msg,
             count: 0,
             exceptionClass: inc.exceptionClass || extractExceptionClass(inc.trace, msg),
-            chartId: inc.overviewChartId || null
+            chartId: (rawOvId !== undefined && rawOvId !== null && String(rawOvId) !== "") ? rawOvId : null
           };
         }
         byMsg[msg].count += Number(inc.count) || 0;
@@ -542,7 +550,7 @@
         ovTbody.innerHTML = overviewRows.map(function (r, idx) {
           var share = totalIncCount > 0 ? ((Number(r.count) || 0) * 100) / totalIncCount : 0;
           var msgKey = normalizeErrorMsg(r.message);
-          var hasChart = Boolean(r.chartId && chartsGenerated);
+          var hasChart = Boolean(chartsGenerated && r.chartId !== null && r.chartId !== undefined && String(r.chartId) !== "");
           var chartIdStr = hasChart ? String(r.chartId) : "";
           var chartMeta = hasChart ? txChartById[chartIdStr] : null;
           var chartSrc = hasChart ? ((chartMeta && chartMeta.src) || ("charts/errors/t" + chartIdStr + ".webp")) : "";
@@ -758,7 +766,8 @@
           }
 
           var overviewChartId = inc.overviewChartId !== undefined ? inc.overviewChartId : inc.overviewChartID;
-          var overviewChipHtml = (chartsGenerated && overviewChartId && String(overviewChartId) !== "0")
+          var hasOverviewChart = chartsGenerated && overviewChartId !== null && overviewChartId !== undefined && String(overviewChartId) !== "";
+          var overviewChipHtml = hasOverviewChart
             ? '<a class="btn-chip btn-icon incident-overview-chip" href="#err-row-' + esc(overviewChartId) + '" data-jump-ov-chart="' + esc(overviewChartId) + '" aria-label="Jump to overview chart" title="Jump to overview chart">' + ARROW_UP_SVG + "</a>"
             : "";
 
@@ -779,9 +788,11 @@
             : "";
           var traceText = inc.trace || inc.message || "";
 
+          var incCountCopy = fmtInt(cnt) + " (" + fmtDec(sharePct, 1) + "%)";
+
           tr.innerHTML =
             '<td class="col-idx">' + n + "</td>" +
-            '<td class="col-num cell-err incident-count-cell" data-val="' + cnt + '">' +
+            '<td class="col-num cell-err incident-count-cell" data-val="' + cnt + '" data-copy="' + esc(incCountCopy) + '">' +
               '<div class="incident-count-val">' + fmtInt(cnt) + "</div>" +
               '<div class="incident-count-share">' + fmtDec(sharePct, 1) + "%</div>" +
             "</td>" +
@@ -880,13 +891,16 @@
       if (incFilteredRow) {
         if (isFiltered) {
           var visPct = totalDetailCount > 0 ? (visOccurrences * 100) / totalDetailCount : 0;
+          var visCountCopy = fmtInt(visOccurrences) + " (" + fmtDec(visPct, 1) + "%)";
           incFilteredRow.hidden = false;
+          incFilteredRow.cells[1].setAttribute("data-copy", visCountCopy);
           incFilteredRow.cells[1].innerHTML =
             '<div class="incident-count-val">' + fmtInt(visOccurrences) + "</div>" +
             '<div class="incident-count-share">' + fmtDec(visPct, 1) + "%</div>";
           incFilteredRow.cells[4].textContent = "Filtered Total (" + fmtInt(vis) + " of " + fmtInt(cards.length) + " groups)";
         } else {
           incFilteredRow.hidden = true;
+          incFilteredRow.cells[1].removeAttribute("data-copy");
         }
       }
       if (countBadge) {

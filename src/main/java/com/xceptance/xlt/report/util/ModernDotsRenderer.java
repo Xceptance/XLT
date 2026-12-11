@@ -122,16 +122,26 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
 
         final RectangleEdge domainEdge = plot.getDomainAxisEdge();
         final RectangleEdge rangeEdge = plot.getRangeAxisEdge();
-        final double cx = domainAxis.valueToJava2D(x, dataArea, domainEdge);
-        if (!Double.isFinite(cx) || cx < dataArea.getMinX() || cx > dataArea.getMaxX())
+        final double rawCx = domainAxis.valueToJava2D(x, dataArea, domainEdge);
+        if (!Double.isFinite(rawCx) || rawCx < dataArea.getMinX() - 2.0 || rawCx > dataArea.getMaxX() + 2.0)
         {
             return;
         }
+        final double cx = Math.clamp(rawCx, dataArea.getMinX(), dataArea.getMaxX());
 
+        final double exactMin = (dataset instanceof IntervalXYDataset intervalDs) ? intervalDs.getStartYValue(series, item) : Double.NaN;
+        final double exactMax = (dataset instanceof IntervalXYDataset intervalDs) ? intervalDs.getEndYValue(series, item) : Double.NaN;
         final double[] yValues;
-        if (dataset instanceof MinMaxTimeSeriesCollection mmDs)
+        if (Double.isFinite(exactMin) && Double.isFinite(exactMax) && Math.abs(exactMax - exactMin) <= 1.0e-9)
         {
-            yValues = mmDs.getValues(series, item);
+            yValues = new double[]
+                {
+                    exactMax
+                };
+        }
+        else if (dataset instanceof MinMaxTimeSeriesCollection mmDs)
+        {
+            yValues = mmDs.getDisplayValues(series, item);
         }
         else
         {
@@ -142,8 +152,6 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
                 } : new double[0];
         }
 
-        final double exactMin = (dataset instanceof IntervalXYDataset intervalDs) ? intervalDs.getStartYValue(series, item) : Double.NaN;
-        final double exactMax = (dataset instanceof IntervalXYDataset intervalDs) ? intervalDs.getEndYValue(series, item) : Double.NaN;
         if (yValues.length == 0 && !Double.isFinite(exactMin) && !Double.isFinite(exactMax))
         {
             return;
@@ -153,17 +161,25 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         final double minY = dataArea.getMinY();
         final double maxY = dataArea.getMaxY();
 
-        // Map all distinct bucket points (plus exact min/max extremes if quantization dropped them) to screen Y
+        // Map all distinct bucket points (clamped to [exactMin, exactMax] so quantization never bleeds outside true extremes)
         final double[] cys = new double[yValues.length + 2];
         int count = 0;
         double cyMinFromValues = Double.POSITIVE_INFINITY;
         double cyMaxFromValues = Double.NEGATIVE_INFINITY;
 
-        for (final double rawY : yValues)
+        for (double rawY : yValues)
         {
             if (!Double.isFinite(rawY))
             {
                 continue;
+            }
+            if (Double.isFinite(exactMin) && rawY < exactMin)
+            {
+                rawY = exactMin;
+            }
+            if (Double.isFinite(exactMax) && rawY > exactMax)
+            {
+                rawY = exactMax;
             }
             final double cy = mapY(rawY, logAxis, rangeAxis, dataArea, rangeEdge);
             if (Double.isFinite(cy) && cy >= minY && cy <= maxY)
@@ -215,6 +231,15 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         if (count > 1)
         {
             Arrays.sort(cys, 0, count);
+            int unique = 1;
+            for (int i = 1; i < count; i++)
+            {
+                if (Math.abs(cys[i] - cys[unique - 1]) > 1.0e-6)
+                {
+                    cys[unique++] = cys[i];
+                }
+            }
+            count = unique;
         }
 
         final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
@@ -324,11 +349,6 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
         {
             return null;
         }
-        final Range range = DatasetUtils.findRangeBounds(dataset, true);
-        if (range != null && getPlot() != null && getPlot().getRangeAxis() instanceof LogarithmicAxis && range.getLowerBound() <= 0.0)
-        {
-            return new Range(MIN_LOG_VALUE, Math.max(MIN_LOG_VALUE, range.getUpperBound()));
-        }
-        return range;
+        return JFreeChartUtils.clampRangeForLogarithmicAxis(DatasetUtils.findRangeBounds(dataset, true), getPlot(), dataset);
     }
 }

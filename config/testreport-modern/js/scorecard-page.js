@@ -46,17 +46,46 @@
   }
 
   /**
+   * Normalizes a scorecard rule status into one of 3 distinct states:
+   * `"passed"`, `"skipped"`, or `"failed"`.
+   *
+   * @param {string} res Raw status string.
+   * @returns {"passed"|"skipped"|"failed"}
+   */
+  function normalizeRuleStatus(res) {
+    var r = String(res || "").toUpperCase();
+    if (r === "PASSED") return "passed";
+    if (r === "SKIPPED" || r === "DISABLED") return "skipped";
+    return "failed";
+  }
+
+  /**
    * Maps scorecard evaluation statuses (`PASSED`, `SKIPPED`, `DISABLED`, `FAILED`, `ERROR`)
    * to semantic `.status-pill` classes.
    *
    * @param {string} res Uppercase or raw status string.
-   * @returns {"pass"|"warn"|"fail"} Status pill class suffix.
+   * @returns {"pass"|"skipped"|"fail"} Status pill class suffix.
    */
   function statusPillClass(res) {
-    var r = String(res || "").toUpperCase();
-    if (r === "PASSED") return "pass";
-    if (r === "SKIPPED" || r === "DISABLED") return "warn";
+    var norm = normalizeRuleStatus(res);
+    if (norm === "passed") return "pass";
+    if (norm === "skipped") return "skipped";
     return "fail";
+  }
+
+  /**
+   * Extracts a clean numeric sort key from formatted actual values (e.g. `"1,234.5"` -> `"1234.5"`),
+   * returning `""` when missing or non-numeric so static sorting places missing rows at the bottom.
+   *
+   * @param {*} rawVal Raw actual value.
+   * @returns {string} Numeric string or `""`.
+   */
+  function parseNumericDataVal(rawVal) {
+    if (rawVal === null || rawVal === undefined) return "";
+    var cleaned = String(rawVal).replace(/,/g, "").trim();
+    if (!cleaned || cleaned === "-" || cleaned === "\u2013" || cleaned === "\u2014") return "";
+    var num = Number(cleaned);
+    return Number.isFinite(num) ? String(num) : "";
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -178,13 +207,14 @@
         }
         breachedTbody.innerHTML = failedRules.map(function (r, idx) {
           var pillCls = r.testFailed || r.failsTest ? "fail" : "warn";
+          var actSortVal = parseNumericDataVal(r.actualValue);
           return (
             "<tr>" +
               '<td class="col-idx">' + (idx + 1) + "</td>" +
               '<td class="col-text">' + esc(r.groupName || "Ungrouped") + "</td>" +
               '<td class="col-text" data-val="' + esc(r.name || r.id || "") + '"><span class="status-pill ' + pillCls + '">' + esc(r.result || "FAILED") + "</span> " + esc(r.name || r.id) + "</td>" +
               '<td class="col-text"><code>' + esc(r.condition || "—") + "</code></td>" +
-              '<td class="col-num cell-err" data-val="' + (Number(r.actualValue) || 0) + '">' + esc(r.actualValue != null ? r.actualValue : "—") + "</td>" +
+              '<td class="col-num cell-err" data-val="' + esc(actSortVal) + '">' + esc(r.actualValue != null ? r.actualValue : "—") + "</td>" +
               '<td class="col-num cell-err" data-val="' + (Number(r.points) || 0) + '">' + fmtInt(r.points || 0) + " / " + fmtInt(r.maxPoints || 0) + " pts</td>" +
               '<td class="col-text">' + esc(r.message || r.description || "") + "</td>" +
             "</tr>"
@@ -249,7 +279,10 @@
       chipWrap.innerHTML =
         '<button type="button" class="btn-chip active" data-sc-chip="all">All Rules (' + fmtInt(rules.length) + ")</button>" +
         '<button type="button" class="btn-chip" data-sc-chip="failed" style="color:var(--status-fail-text);">Failed (' + fmtInt(failedCount) + ")</button>" +
-        '<button type="button" class="btn-chip" data-sc-chip="passed">✓ Passed (' + fmtInt(passedCount) + ")</button>";
+        '<button type="button" class="btn-chip" data-sc-chip="passed">✓ Passed (' + fmtInt(passedCount) + ")</button>" +
+        (skippedCount > 0
+          ? '<button type="button" class="btn-chip" data-sc-chip="skipped">Skipped (' + fmtInt(skippedCount) + ")</button>"
+          : "");
     }
 
     var rowItems = [];
@@ -261,16 +294,23 @@
         var sortedRules = rules.slice().sort(function (a, b) {
           return UI.collator.compare(a.name || a.id || "", b.name || b.id || "");
         });
+        var seenRuleIds = Object.create(null);
         var frag = document.createDocumentFragment();
         sortedRules.forEach(function (r, idx) {
           var st = String(r.result || "PASSED").toUpperCase();
-          var normStatus = st === "PASSED" ? "passed" : "failed";
+          var normStatus = normalizeRuleStatus(st);
           var pCls = statusPillClass(st);
           var isRuleFail = normStatus === "failed";
+          var isRuleSkipped = normStatus === "skipped";
           var tr = document.createElement("tr");
-          tr.id = "rule-" + (r.id || "");
+          var baseRuleId = String(r.id || ("idx-" + (idx + 1)));
+          seenRuleIds[baseRuleId] = (seenRuleIds[baseRuleId] || 0) + 1;
+          tr.id = seenRuleIds[baseRuleId] === 1
+            ? ("rule-" + baseRuleId)
+            : ("rule-" + baseRuleId + "--" + seenRuleIds[baseRuleId]);
           tr.setAttribute("data-result", normStatus);
           if (isRuleFail) tr.className = "row-highlight-error";
+          else if (isRuleSkipped) tr.className = "row-skipped";
 
           var selectors = Array.isArray(r.selectors) && r.selectors.length
             ? r.selectors
@@ -282,23 +322,43 @@
               "</div>"
             : "";
 
+          var ruleTitle = String(r.name || r.id || "");
+          var ruleCopy = ruleTitle +
+            (r.failsTest ? " [Fails Test]" : "") +
+            (r.description ? " — " + r.description : "");
+          var actSortVal = parseNumericDataVal(r.actualValue);
+          var valStateCls = isRuleFail ? " cell-err" : (isRuleSkipped ? " cell-muted" : "");
+
           tr.innerHTML =
             '<td class="col-idx">' + (idx + 1) + "</td>" +
             '<td class="col-text"><span class="status-pill ' + pCls + '">' + esc(st) + "</span></td>" +
-            '<td class="col-text">' + esc(r.groupName || "Ungrouped") + "</td>" +
-            '<td class="col-text" data-val="' + esc(r.name || r.id || "") + '">' +
-              "<span" + (isRuleFail ? ' style="color:var(--status-fail-text);"' : "") + ">" + esc(r.name || r.id) + "</span>" +
+            '<td class="col-text' + (isRuleSkipped ? " cell-muted" : "") + '">' + esc(r.groupName || "Ungrouped") + "</td>" +
+            '<td class="col-text" data-val="' + esc(ruleTitle) + '" data-copy="' + esc(ruleCopy) + '">' +
+              "<span" + (isRuleFail ? ' style="color:var(--status-fail-text);"' : (isRuleSkipped ? ' class="cell-muted"' : "")) + ">" + esc(ruleTitle) + "</span>" +
               (r.failsTest ? ' <span class="badge-tag cell-err" title="Fails entire test when breached">Fails Test</span>' : "") +
               (r.description ? '<br><span class="card-subtitle">' + esc(r.description) + "</span>" : "") +
               xpathHtml +
             "</td>" +
-            '<td class="col-text"><code>' + esc(r.condition || "—") + "</code></td>" +
-            '<td class="col-num' + (isRuleFail ? " cell-err" : "") + '" data-val="' + (Number(r.actualValue) || 0) + '">' + esc(r.actualValue != null ? r.actualValue : "—") + "</td>" +
-            '<td class="col-num' + (isRuleFail ? " cell-err" : "") + '" data-val="' + (Number(r.points) || 0) + '">' + fmtInt(r.points || 0) + " / " + fmtInt(r.maxPoints || 0) + "</td>" +
-            '<td class="col-text' + (isRuleFail ? " cell-err" : "") + '">' + esc(r.message || "") + "</td>";
+            '<td class="col-text' + (isRuleSkipped ? " cell-muted" : "") + '"><code>' + esc(r.condition || "—") + "</code></td>" +
+            '<td class="col-num' + valStateCls + '" data-val="' + esc(actSortVal) + '">' + esc(r.actualValue != null ? r.actualValue : "—") + "</td>" +
+            '<td class="col-num' + valStateCls + '" data-val="' + (Number(r.points) || 0) + '">' + fmtInt(r.points || 0) + " / " + fmtInt(r.maxPoints || 0) + "</td>" +
+            '<td class="col-text' + valStateCls + '">' + esc(r.message || "") + "</td>";
 
           frag.appendChild(tr);
-          rowItems.push({ tr: tr, status: normStatus, blob: tr.textContent.toLowerCase() });
+          var actualNum = actSortVal !== "" ? Number(actSortVal) : undefined;
+          rowItems.push({
+            tr: tr,
+            status: normStatus,
+            blob: tr.textContent.toLowerCase(),
+            metric: {
+              value: actualNum,
+              actual: actualNum,
+              actualValue: actualNum,
+              points: Number(r.points) || 0,
+              maxPoints: Number(r.maxPoints) || 0,
+              errors: isRuleFail ? 1 : 0
+            }
+          });
         });
         rTbody.innerHTML = "";
         rTbody.appendChild(frag);
@@ -339,11 +399,10 @@
     var showXpath = false;
 
     function applyFilter() {
-      var q = query.toLowerCase().trim();
       var vis = 0;
       rowItems.forEach(function (item) {
         var statusOk = activeStatus === "all" || item.status === activeStatus;
-        var textOk = !q || item.blob.indexOf(q) !== -1;
+        var textOk = UI.matchesFilter(item.blob, query, item.metric);
         var show = statusOk && textOk;
         item.tr.hidden = !show;
         if (show) vis++;
@@ -363,6 +422,14 @@
       filterInput.addEventListener("input", function () {
         query = filterInput.value;
         applyFilter();
+      });
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          query = "";
+          applyFilter();
+        }
       });
     }
 

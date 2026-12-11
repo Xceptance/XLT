@@ -17,6 +17,7 @@ package com.xceptance.xlt.report.scorecard;
 
 import java.io.File;
 import java.util.Locale;
+import java.util.Properties;
 
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.DefaultParser;
@@ -41,6 +42,8 @@ public final class UpdateMain
 {
     /** Class logger */
     private static final Logger LOG = LoggerFactory.getLogger(UpdateMain.class);
+
+    private static final String OPTION_PROPERTY_DEFINITION = "D";
 
     public static void main(final String[] args) throws Throwable
     {
@@ -89,6 +92,8 @@ public final class UpdateMain
 
     private File outputDir;
 
+    private Properties commandLineProperties;
+
     private UpdateMain()
     {
         options = createCommandLineOptions();
@@ -104,6 +109,12 @@ public final class UpdateMain
         XltEngine.get();
 
         final CommandLine cmdLine = new DefaultParser().parse(options, arguments);
+
+        commandLineProperties = cmdLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
+        for (final String propName : commandLineProperties.stringPropertyNames())
+        {
+            System.setProperty(propName, commandLineProperties.getProperty(propName));
+        }
 
         final String outputDirName = cmdLine.getOptionValue(XltConstants.COMMANDLINE_OPTION_OUTPUT_DIR);
         if (outputDirName != null)
@@ -133,7 +144,8 @@ public final class UpdateMain
 
         final Timer timer = Timer.start();
 
-        final ReportGenerator reportGenerator = new ReportGenerator(VFS.getManager().resolveFile(inputDir.toURI()), outputDir, true);
+        final ReportGenerator reportGenerator = new ReportGenerator(
+            VFS.getManager().resolveFile(inputDir.toURI()), outputDir, true, false, null, commandLineProperties, null, null, null, null);
 
         XltLogger.reportLogger.info(timer.stop().get("...finished"));
         XltLogger.reportLogger.info(Console.endSection());
@@ -159,6 +171,12 @@ public final class UpdateMain
         final Option targetDir = new Option(XltConstants.COMMANDLINE_OPTION_OUTPUT_DIR, true, "the output directory");
         targetDir.setArgName("dir");
         opts.addOption(targetDir);
+
+        final Option propertyDefinition = new Option(OPTION_PROPERTY_DEFINITION, true, "override a property from file");
+        propertyDefinition.setValueSeparator('=');
+        propertyDefinition.setArgName("property=value");
+        propertyDefinition.setArgs(2);
+        opts.addOption(propertyDefinition);
 
         return opts;
     }

@@ -58,6 +58,7 @@
   var cardBar = null;
   var statusEl = null;
   var hideTopTimer = null;
+  var navSafetyTimer = null;
   var currentPct = null;
 
   // Activate loading state before <body> parses (safe for <noscript> users).
@@ -306,18 +307,30 @@
       clearTimeout(hideTopTimer);
       hideTopTimer = null;
     }
+    if (navSafetyTimer) {
+      clearTimeout(navSafetyTimer);
+      navSafetyTimer = null;
+    }
     root.classList.add("xlt-navigating");
     topBar.removeAttribute("value");
     topWrap.classList.remove("is-finishing");
     topWrap.classList.add("is-active", "is-immediate");
     topWrap.removeAttribute("aria-hidden");
     topBar.setAttribute("aria-label", "Navigating to report page");
+    navSafetyTimer = setTimeout(function () {
+      navSafetyTimer = null;
+      resetNavigation();
+    }, 4000);
   }
 
   /**
-   * Clears any in-flight navigation indicator (e.g. when returning via browser Back/bfcache).
+   * Clears any in-flight navigation indicator (e.g. when returning via browser Back/bfcache or Escape cancel).
    */
   function resetNavigation() {
+    if (navSafetyTimer) {
+      clearTimeout(navSafetyTimer);
+      navSafetyTimer = null;
+    }
     root.classList.remove("xlt-navigating");
     if (topWrap) {
       topWrap.classList.remove("is-active", "is-finishing", "is-immediate");
@@ -366,6 +379,11 @@
   });
 
   window.addEventListener("load", finish);
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && root.classList.contains("xlt-navigating")) {
+      resetNavigation();
+    }
+  });
   window.addEventListener("pageshow", function (e) {
     if (e && e.persisted) {
       finish();

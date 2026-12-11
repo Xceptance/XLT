@@ -37,6 +37,7 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.vfs2.FileObject;
 import org.apache.commons.vfs2.VFS;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
@@ -45,6 +46,7 @@ import org.junit.rules.TemporaryFolder;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.xlt.common.XltConstants;
+import com.xceptance.xlt.engine.XltEngine;
 import com.xceptance.xlt.report.ReportGenerator;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorConfiguration;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorMain;
@@ -54,6 +56,8 @@ import com.xceptance.xlt.report.regression.ReportRegressionDatasetGenerator.Gene
 import com.xceptance.xlt.report.regression.ReportRegressionDatasetGenerator.RunProfile;
 import com.xceptance.xlt.report.trendreport.TrendReportGeneratorConfiguration;
 import com.xceptance.xlt.report.trendreport.TrendReportGeneratorMain;
+import com.xceptance.xlt.report.util.JFreeChartUtils;
+import com.xceptance.xlt.report.util.TaskManager;
 
 /**
  * End-to-end regression test suite powered by {@link ReportRegressionDatasetGenerator}.
@@ -129,6 +133,7 @@ public class ReportRegressionTest
         "custom-timers.html"
     );
 
+    private static Locale savedLocale;
     private static File outputRoot;
     private static File resultsRoot;
     private static File reportsRoot;
@@ -144,6 +149,7 @@ public class ReportRegressionTest
     @BeforeClass
     public static void generateCanonicalDatasetAndReports() throws Exception
     {
+        savedLocale = Locale.getDefault();
         Locale.setDefault(Locale.US);
 
         outputRoot = new File(System.getProperty(OUTPUT_DIR_PROPERTY, DEFAULT_OUTPUT_DIR)).getAbsoluteFile();
@@ -179,6 +185,26 @@ public class ReportRegressionTest
 
         classicRun3ReportDir = prepareReportDir("classic-run-3-regression");
         runSingleReport(fullRuns.get(RunProfile.RUN_3_REGRESSION).getResultDirectory(), classicRun3ReportDir, true, classicUiProps());
+    }
+
+    @AfterClass
+    public static void restoreJvmGlobalState()
+    {
+        // Intentionally preserve target/report-regression/ on disk after the test run for browser inspection
+        // (cleaned before rendering at the start of @BeforeClass and in prepareReportDir).
+        // Restore only in-memory JVM global state so subsequent tests in the same JVM are unpolluted.
+        if (savedLocale != null)
+        {
+            Locale.setDefault(savedLocale);
+        }
+        XltEngine.reset();
+        JFreeChartUtils.setWebpCompressionFactor(0.0f);
+        JFreeChartUtils.setModernChartStyle(false);
+        JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
+        JFreeChartUtils.setModernRuntimePercentiles(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES);
+        JFreeChartUtils.setModernChartValueDisplay(JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY);
+        JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
+        TaskManager.getInstance().setMaximumThreadCount(Runtime.getRuntime().availableProcessors());
     }
 
     @Test
@@ -549,7 +575,8 @@ public class ReportRegressionTest
                    modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("diffreport.xml must exist", new File(diffOutDir, XltConstants.DIFF_REPORT_XML_FILENAME).isFile());
-        assertTrue("comparison-snapshot.json must exist", new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
+        assertTrue(XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must exist",
+                   new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
         for (final String page : MODERN_COMPARISON_HTML_PAGES)
         {
             assertTrue("Missing modern diff HTML page: " + page, new File(diffOutDir, page).isFile());
@@ -603,7 +630,7 @@ public class ReportRegressionTest
         assertTrue("Classic diff CSS must exist", new File(diffOutDir, "css/default.css").isFile());
         assertFalse("Modern js/report-meta.js must NOT exist in classic diff mode",
                     new File(diffOutDir, "js/report-meta.js").exists());
-        assertFalse("Modern comparison-snapshot.json must NOT exist in classic diff mode",
+        assertFalse("Modern " + XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must NOT exist in classic diff mode",
                     new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
 
         final String txHtml = Files.readString(new File(diffOutDir, "transactions.html").toPath(), StandardCharsets.UTF_8);
@@ -628,7 +655,8 @@ public class ReportRegressionTest
                    modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("trendreport.xml must exist", new File(trendOutDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile());
-        assertTrue("comparison-snapshot.json must exist", new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
+        assertTrue(XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must exist",
+                   new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
         for (final String page : MODERN_COMPARISON_HTML_PAGES)
         {
             assertTrue("Missing modern trend HTML page: " + page, new File(trendOutDir, page).isFile());
@@ -684,7 +712,7 @@ public class ReportRegressionTest
                    new File(trendOutDir, "charts/transactions/TOrder_RunTime.webp").isFile());
         assertFalse("Modern js/report-meta.js must NOT exist in classic trend mode",
                     new File(trendOutDir, "js/report-meta.js").exists());
-        assertFalse("Modern comparison-snapshot.json must NOT exist in classic trend mode",
+        assertFalse("Modern " + XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must NOT exist in classic trend mode",
                     new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
 
         final String txHtml = Files.readString(new File(trendOutDir, "transactions.html").toPath(), StandardCharsets.UTF_8);

@@ -18,11 +18,12 @@ package com.xceptance.xlt.report.external.config;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URL;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 
 import javax.xml.XMLConstants;
 import jakarta.xml.bind.JAXBContext;
@@ -108,8 +109,6 @@ public class ExternalDataConfigProvider
 
         final JAXBContext context = JAXBContext.newInstance(Config.class);
         final Unmarshaller um = context.createUnmarshaller();
-        final InputStream in = new FileInputStream(configFile);
-        final Reader reader = new InputStreamReader(in, Charset.forName("UTF-8"));
 
         // prepare schema validation
         final URL schemaUrl = ExternalDataConfigProvider.class.getResource(CONFIG_FILE_SCHEMA);
@@ -134,8 +133,21 @@ public class ExternalDataConfigProvider
         um.setSchema(schema);
         um.setEventHandler(validationEventHandler);
 
-        // parse/validate
-        Config config = (Config) um.unmarshal(reader);
+        final Config config;
+        try (final InputStream in = new FileInputStream(configFile);
+             final Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8))
+        {
+            // parse/validate
+            config = (Config) um.unmarshal(reader);
+        }
+        catch (final FileNotFoundException e)
+        {
+            throw e;
+        }
+        catch (final IOException e)
+        {
+            throw new XltException("Failed to read config file: " + configFile.getAbsolutePath(), e);
+        }
 
         // check for validation errors
         if (validationErrors.length() > 0)

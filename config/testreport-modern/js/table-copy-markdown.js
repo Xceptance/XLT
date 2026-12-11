@@ -37,15 +37,37 @@
   var collator = window.XLT_UI.collator;
 
   /**
+   * Extracts raw cell text, honoring explicit `data-copy` attributes (including `data-copy=""`)
+   * and stripping `[hidden]` descendant subtrees when `data-copy` is absent.
+   *
+   * @param {HTMLTableCellElement} cell Table header or body cell.
+   * @returns {string} Raw unescaped cell text.
+   */
+  function extractRawCellText(cell) {
+    if (!cell) return "";
+    if (cell.hasAttribute("data-copy")) {
+      return cell.getAttribute("data-copy") || "";
+    }
+    if (cell.querySelector && cell.querySelector("[hidden]")) {
+      var clone = cell.cloneNode(true);
+      Array.prototype.forEach.call(clone.querySelectorAll("[hidden]"), function (h) {
+        h.remove();
+      });
+      return clone.textContent || "";
+    }
+    return cell.textContent || "";
+  }
+
+  /**
    * Extracts clean cell text for Markdown export, preferring an explicit `data-copy` attribute,
-   * stripping sort indicator glyphs (`⇅▲▼`), collapsing whitespace, and escaping pipe characters.
+   * stripping sort/drawer indicator glyphs (`⇅▲▼▸▾`), collapsing whitespace, and escaping pipe characters.
    *
    * @param {HTMLTableCellElement} cell Table header or body cell.
    * @returns {string} Escaped Markdown cell string.
    */
   function cellText(cell) {
-    return (cell.getAttribute("data-copy") || cell.textContent || "")
-      .replace(/[⇅▲▼]/g, "")
+    return extractRawCellText(cell)
+      .replace(/[⇅▲▼▸▾]/g, "")
       .replace(/\s+/g, " ")
       .trim()
       .replace(/\|/g, "\\|");
@@ -125,8 +147,20 @@
     var lines = [];
     function rowVals(tr) {
       var vals = [];
-      Array.prototype.forEach.call(tr.cells, function (cell, idx) {
-        if (!skipCols[idx]) vals.push(cellText(cell));
+      var colPos = 0;
+      Array.prototype.forEach.call(tr.cells, function (cell) {
+        var cs = Math.max(1, Number(cell.getAttribute("colspan") || 1));
+        var allSkipped = true;
+        for (var dc = 0; dc < cs; dc++) {
+          if (!skipCols[colPos + dc]) {
+            allSkipped = false;
+            break;
+          }
+        }
+        if (!allSkipped) {
+          vals.push(cellText(cell));
+        }
+        colPos += cs;
       });
       return vals;
     }
@@ -281,13 +315,28 @@
     });
     var decorated = rows.map(function (r) {
       var cell = r.cells[colIdx];
-      var raw = cell ? (cell.getAttribute("data-val") !== null ? cell.getAttribute("data-val") : cell.textContent.trim()) : "";
+      var hasDataVal = Boolean(cell && cell.hasAttribute("data-val"));
+      var raw = cell ? (hasDataVal ? cell.getAttribute("data-val") : cell.textContent.trim()) : "";
+      var explicitMissing = !cell || cell.getAttribute("data-missing") === "1";
       var next = r.nextElementSibling;
       var drawer = next && next.classList.contains("drawer-row") ? next : null;
-      return { row: r, drawer: drawer, val: type === "number" ? Number(String(raw).replace(/,/g, "")) || 0 : String(raw) };
+      if (type === "number") {
+        var cleaned = String(raw == null ? "" : raw).replace(/,/g, "").trim();
+        var isDash = cleaned === "" || cleaned === "-" || cleaned === "\u2013" || cleaned === "\u2014";
+        var num = isDash ? NaN : Number(cleaned);
+        var numMissing = explicitMissing || isDash || !Number.isFinite(num);
+        return { row: r, drawer: drawer, missing: numMissing, val: numMissing ? 0 : num };
+      }
+      return { row: r, drawer: drawer, missing: explicitMissing, val: String(raw == null ? "" : raw) };
     });
     decorated.sort(function (a, b) {
-      return factor * (type === "number" ? (a.val - b.val) : collator.compare(a.val, b.val));
+      if (a.missing && b.missing) return 0;
+      if (a.missing) return 1;
+      if (b.missing) return -1;
+      if (type === "number") {
+        return a.val === b.val ? 0 : factor * (a.val < b.val ? -1 : 1);
+      }
+      return factor * collator.compare(a.val, b.val);
     });
     var sortFrag = document.createDocumentFragment();
     var seq = 1;

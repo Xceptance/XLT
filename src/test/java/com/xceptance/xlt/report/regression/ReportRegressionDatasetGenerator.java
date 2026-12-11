@@ -590,6 +590,7 @@ public final class ReportRegressionDatasetGenerator
         projectProps.append("com.xceptance.xlt.loadtests.TBrowse.class = com.acme.storefront.tests.TBrowse\n");
         projectProps.append("com.xceptance.xlt.loadtests.TSearch.class = com.acme.storefront.tests.TSearch\n");
         projectProps.append("com.xceptance.xlt.loadtests.TOrder.class = com.acme.storefront.tests.TOrder\n");
+        projectProps.append("com.xceptance.xlt.reportgenerator.linkToResultBrowsers = true\n");
         projectProps.append('\n');
 
         // Apdex thresholds

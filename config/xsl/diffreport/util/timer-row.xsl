@@ -79,13 +79,25 @@
             <xsl:with-param name="format" select="'#,##0'"/>
         </xsl:call-template>
         
-        <!-- Pxx values -->
-        <xsl:for-each select="percentiles/*">
-		    <xsl:call-template name="timer-cell">
-	            <xsl:with-param name="node" select="current()"/>
-	            <xsl:with-param name="format" select="'#,##0'"/>
-	        </xsl:call-template>
-	    </xsl:for-each>
+        <!-- Pxx values (aligned to the table header percentile columns in summary) -->
+        <xsl:variable name="currentRow" select="."/>
+        <xsl:variable name="headerPercentiles"
+            select="self::*[local-name(..) = 'summary']/percentiles/* | /testreport/summary/*[local-name() = local-name($currentRow/..)]/percentiles/*"/>
+        <xsl:for-each select="$headerPercentiles">
+            <xsl:variable name="pName" select="local-name()"/>
+            <xsl:variable name="matchingNode" select="$currentRow/percentiles/*[local-name() = $pName]"/>
+            <xsl:choose>
+                <xsl:when test="count($matchingNode) &gt; 0">
+                    <xsl:call-template name="timer-cell">
+                        <xsl:with-param name="node" select="$matchingNode"/>
+                        <xsl:with-param name="format" select="'#,##0'"/>
+                    </xsl:call-template>
+                </xsl:when>
+                <xsl:otherwise>
+                    <td class="value number"/>
+                </xsl:otherwise>
+            </xsl:choose>
+        </xsl:for-each>
     </xsl:template>
     
     <xsl:template name="timer-row">

@@ -45,7 +45,7 @@ public abstract class AbstractFixedSizeDoubleValueSet
     /**
      * The upper boundary of the last occupied bucket, exclusive.
      */
-    private double max = Double.MIN_VALUE;
+    private double max = Double.NEGATIVE_INFINITY;
 
     /**
      * Creates a {@link AbstractFixedSizeDoubleValueSet} object with the given number of buckets, which must be a
@@ -118,7 +118,7 @@ public abstract class AbstractFixedSizeDoubleValueSet
         final double diff = Math.max(0.0, value - min);
 
         // determine the index of the bucket that corresponds to the value
-        final int index = (int) Math.floor(diff / bucketWidth);
+        final int index = Math.min(numberOfBuckets - 1, (int) Math.floor(diff / bucketWidth));
 
         // update the upper boundary of the last occupied bucket
         max = Math.max(max, min + bucketWidth * (index + 1));
@@ -139,8 +139,11 @@ public abstract class AbstractFixedSizeDoubleValueSet
         while (value >= min + bucketWidth * numberOfBuckets // value is larger than the current range
                || value < max - bucketWidth * numberOfBuckets) // cannot get value into range by shifting
         {
+            final long occupiedBuckets = Math.clamp(Math.round((max - min) / bucketWidth), 1L, (long) numberOfBuckets);
+
             // double the range
             bucketWidth = bucketWidth * 2;
+            max = min + ((occupiedBuckets + 1L) / 2L) * bucketWidth;
 
             scale();
         }

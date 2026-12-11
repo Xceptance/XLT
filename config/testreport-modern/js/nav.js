@@ -323,9 +323,12 @@
       prodStrong.textContent =
         (meta.productName || "Xceptance LoadTest") +
         (meta.productVersion ? " " + meta.productVersion : "");
-      if (meta.productUrl) {
+      var safeProductUrl = (meta.productUrl && /^https?:\/\//i.test(String(meta.productUrl).trim()))
+        ? (UI.safeHref ? UI.safeHref(meta.productUrl, "") : String(meta.productUrl).trim())
+        : "";
+      if (safeProductUrl) {
         var prodLink = document.createElement("a");
-        prodLink.href = meta.productUrl;
+        prodLink.href = safeProductUrl;
         prodLink.target = "_blank";
         prodLink.rel = "noopener";
         prodLink.style.color = "inherit";
@@ -395,6 +398,26 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    // Keep --header-height synchronized with .top-header's actual rendered height when nav wraps
+    var topHeaderEl = document.querySelector(".top-header");
+    if (topHeaderEl) {
+      var lastHeaderH = 0;
+      var syncHeaderHeight = function () {
+        var h = Math.round(topHeaderEl.offsetHeight || 0);
+        if (h > 0 && h !== lastHeaderH) {
+          lastHeaderH = h;
+          document.documentElement.style.setProperty("--header-height", h + "px");
+        }
+      };
+      syncHeaderHeight();
+      if (typeof ResizeObserver !== "undefined") {
+        var headerRo = new ResizeObserver(syncHeaderHeight);
+        headerRo.observe(topHeaderEl);
+      } else {
+        window.addEventListener("resize", syncHeaderHeight, { passive: true });
+      }
+    }
+
     try {
       populateMetadata();
     } catch (err) {

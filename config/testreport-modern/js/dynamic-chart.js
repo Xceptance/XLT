@@ -27,9 +27,8 @@
  *   `[timestampMs, meanMs, minMs, maxMs, countPerSec]`
  *
  * Constraints:
- * - Browsers block `fetch()` of sibling `.json` files when viewing a report over `file://` due to
- *   opaque-origin CORS; falls back to `XMLHttpRequest` over `file://` and renders an inline HTTP-server
- *   hint if blocked by browser security policy.
+ * - Supports 100% offline `file:///` viewing via self-registering `.js` series wrappers
+ *   (`window.__xltRegisterChartSeries`) alongside `fetch()` over `http(s)://`.
  * - Exposes `window.XltDynamicChart = { render: renderDynamicChart, dispose: disposeDynamicChart }`.
  */
 (function () {
@@ -44,8 +43,51 @@
   var observers = new WeakMap();
   /** Tracks mounted stage containers so live theme toggles can re-theme all open dynamic charts. */
   var activeContainers = new Set();
-  /** In-memory JSON response cache keyed by URL so switching tabs/items avoids duplicate fetches. */
+  /** In-memory JSON response cache keyed by normalized series key so switching tabs/items avoids duplicate fetches. */
   var cache = Object.create(null);
+  /** Transient landing store populated by `charts/<type>/<baseName>.js` script wrappers. */
+  var seriesStore = Object.create(null);
+  /** Deduplicates concurrent `<script>` loads for the same normalized series key. */
+  var inflight = Object.create(null);
+
+  function esc(s) {
+    if (window.XLT_UI && typeof window.XLT_UI.esc === "function") {
+      return window.XLT_UI.esc(s);
+    }
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  /**
+   * Normalizes a series path/URL so percent-encoded URLs (`All%20Transactions.json`)
+   * and unencoded registration keys (`All Transactions.json`) resolve to the exact same key.
+   *
+   * @param {string} url Raw relative URL or registration key.
+   * @returns {string} Normalized series lookup key.
+   */
+  function normalizeSeriesKey(url) {
+    var clean = String(url == null ? "" : url)
+      .trim()
+      .replace(/[?#].*$/, "")
+      .replace(/^(?:\.\/)+/, "");
+    return clean
+      .split("/")
+      .map(function (seg) {
+        try {
+          return decodeURIComponent(seg);
+        } catch (_) {
+          return seg;
+        }
+      })
+      .join("/");
+  }
+
+  window.__xltRegisterChartSeries = function (key, data) {
+    seriesStore[normalizeSeriesKey(key)] = data;
+  };
 
   /**
    * Returns theme-aware chart palette tokens for light and dark UI modes.
@@ -149,17 +191,17 @@
       ],
       series: [
         {
-          name: "Min–Max Band",
+          id: "xlt-s-band",
           itemStyle: { color: pal.bandItem },
           areaStyle: { color: pal.bandArea }
         },
         {
-          name: "Mean [ms]",
+          id: "xlt-s-mean",
           lineStyle: { color: pal.mean },
           itemStyle: { color: pal.mean }
         },
         {
-          name: "Count/s",
+          id: "xlt-s-rate",
           lineStyle: { color: pal.rate },
           itemStyle: { color: pal.rate }
         }
@@ -189,45 +231,140 @@
   }
 
   /**
-   * Fetches and caches a chart JSON series array from `url`, with `file://` XHR fallback.
+   * Loads a chart series offline via its companion `.js` wrapper (`charts/<type>/<baseName>.js`),
+   * deduplicating concurrent loads for the same `normKey` and cleaning up `<script>` tags.
+   *
+   * @param {string} url Relative path to `charts/<type>/<chartBase>.json`.
+   * @returns {Promise<Array<Array<number>>>} Resolved array of time-series tuples.
+   */
+  function loadSeriesViaScript(url) {
+    var normKey = normalizeSeriesKey(url);
+    if (Object.prototype.hasOwnProperty.call(cache, normKey)) {
+      return Promise.resolve(cache[normKey]);
+    }
+    if (Object.prototype.hasOwnProperty.call(seriesStore, normKey)) {
+      var preloaded = seriesStore[normKey];
+      delete seriesStore[normKey];
+      cache[normKey] = preloaded;
+      return Promise.resolve(preloaded);
+    }
+    if (inflight[normKey]) {
+      return inflight[normKey];
+    }
+
+    var jsUrl = String(url || "").replace(/\.json([?#].*)?$/i, ".js$1");
+    var promise = new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      script.async = true;
+      script.src = jsUrl;
+
+      function cleanup() {
+        script.onload = null;
+        script.onerror = null;
+        if (script.parentNode) {
+          script.parentNode.removeChild(script);
+        }
+        delete inflight[normKey];
+      }
+
+      script.onload = function () {
+        cleanup();
+        if (Object.prototype.hasOwnProperty.call(seriesStore, normKey)) {
+          var data = seriesStore[normKey];
+          delete seriesStore[normKey];
+          cache[normKey] = data;
+          resolve(data);
+        } else {
+          reject(new Error("Chart series payload missing in " + jsUrl));
+        }
+      };
+
+      script.onerror = function () {
+        cleanup();
+        reject(new Error("Failed to load " + jsUrl));
+      };
+
+      (document.head || document.documentElement).appendChild(script);
+    });
+
+    inflight[normKey] = promise;
+    return promise;
+  }
+
+  /**
+   * Fetches and caches a chart series array from `url`.
+   * Over `file://`, loads directly via `<script src="...js">` to avoid blocked `fetch()`/`XHR`
+   * CORS console errors; over `http(s)://`, tries `fetch(url)` first with `<script>` fallback.
+   *
    * @param {string} url Relative path to `charts/<type>/<chartBase>.json`.
    * @returns {Promise<Array<Array<number>>>} Resolved array of time-series tuples.
    */
   function fetchSeries(url) {
-    if (cache[url]) return Promise.resolve(cache[url]);
+    var normKey = normalizeSeriesKey(url);
+    if (Object.prototype.hasOwnProperty.call(cache, normKey)) {
+      return Promise.resolve(cache[normKey]);
+    }
+    if (Object.prototype.hasOwnProperty.call(seriesStore, normKey)) {
+      var stored = seriesStore[normKey];
+      delete seriesStore[normKey];
+      cache[normKey] = stored;
+      return Promise.resolve(stored);
+    }
+    if (window.location && window.location.protocol === "file:") {
+      return loadSeriesViaScript(url);
+    }
     return fetch(url).then(function (res) {
       if (!res.ok) throw new Error("HTTP " + res.status + " loading " + url);
       return res.json();
-    }).catch(function (fetchErr) {
-      if (window.location && window.location.protocol === "file:" && typeof XMLHttpRequest !== "undefined") {
-        return new Promise(function (resolve, reject) {
-          var xhr = new XMLHttpRequest();
-          xhr.open("GET", url, true);
-          if (xhr.overrideMimeType) xhr.overrideMimeType("application/json");
-          xhr.onload = function () {
-            if ((xhr.status === 200 || xhr.status === 0) && xhr.responseText) {
-              try {
-                resolve(JSON.parse(xhr.responseText));
-              } catch (parseErr) {
-                reject(parseErr);
-              }
-            } else {
-              reject(new Error("Status " + xhr.status + " loading " + url));
-            }
-          };
-          xhr.onerror = function () { reject(fetchErr); };
-          try {
-            xhr.send();
-          } catch (_) {
-            reject(fetchErr);
-          }
-        });
-      }
-      throw fetchErr;
     }).then(function (data) {
-      cache[url] = data;
+      cache[normKey] = data;
       return data;
+    }).catch(function () {
+      return loadSeriesViaScript(url);
     });
+  }
+
+  /**
+   * Resolves report display timezone label and millisecond offset from `XLT_META.reportGeneratorConfig`,
+   * falling back to deriving both from `XLT_META.startTime` vs `XLT_META.startTimeMs`.
+   *
+   * @returns {{ tzLabel: string, tzOffset: number }}
+   */
+  function resolveReportTimezone() {
+    var meta = window.XLT_META || {};
+    var rgCfg = meta.reportGeneratorConfig || {};
+    var tzLabel = rgCfg.timeZoneLabel ? String(rgCfg.timeZoneLabel).trim() : "";
+    var tzOffset = (rgCfg.timeZoneOffset !== undefined && rgCfg.timeZoneOffset !== null && rgCfg.timeZoneOffset !== "")
+      ? Number(rgCfg.timeZoneOffset)
+      : NaN;
+
+    if (!tzLabel && meta.startTime) {
+      var mTz = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+(.+)$/.exec(String(meta.startTime).trim());
+      if (mTz && mTz[1]) {
+        tzLabel = mTz[1].trim();
+      }
+    }
+
+    if (!Number.isFinite(tzOffset) && meta.startTime && meta.startTimeMs !== undefined) {
+      var startMs = Number(meta.startTimeMs);
+      var m = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(String(meta.startTime).trim());
+      if (Number.isFinite(startMs) && startMs > 0 && m) {
+        var utcFromWallClock = Date.UTC(
+          Number(m[1]),
+          Number(m[2]) - 1,
+          Number(m[3]),
+          Number(m[4]),
+          Number(m[5]),
+          Number(m[6])
+        );
+        tzOffset = utcFromWallClock - startMs;
+      }
+    }
+
+    return {
+      tzLabel: tzLabel || "UTC",
+      tzOffset: Number.isFinite(tzOffset) ? tzOffset : 0
+    };
   }
 
   /**
@@ -236,8 +373,9 @@
    * @param {HTMLElement} container Stage element (e.g. `#wb-echart-canvas` or `.stream-echart-box`).
    * @param {string} jsonUrl Relative URL of the chart JSON file.
    * @param {string} title Chart heading shown above the canvas (entity/timer name).
+   * @param {{ unit?: string, yAxisLabel?: string }} [opts] Optional unit and Y-axis label overrides.
    */
-  function renderDynamicChart(container, jsonUrl, title) {
+  function renderDynamicChart(container, jsonUrl, title, opts) {
     if (!window.echarts || !container) return;
     var chart = instances.get(container);
     if (!chart) {
@@ -276,9 +414,17 @@
       fontFamily: CHART_FONT_FAMILY
     });
 
-    var rgCfg = (window.XLT_META && window.XLT_META.reportGeneratorConfig) || {};
-    var tzLabel = rgCfg.timeZoneLabel || "UTC";
-    var tzOffset = Number(rgCfg.timeZoneOffset) || 0;
+    var chartOpts = opts && typeof opts === "object" ? opts : {};
+    var unit = chartOpts.unit !== undefined ? String(chartOpts.unit || "").trim() : "ms";
+    var unitSuffix = unit ? " " + unit : "";
+    var meanSeriesName = unit ? "Mean [" + unit + "]" : "Mean";
+    var yAxisLabel = chartOpts.yAxisLabel !== undefined
+      ? String(chartOpts.yAxisLabel || "")
+      : (unit ? "Runtime [" + unit + "]" : "Value");
+
+    var tzInfo = resolveReportTimezone();
+    var tzLabel = tzInfo.tzLabel;
+    var tzOffset = tzInfo.tzOffset;
 
     fetchSeries(jsonUrl).then(function (rows) {
       if (instances.get(container) !== chart || (typeof chart.isDisposed === "function" && chart.isDisposed())) {
@@ -329,7 +475,7 @@
           bottom: 2,
           left: "center",
           itemGap: 18,
-          data: ["Mean [ms]", "Min–Max Band", "Count/s"],
+          data: [meanSeriesName, "Min–Max Band", "Count/s"],
           textStyle: { fontSize: 11, color: pal.text }
         },
         toolbox: {
@@ -369,16 +515,16 @@
             var ss = String(d.getUTCSeconds()).padStart(2, "0");
             var meanV = "-", minV = "-", rateV = "-";
             params.forEach(function (p) {
-              if (p.seriesName === "Mean [ms]") meanV = Number(p.value[1]).toLocaleString();
+              if (p.seriesName === meanSeriesName) meanV = Number(p.value[1]).toLocaleString();
               if (p.seriesName === "MinBase") minV = Number(p.value[1]).toLocaleString();
               if (p.seriesName === "Count/s") rateV = Number(p.value[1]).toLocaleString();
             });
             var maxV = maxLookup[ts] !== undefined ? Number(maxLookup[ts]).toLocaleString() : "-";
             return (
-              "<strong>" + hh + ":" + mm + ":" + ss + " " + tzLabel + "</strong><br/>" +
-              "Mean: <strong>" + meanV + " ms</strong><br/>" +
-              "Range: <strong>" + minV + " – " + maxV + " ms</strong><br/>" +
-              "Throughput: <strong>" + rateV + " /s</strong>"
+              "<strong>" + esc(hh + ":" + mm + ":" + ss + " " + tzLabel) + "</strong><br/>" +
+              "Mean: <strong>" + esc(meanV + unitSuffix) + "</strong><br/>" +
+              "Range: <strong>" + esc(minV + " – " + maxV + unitSuffix) + "</strong><br/>" +
+              "Throughput: <strong>" + esc(rateV) + " /s</strong>"
             );
           }
         },
@@ -421,7 +567,7 @@
         yAxis: [
           {
             type: "value",
-            name: "Runtime [ms]",
+            name: yAxisLabel,
             nameLocation: "middle",
             nameGap: 48,
             nameTextStyle: { fontSize: 11, fontWeight: 600, color: pal.title },
@@ -443,6 +589,7 @@
         ],
         series: [
           {
+            id: "xlt-s-minbase",
             name: "MinBase",
             type: "line",
             data: minSeries,
@@ -451,6 +598,7 @@
             lineStyle: { opacity: 0 }
           },
           {
+            id: "xlt-s-band",
             name: "Min–Max Band",
             type: "line",
             data: diffSeries,
@@ -463,7 +611,8 @@
             tooltip: { show: false }
           },
           {
-            name: "Mean [ms]",
+            id: "xlt-s-mean",
+            name: meanSeriesName,
             type: "line",
             data: meanSeries,
             showSymbol: false,
@@ -471,6 +620,7 @@
             itemStyle: { color: pal.mean }
           },
           {
+            id: "xlt-s-rate",
             name: "Count/s",
             type: "line",
             yAxisIndex: 1,
@@ -497,8 +647,8 @@
       disposeDynamicChart(container);
       container.innerHTML =
         '<div style="padding:28px;text-align:center;color:var(--text-muted);font-size:12px;">' +
-          'Interactive Dynamic Overview requires serving the report via HTTP (e.g. <code>http://localhost:8080/</code>) so browser CORS permits loading <code>' +
-          jsonUrl + '</code>.<br/><span style="font-size:11px;opacity:0.8;">(' + String(err.message || err) + ')</span>' +
+          'Unable to load interactive time-series data for <code>' + esc(jsonUrl) + '</code>.<br/>' +
+          '<span style="font-size:11px;opacity:0.8;">(' + esc(String((err && err.message) || err)) + ')</span>' +
         '</div>';
     });
   }

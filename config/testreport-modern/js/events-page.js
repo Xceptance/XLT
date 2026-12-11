@@ -43,15 +43,36 @@
   var fmtDec = UI.fmtDec;
 
   /**
-   * HTML-escapes plain event info strings BEFORE wrapping `http://` / `https://` URLs
-   * in clickable external `<a>` tags to prevent HTML injection.
+   * Matches `http://` / `https://` URLs on the raw event info string (excluding trailing
+   * sentence punctuation and surrounding quotes/parens) BEFORE HTML-escaping plain segments
+   * and wrapping validated URLs with `UI.safeHref` + `esc()`.
    *
    * @param {string} text Raw event message info string.
    * @returns {string} Escaped HTML string with clickable external links.
    */
   function linkifyUrls(text) {
-    var escaped = esc(text);
-    return escaped.replace(/(https?:\/\/[^\s<")]+)/g, '<a href="$1" target="_blank" rel="noopener">$1 ↗</a>');
+    var raw = String(text == null ? "" : text);
+    var urlRe = /https?:\/\/[^\s<"')]+/g;
+    var out = "";
+    var lastIdx = 0;
+    var m;
+    while ((m = urlRe.exec(raw)) !== null) {
+      out += esc(raw.slice(lastIdx, m.index));
+      var matched = m[0];
+      var trailMatch = /[.,;:!?]+$/.exec(matched);
+      var cleanUrl = trailMatch ? matched.slice(0, -trailMatch[0].length) : matched;
+      var trailing = trailMatch ? trailMatch[0] : "";
+      var safe = UI.safeHref ? UI.safeHref(cleanUrl, "") : cleanUrl;
+      if (safe) {
+        out += '<a href="' + esc(safe) + '" target="_blank" rel="noopener">' + esc(cleanUrl) + " \u2197</a>";
+      } else {
+        out += esc(cleanUrl);
+      }
+      out += esc(trailing);
+      lastIdx = m.index + matched.length;
+    }
+    out += esc(raw.slice(lastIdx));
+    return out;
   }
 
   document.addEventListener("DOMContentLoaded", function () {

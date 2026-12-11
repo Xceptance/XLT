@@ -18,6 +18,7 @@ package com.xceptance.xlt.report.util;
 import java.awt.Graphics2D;
 import java.awt.geom.Rectangle2D;
 
+import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.plot.PlotOrientation;
 import org.jfree.chart.plot.XYPlot;
@@ -95,8 +96,21 @@ public class MinMaxRenderer extends XYLineAndShapeRenderer
 
         // get the data points
         final double x = data.getXValue(series, item);
-        final double yLow = data.getStartYValue(series, item);
-        final double yHigh = data.getEndYValue(series, item);
+        double yLow = data.getStartYValue(series, item);
+        double yHigh = data.getEndYValue(series, item);
+
+        final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
+        if (logAxis)
+        {
+            if (Double.isFinite(yLow) && yLow < JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES)
+            {
+                yLow = JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES;
+            }
+            if (Double.isFinite(yHigh) && yHigh < JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES)
+            {
+                yHigh = JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES;
+            }
+        }
 
         // get the translated coordinates
         final double xx = domainAxis.valueToJava2D(x, dataArea, xAxisLocation);
@@ -105,7 +119,7 @@ public class MinMaxRenderer extends XYLineAndShapeRenderer
 
         // update path to reflect latest point
         final State s = (State) state;
-        if (!Double.isNaN(xx) && !Double.isNaN(yyLow) && !Double.isNaN(yyHigh))
+        if (Double.isFinite(xx) && Double.isFinite(yyLow) && Double.isFinite(yyHigh))
         {
             final PlotOrientation orientation = plot.getOrientation();
             if (orientation == PlotOrientation.HORIZONTAL)
@@ -133,10 +147,40 @@ public class MinMaxRenderer extends XYLineAndShapeRenderer
                 final float xxx = (float) xx;
                 final float yyyLow = (float) yyLow;
                 final float yyyHigh = (float) yyHigh;
+                final ModernSplitRangeAxis splitAxis = (rangeAxis instanceof ModernSplitRangeAxis sa) ? sa : null;
 
                 if (s.isLastPointGood())
                 {
-                    s.seriesPath.lineTo(xxx, yyyHigh);
+                    boolean handledCross = false;
+                    if (splitAxis != null && item > 0)
+                    {
+                        final double splitVal = splitAxis.getSplitValue();
+                        final double prevX = data.getXValue(series, item - 1);
+                        final double prevY = data.getStartYValue(series, item - 1);
+                        if (Double.isFinite(prevX) && Double.isFinite(prevY)
+                            && ((prevY <= splitVal && yHigh > splitVal) || (prevY > splitVal && yHigh <= splitVal)))
+                        {
+                            final double t = Math.clamp((splitVal - prevY) / (yHigh - prevY), 0.0, 1.0);
+                            final float xCross = (float) domainAxis.valueToJava2D(prevX + t * (x - prevX), dataArea, xAxisLocation);
+                            final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(dataArea);
+                            if (prevY <= splitVal)
+                            {
+                                s.seriesPath.lineTo(xCross, (float) layout.yTearBottom);
+                                s.seriesPath.moveTo(xCross, (float) layout.upperUsableBottom);
+                            }
+                            else
+                            {
+                                s.seriesPath.lineTo(xCross, (float) layout.upperUsableBottom);
+                                s.seriesPath.moveTo(xCross, (float) layout.yTearBottom);
+                            }
+                            s.seriesPath.lineTo(xxx, yyyHigh);
+                            handledCross = true;
+                        }
+                    }
+                    if (!handledCross)
+                    {
+                        s.seriesPath.lineTo(xxx, yyyHigh);
+                    }
                 }
                 else
                 {
@@ -145,7 +189,20 @@ public class MinMaxRenderer extends XYLineAndShapeRenderer
 
                 if (yyyHigh != yyyLow)
                 {
-                    s.seriesPath.lineTo(xxx, yyyLow);
+                    if (splitAxis != null && yHigh > splitAxis.getSplitValue() && yLow <= splitAxis.getSplitValue())
+                    {
+                        final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(dataArea);
+                        s.seriesPath.lineTo(xxx, (float) layout.upperUsableBottom);
+                        s.seriesPath.moveTo(xxx, (float) layout.yTearBottom);
+                        if (yyyLow != (float) layout.yTearBottom)
+                        {
+                            s.seriesPath.lineTo(xxx, yyyLow);
+                        }
+                    }
+                    else
+                    {
+                        s.seriesPath.lineTo(xxx, yyyLow);
+                    }
                 }
             }
 
@@ -175,7 +232,7 @@ public class MinMaxRenderer extends XYLineAndShapeRenderer
     {
         if (dataset != null)
         {
-            return DatasetUtils.findRangeBounds(dataset, true);
+            return JFreeChartUtils.clampRangeForLogarithmicAxis(DatasetUtils.findRangeBounds(dataset, true), getPlot(), dataset);
         }
         else
         {

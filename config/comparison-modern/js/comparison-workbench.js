@@ -80,6 +80,9 @@
     var hasApdex = Boolean(config.showApdex) && items.some(function (it) {
       return (it.runs || []).some(function (r) { return r && r.apdex != null; });
     });
+    var hasMedian = items.some(function (it) {
+      return (it.runs || []).some(function (r) { return r && r.median != null; });
+    });
     var hasEvents = Boolean(config.showEvents) && caps.hasCounts !== false;
     var showErrors = config.showErrors !== false;
     var showCounts = caps.hasCounts !== false;
@@ -118,6 +121,7 @@
       showErrors: showErrors,
       hasEvents: hasEvents,
       hasApdex: hasApdex,
+      hasMedian: hasMedian,
       pcts: pcts,
       polarity: polarity
     });
@@ -148,6 +152,7 @@
     selectItem(uiState.selectedKey, false);
 
     window.addEventListener("xlt-cmp-change", function () {
+      syncToolbarPressedState();
       refreshAllRowCells();
       applyFilterAndSort(false);
       updateWorkbench();
@@ -174,7 +179,7 @@
       cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Volume", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
 
       if (o.showErrors) {
-        cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "lower", deadband: 0, isError: true, absPill: true });
+        cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "error", deadband: 0, isError: true, absPill: true });
       }
       if (o.hasEvents) {
         cols.push({ id: "events", label: "Events", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "warn", deadband: 0, isEvent: true, absPill: true });
@@ -188,7 +193,9 @@
       cols.push({ id: "mean", label: "Mean", cls: "col-num cg-alt", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
       cols.push({ id: "min", label: "Min", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
       cols.push({ id: "max", label: "Max", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
-      cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
+      if (o.hasMedian) {
+        cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
+      }
 
       o.pcts.forEach(function (p) {
         cols.push({
@@ -276,6 +283,18 @@
     // =====================================================================
     // Toolbar Controls (View Mode, Sort Basis, Status Filter)
     // =====================================================================
+
+    function syncToolbarPressedState() {
+      var bar = document.getElementById("cmp-table-controls");
+      if (!bar) return;
+      var st = CMP.getState();
+      Array.prototype.forEach.call(bar.querySelectorAll("[data-cmp-view]"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === st.viewMode ? "true" : "false");
+      });
+      Array.prototype.forEach.call(bar.querySelectorAll("[data-sort-basis]"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-sort-basis") === st.sortBasis ? "true" : "false");
+      });
+    }
 
     function buildToolbar() {
       var bar = document.getElementById("cmp-table-controls");
@@ -406,8 +425,8 @@
       var errDown = dErr.status === "both" && dErr.abs < 0;
 
       if (polarity === "neutral") return "flat";
-      var meanUp = dMean.status === "both" && !dMean.isInf && dMean.rel >= 1.0;
-      var meanDown = dMean.status === "both" && !dMean.isInf && dMean.rel <= -1.0;
+      var meanUp = dMean.status === "both" && ((dMean.isInf && dMean.abs > 0) || (!dMean.isInf && dMean.rel >= 1.0));
+      var meanDown = dMean.status === "both" && ((dMean.isInf && dMean.abs < 0) || (!dMean.isInf && dMean.rel <= -1.0));
       if (errUp || (meanUp && !errDown)) return "regressed";
       if (meanDown || errDown) return "improved";
       return "flat";
@@ -546,21 +565,55 @@
       });
     }
 
+    function matchesQuery(text, query, metrics) {
+      var q = String(query == null ? "" : query).trim();
+      if (!q) return true;
+      if (typeof UI.matchesFilter === "function") {
+        return UI.matchesFilter(text, q, metrics || {});
+      }
+      return String(text == null ? "" : text).toLowerCase().indexOf(q.toLowerCase()) !== -1;
+    }
+
     function buildRowSearchRecord(item, st) {
-      var rB = (item.runs && item.runs[st.targetIdx]) || (item.runs && item.runs[st.baseIdx]) || {};
       var rA = (item.runs && item.runs[st.baseIdx]) || {};
+      var rB = (item.runs && item.runs[st.targetIdx]) || {};
       var dMean = CMP.calcDelta(rA.mean, rB.mean);
+      var cps = rB.cps != null ? Number(rB.cps) : (rB.rate != null ? Number(rB.rate) : null);
+      var cph = rB.cph != null ? Number(rB.cph) : (cps != null && Number.isFinite(cps) ? cps * 3600 : null);
+      var cpm = rB.cpm != null ? Number(rB.cpm) : (cps != null && Number.isFinite(cps) ? cps * 60 : (cph != null && Number.isFinite(cph) ? cph / 60 : null));
+      var cpd = rB.cpd != null ? Number(rB.cpd) : (cps != null && Number.isFinite(cps) ? cps * 86400 : (cph != null && Number.isFinite(cph) ? cph * 24 : null));
+      var errPct = rB.errPct != null ? rB.errPct
+        : (rB.errorPct != null ? rB.errorPct
+          : (rB.errors != null && rB.count != null
+            ? (Number(rB.count) > 0 ? (Number(rB.errors) * 100) / Number(rB.count) : (Number(rB.errors) > 0 ? 100 : 0))
+            : null));
       var metricsObj = {
-        count: rB.count,
-        rate: rB.rate,
-        cph: rB.cph,
+        dmean: (dMean.status === "both" && Number.isFinite(dMean.rel)) ? dMean.rel : null,
         mean: rB.mean,
         min: rB.min,
         max: rB.max,
         median: rB.median,
+        count: rB.count,
         errors: rB.errors,
+        errPct: errPct,
+        errpct: errPct,
         events: rB.events,
-        dmean: dMean.status === "both" ? dMean.rel : null,
+        rate: cps,
+        cps: cps,
+        cph: cph,
+        cpm: cpm,
+        cpd: cpd,
+        apdex: rB.apdex,
+        dev: rB.dev,
+        dns: rB.dns,
+        conn: rB.conn,
+        send: rB.send,
+        busy: rB.busy,
+        recv: rB.recv,
+        ttfb: rB.ttfb,
+        ttlb: rB.ttlb,
+        bytesSent: rB.bytesSent != null ? rB.bytesSent : (rB.sentMean != null ? rB.sentMean : null),
+        bytesReceived: rB.bytesReceived != null ? rB.bytesReceived : (rB.recvMean != null ? rB.recvMean : null),
         percentiles: rB.percentiles
       };
       var textParts = [item.name || "", item.description || "", item.method || ""]
@@ -569,28 +622,89 @@
       return { text: textParts.join(" "), metrics: metricsObj };
     }
 
-    function getSortValue(item, colId, st) {
-      if (colId === "name") return item.name || "";
-      if (colId === "method") return item.method || "";
-      if (colId === "labels") return (item.labels || []).join(" ");
+    function cmpFinite(x, y) {
+      return x < y ? -1 : (x > y ? 1 : 0);
+    }
 
-      var vA = readItemMetric(item, st.baseIdx, colId);
-      var vB = readItemMetric(item, st.targetIdx, colId);
-      var d = CMP.calcDelta(vA, vB);
+    function compareRows(a, b, col, factor, st) {
+      var colId = col.id;
+      if (colId === "name" || colId === "method" || colId === "labels") {
+        var sa = colId === "name" ? String(a.name || "")
+          : (colId === "method" ? String(a.method || "") : (a.labels || []).join(" "));
+        var sb = colId === "name" ? String(b.name || "")
+          : (colId === "method" ? String(b.method || "") : (b.labels || []).join(" "));
+        var aEmpty = !sa.trim();
+        var bEmpty = !sb.trim();
+        if (aEmpty && bEmpty) return UI.collator.compare(String(a.name || ""), String(b.name || ""));
+        if (aEmpty) return 1;
+        if (bEmpty) return -1;
+        var tc = factor * UI.collator.compare(sa, sb);
+        return tc !== 0 ? tc : UI.collator.compare(String(a.name || ""), String(b.name || ""));
+      }
+
+      var dA = CMP.calcDelta(readItemMetric(a, st.baseIdx, colId), readItemMetric(a, st.targetIdx, colId));
+      var dB = CMP.calcDelta(readItemMetric(b, st.baseIdx, colId), readItemMetric(b, st.targetIdx, colId));
+
       if (st.sortBasis === "target") {
-        return d.valB !== null ? d.valB : -Infinity;
+        var aMissing = dA.valB === null;
+        var bMissing = dB.valB === null;
+        if (aMissing && bMissing) {
+          var aRem = dA.valA !== null ? 0 : 1;
+          var bRem = dB.valA !== null ? 0 : 1;
+          if (aRem !== bRem) return aRem - bRem;
+          if (dA.valA !== null && dB.valA !== null) {
+            var rc = factor * cmpFinite(dA.valA, dB.valA);
+            if (rc !== 0) return rc;
+          }
+          return UI.collator.compare(String(a.name || ""), String(b.name || ""));
+        }
+        if (aMissing) return 1;
+        if (bMissing) return -1;
+        var vc = factor * cmpFinite(dA.valB, dB.valB);
+        return vc !== 0 ? vc : UI.collator.compare(String(a.name || ""), String(b.name || ""));
       }
-      if (st.sortBasis === "abs") {
-        return d.status === "both" ? d.abs : (d.status === "added" ? 1e14 : (d.status === "removed" ? -1e14 : -Infinity));
+
+      // Delta sort ("rel" or "abs"): rank comparable deltas ("both") ahead of structural
+      // "added" / "removed" rows, and always keep unrecorded ("empty" / "—") rows at the bottom.
+      var statusGroup = function (d) {
+        if (d.status === "both") return 0;
+        if (d.status === "added") return 1;
+        if (d.status === "removed") return 2;
+        return 3;
+      };
+      var gA = statusGroup(dA);
+      var gB = statusGroup(dB);
+      if (gA !== gB) return gA - gB;
+
+      if (gA === 0) {
+        var infA = dA.isInf ? (dA.abs > 0 ? 1 : -1) : 0;
+        var infB = dB.isInf ? (dB.abs > 0 ? 1 : -1) : 0;
+        if (st.sortBasis === "abs") {
+          var ac = factor * cmpFinite(dA.abs, dB.abs);
+          if (ac !== 0) return ac;
+          if (infA !== infB) return factor * (infA - infB);
+          if (infA === 0) {
+            var rc2 = factor * cmpFinite(dA.rel, dB.rel);
+            if (rc2 !== 0) return rc2;
+          }
+        } else {
+          if (infA !== infB) return factor * (infA - infB);
+          if (infA === 0) {
+            var rc3 = factor * cmpFinite(dA.rel, dB.rel);
+            if (rc3 !== 0) return rc3;
+          }
+          var ac2 = factor * cmpFinite(dA.abs, dB.abs);
+          if (ac2 !== 0) return ac2;
+        }
+      } else if (gA === 1) {
+        var addC = factor * cmpFinite(dA.valB, dB.valB);
+        if (addC !== 0) return addC;
+      } else if (gA === 2) {
+        var remC = factor * cmpFinite(dA.valA, dB.valA);
+        if (remC !== 0) return remC;
       }
-      // "rel"
-      if (d.status === "both") {
-        if (d.isInf) return d.abs > 0 ? 1e12 : -1e12;
-        return d.rel;
-      }
-      if (d.status === "added") return 1e13;
-      if (d.status === "removed") return -1e13;
-      return -Infinity;
+
+      return UI.collator.compare(String(a.name || ""), String(b.name || ""));
     }
 
     function applyFilterAndSort(updatePager, skipAlign) {
@@ -600,8 +714,6 @@
       var hasLabel = hasLabels && uiState.labelFilter !== "ALL";
       var hasStatus = uiState.statusFilter !== "all";
       var isFiltered = hasQuery || hasLabel || hasStatus;
-
-      var parsedQuery = hasQuery && UI.parseSearchQuery ? UI.parseSearchQuery(q) : null;
 
       var matched = [];
       var hiddenKeys = new Set();
@@ -616,23 +728,19 @@
           else okStatus = status === uiState.statusFilter;
         }
         var okQuery = true;
-        if (hasQuery && UI.matchesParsedSearchQuery) {
+        if (hasQuery) {
           var rec = buildRowSearchRecord(it, st);
-          okQuery = UI.matchesParsedSearchQuery(rec.text, parsedQuery, rec.metrics);
+          okQuery = matchesQuery(rec.text, q, rec.metrics);
         }
         if (okLabel && okStatus && okQuery) matched.push(it);
         else hiddenKeys.add(key);
       });
 
       var col = colDefs.find(function (c) { return c.id === uiState.sortCol; }) || colDefs[1];
-      var isTextSort = col.id === "name" || col.id === "method" || col.id === "labels";
       var factor = uiState.sortDir === "asc" ? 1 : -1;
 
       matched.sort(function (a, b) {
-        var va = getSortValue(a, col.id, st);
-        var vb = getSortValue(b, col.id, st);
-        if (isTextSort) return factor * UI.collator.compare(String(va), String(vb));
-        return factor * ((Number(va) || 0) - (Number(vb) || 0));
+        return compareRows(a, b, col, factor, st);
       });
 
       // Reorder existing <tr> nodes without destroying them
@@ -730,7 +838,7 @@
         } else if (col.id === "cph" && (sumA.hasRate || sumB.hasRate)) {
           cd = CMP.buildComparisonCellData(CMP.calcDelta(sumA.hasRate ? sumA.cph : null, sumB.hasRate ? sumB.cph : null), fmtInt, "", "higher", st.viewMode, {});
         } else if (col.id === "errors" && (sumA.hasErr || sumB.hasErr)) {
-          cd = CMP.buildComparisonCellData(CMP.calcDelta(sumA.hasErr ? sumA.errors : null, sumB.hasErr ? sumB.errors : null), fmtInt, "", "lower", st.viewMode, { deadband: 0, isError: true, absPill: true });
+          cd = CMP.buildComparisonCellData(CMP.calcDelta(sumA.hasErr ? sumA.errors : null, sumB.hasErr ? sumB.errors : null), fmtInt, "", "error", st.viewMode, { deadband: 0, isError: true, absPill: true });
         } else if (col.id === "events" && (sumA.hasEv || sumB.hasEv)) {
           cd = CMP.buildComparisonCellData(CMP.calcDelta(sumA.hasEv ? sumA.events : null, sumB.hasEv ? sumB.events : null), fmtInt, "", "warn", st.viewMode, { deadband: 0, isEvent: true, absPill: true });
         }
@@ -828,12 +936,14 @@
       if (showCounts) specRows.push(["Count", rA.count, rB.count, fmtInt, "", "higher", 1.0]);
       specRows.push(["Rate (1/s)", rA.rate, rB.rate, function (n) { return fmtDec(n, 2); }, "/s", "higher", 1.0]);
       specRows.push(["Hourly Rate (1/h)", rA.cph, rB.cph, fmtInt, "/h", "higher", 1.0]);
-      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "lower", 0]);
+      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "error", 0]);
       if (hasEvents) specRows.push(["Events", rA.events, rB.events, fmtInt, "", "warn", 0]);
       if (hasApdex && (rA.apdex != null || rB.apdex != null)) specRows.push(["Apdex", rA.apdex, rB.apdex, function (n) { return fmtDec(n, 2); }, "", "higher", 1.0]);
       specRows.push(["Mean", rA.mean, rB.mean, msFmt, msUnit, polarity, 1.0]);
       specRows.push(["Min", rA.min, rB.min, msFmt, msUnit, polarity, 1.0]);
-      specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, 1.0]);
+      if (hasMedian || rA.median != null || rB.median != null) {
+        specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, 1.0]);
+      }
       specRows.push(["Max", rA.max, rB.max, msFmt, msUnit, polarity, 1.0]);
       if (rA.dev != null || rB.dev != null) specRows.push(["Std Dev", rA.dev, rB.dev, msFmt, msUnit, polarity, 1.0]);
       pcts.forEach(function (p) {
@@ -973,20 +1083,41 @@
       tabsBox.innerHTML = defs.map(function (t) {
         var sel = t.id === uiState.activeTab;
         return '<button type="button" class="wb-tab-btn' + (sel ? " active" : "") + '" role="tab" aria-selected="' +
-          (sel ? "true" : "false") + '" data-wb-tab="' + t.id + '">' + esc(t.label) + "</button>";
+          (sel ? "true" : "false") + '" tabindex="' + (sel ? "0" : "-1") + '" data-wb-tab="' + t.id + '">' + esc(t.label) + "</button>";
       }).join("");
 
-      tabsBox.addEventListener("click", function (e) {
-        var btn = e.target.closest("[data-wb-tab]");
+      var onWbTabSelect = function (btn) {
         if (!btn) return;
-        uiState.activeTab = btn.getAttribute("data-wb-tab");
+        uiState.activeTab = btn.getAttribute("data-wb-tab") || uiState.activeTab;
         Array.prototype.forEach.call(tabsBox.querySelectorAll("[role='tab']"), function (b) {
           var active = b === btn;
           b.setAttribute("aria-selected", active ? "true" : "false");
+          b.tabIndex = active ? 0 : -1;
           if (active) b.classList.add("active"); else b.classList.remove("active");
         });
         renderWorkbenchChart();
-      });
+      };
+
+      if (CMP.wireAccessibleTablist) {
+        CMP.wireAccessibleTablist(tabsBox, onWbTabSelect);
+      } else {
+        tabsBox.addEventListener("click", function (e) {
+          var btn = e.target.closest("[data-wb-tab]");
+          if (btn) onWbTabSelect(btn);
+        });
+        tabsBox.addEventListener("keydown", function (e) {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+          var btns = Array.prototype.slice.call(tabsBox.querySelectorAll("[role='tab']"));
+          var idx = btns.indexOf(e.target.closest("[role='tab']"));
+          if (idx < 0 || btns.length < 2) return;
+          var nextIdx = e.key === "Home" ? 0
+            : (e.key === "End" ? btns.length - 1
+              : (idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length);
+          e.preventDefault();
+          btns[nextIdx].focus();
+          onWbTabSelect(btns[nextIdx]);
+        });
+      }
     }
 
     function bindWorkbenchEvents() {
@@ -1034,6 +1165,7 @@
             u.searchParams.set("base", String(st.baseIdx));
             u.searchParams.set("target", String(st.targetIdx));
             u.searchParams.set("view", st.viewMode);
+            u.searchParams.set("sortBasis", st.sortBasis);
             if (uiState.selectedKey) u.searchParams.set("item", uiState.selectedKey);
             var href = u.toString();
             if (window.history && window.history.replaceState) window.history.replaceState(null, "", href);
@@ -1160,17 +1292,18 @@
         var dRate = CMP.calcDelta(rA.rate, rB.rate);
         var dMean = CMP.calcDelta(rA.mean, rB.mean);
         var pKey = repPctKey || null;
+        var hasItemMedian = rA.median != null || rB.median != null;
         var dTail = pKey
           ? CMP.calcDelta(UI.getPercentile(rA, pKey), UI.getPercentile(rB, pKey))
-          : CMP.calcDelta(rA.median, rB.median);
-        var tailLabel = pKey ? ("P" + pKey) : "Median";
+          : (hasItemMedian ? CMP.calcDelta(rA.median, rB.median) : CMP.calcDelta(rA.max, rB.max));
+        var tailLabel = pKey ? ("P" + pKey) : (hasItemMedian ? "Median" : "Max");
         var dErr = showErrors ? CMP.calcDelta(rA.errors, rB.errors) : null;
 
         kpisEl.innerHTML =
           renderWbKpi("1/s", dRate, function (n) { return fmtDec(n, 2); }, "", "higher") +
           renderWbKpi("Mean", dMean, msFmt, msUnit, polarity) +
           renderWbKpi(tailLabel, dTail, msFmt, msUnit, polarity) +
-          (dErr ? renderWbKpi("Errors", dErr, fmtInt, "", "lower") : "");
+          (dErr ? renderWbKpi("Errors", dErr, fmtInt, "", "error") : "");
       }
 
       if (fnEl) {
@@ -1180,7 +1313,10 @@
             var pb = UI.getPercentile(rB, p);
             return "P" + p + ": " + (pa != null ? msFmt(pa) : "—") + "→" + (pb != null ? msFmt(pb) : "—") + (msUnit ? " " + msUnit : "");
           }).join(" · ")
-          : ("Median: " + (rA.median != null ? msFmt(rA.median) : "—") + "→" + (rB.median != null ? msFmt(rB.median) : "—") + (msUnit ? " " + msUnit : ""));
+          : ((rA.median != null || rB.median != null)
+            ? ("Median: " + (rA.median != null ? msFmt(rA.median) : "—") + "→" + (rB.median != null ? msFmt(rB.median) : "—") + (msUnit ? " " + msUnit : ""))
+            : "—");
+        var pctGroupLabel = hasMedian ? "Percentiles &amp; Median" : "Percentiles";
 
         var spreadSummary = "Min " + (rA.min != null ? msFmt(rA.min) : "—") + "→" + (rB.min != null ? msFmt(rB.min) : "—") +
           " · Max " + (rA.max != null ? msFmt(rA.max) : "—") + "→" + (rB.max != null ? msFmt(rB.max) : "—") + (msUnit ? " " + msUnit : "");
@@ -1196,7 +1332,7 @@
         if (hasApdex && (rA.apdex != null || rB.apdex != null)) relSummary.push("Apdex: " + fmtDec(rA.apdex, 2, "—") + "→" + fmtDec(rB.apdex, 2, "—"));
 
         fnEl.innerHTML =
-          '<div class="fn-group"><span class="fn-label">Percentiles &amp; Median</span><span class="fn-val">' + esc(pctSummary) + "</span></div>" +
+          '<div class="fn-group"><span class="fn-label">' + pctGroupLabel + '</span><span class="fn-val">' + esc(pctSummary) + "</span></div>" +
           '<div class="fn-group"><span class="fn-label">Bounds &amp; Spread</span><span class="fn-val">' + esc(spreadSummary) + "</span></div>" +
           '<div class="fn-group"><span class="fn-label">Volume &amp; Throughput</span><span class="fn-val">' + esc(rateSummary) + "</span></div>" +
           '<div class="fn-group"><span class="fn-label">Reliability</span><span class="fn-val">' + esc(relSummary.join(" · ") || "—") + "</span></div>";
@@ -1287,9 +1423,14 @@
       var cErr = dark ? "#f87171" : "#dc2626";
 
       if (uiState.activeTab === "profile") {
-        var cats = ["Min", "Mean", "Median"];
-        var valsA = [rA.min != null ? rA.min : null, rA.mean != null ? rA.mean : null, rA.median != null ? rA.median : null];
-        var valsB = [rB.min != null ? rB.min : null, rB.mean != null ? rB.mean : null, rB.median != null ? rB.median : null];
+        var cats = ["Min", "Mean"];
+        var valsA = [rA.min != null ? rA.min : null, rA.mean != null ? rA.mean : null];
+        var valsB = [rB.min != null ? rB.min : null, rB.mean != null ? rB.mean : null];
+        if (rA.median != null || rB.median != null) {
+          cats.push("Median");
+          valsA.push(rA.median != null ? rA.median : null);
+          valsB.push(rB.median != null ? rB.median : null);
+        }
         pcts.forEach(function (p) {
           cats.push("P" + p);
           valsA.push(UI.getPercentile(rA, p));

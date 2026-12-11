@@ -84,6 +84,15 @@ public class ModernComparisonReportGenerator
     private static final List<String> SHARED_JS_ASSETS = List.of("theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
                                                                  "echarts-6.0.0.min.js");
 
+    private static final List<String> MODERN_COMPARISON_HTML_FILES = List.of(
+        "index.html", "transactions.html", "actions.html", "requests.html",
+        "network.html", "errors.html", "events.html", "configuration.html",
+        "custom-timers.html", "custom-values.html", "page-load-timings.html", "web-vitals.html");
+
+    private static final List<String> MODERN_ONLY_JS_FILES = List.of(
+        "report-meta.js", "theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
+        "comparison-app.js", "comparison.js");
+
     private final ModernReportGenerator reportHelper = new ModernReportGenerator();
 
     private final ObjectMapper compactMapper = createCompactMapper();
@@ -211,7 +220,7 @@ public class ModernComparisonReportGenerator
         final String reportKind, final String projectName, final List<RunInput> runInputs,
         final File configDir, final File outputDir, final boolean linkToReports) throws IOException
     {
-        final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir, linkToReports);
+        final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir);
         FileUtils.forceMkdir(outputDir);
         writeSnapshot(model, new File(outputDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME));
         copyTemplateResources(configDir, outputDir);
@@ -388,13 +397,64 @@ public class ModernComparisonReportGenerator
         FileUtils.copyDirectory(comparisonTemplateDir, outputDir, svnFilter, false);
     }
 
+    /**
+     * Removes modern comparison report artifacts from {@code outputDir} when regenerating a classic XSLT diff or trend
+     * report into a directory that previously held a modern comparison report.
+     *
+     * @param outputDir
+     *            target diff or trend report directory
+     * @param classicOutputFileNames
+     *            HTML file names configured for the classic XSLT transformation (preserved/overwritten by XSLT)
+     */
+    public static void cleanStaleModernArtifacts(final File outputDir, final Collection<String> classicOutputFileNames)
+    {
+        if (outputDir == null || !outputDir.isDirectory())
+        {
+            return;
+        }
+
+        FileUtils.deleteQuietly(new File(outputDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME));
+
+        final File jsDir = new File(outputDir, "js");
+        if (jsDir.isDirectory())
+        {
+            for (final String modernJs : MODERN_ONLY_JS_FILES)
+            {
+                FileUtils.deleteQuietly(new File(jsDir, modernJs));
+            }
+            final File[] dataBundles = jsDir.listFiles((dir, name) -> name.endsWith("-data.js"));
+            if (dataBundles != null)
+            {
+                for (final File f : dataBundles)
+                {
+                    FileUtils.deleteQuietly(f);
+                }
+            }
+        }
+
+        final File cssDir = new File(outputDir, "css");
+        if (cssDir.isDirectory())
+        {
+            FileUtils.deleteQuietly(new File(cssDir, "comparison.css"));
+            FileUtils.deleteQuietly(new File(cssDir, "style.css"));
+        }
+
+        for (final String htmlName : MODERN_COMPARISON_HTML_FILES)
+        {
+            if (classicOutputFileNames == null || !classicOutputFileNames.contains(htmlName))
+            {
+                FileUtils.deleteQuietly(new File(outputDir, htmlName));
+            }
+        }
+    }
+
     // =========================================================================
     // Model Builders (TestReports / Diff XML / Trend XML)
     // =========================================================================
 
     private ComparisonModel buildModelFromTestReports(
         final String reportKind, final String projectName, final List<RunInput> runInputs,
-        final File outputDir, final boolean linkToReports)
+        final File outputDir)
     {
         final int runCount = runInputs.size();
         final ProductInformation prodInfo = ProductInformation.getProductInformation();
@@ -608,7 +668,7 @@ public class ModernComparisonReportGenerator
                 Long.valueOf(ModernReportGenerator.childLong(generalEl, "bytesReceived", 0L)),
                 Long.valueOf(ModernReportGenerator.childLong(generalEl, "hits", 0L)),
                 comments,
-                linkToReports ? computeRelativeReportHref(outputDir, input.getReportDir()) : null,
+                computeRelativeReportHref(outputDir, input.getReportDir()),
                 reportHelper.parseScorecardSummary(input.getScorecardFile()),
                 configuredUsers,
                 summaryMap);
@@ -966,7 +1026,15 @@ public class ModernComparisonReportGenerator
         m.put("mean", Double.valueOf(ModernReportGenerator.childDouble(el, "mean", 0.0)));
         m.put("min", Double.valueOf(ModernReportGenerator.childDouble(el, "min", 0.0)));
         m.put("max", Double.valueOf(ModernReportGenerator.childDouble(el, "max", 0.0)));
-        m.put("median", Double.valueOf(ModernReportGenerator.childDouble(el, "median", 0.0)));
+        final Element medianEl = ModernReportGenerator.firstChildElement(el, "median");
+        if (medianEl != null)
+        {
+            final Double medianVal = parseNullableDouble(medianEl.getTextContent());
+            if (medianVal != null)
+            {
+                m.put("median", medianVal);
+            }
+        }
 
         final Double stdDev = parseNullableDouble(ModernReportGenerator.childText(el, "standardDeviation", null));
         m.put("dev", stdDev != null ? stdDev : Double.valueOf(ModernReportGenerator.childDouble(el, "deviation", 0.0)));
@@ -1504,8 +1572,11 @@ public class ModernComparisonReportGenerator
             final String usersStr = ModernReportGenerator.childText(tcEl, "numberOfUsers", "0").trim();
             final String itersStr = ModernReportGenerator.childText(tcEl, "numberOfIterations", "0").trim();
             final String arrivalStr = ModernReportGenerator.childText(tcEl, "arrivalRate", "0").trim();
+            final long initialDelay = ModernReportGenerator.childLong(tcEl, "initialDelay", 0L);
+            final long warmUp = ModernReportGenerator.childLong(tcEl, "warmUpPeriod", 0L);
             final long rampUp = ModernReportGenerator.childLong(tcEl, "rampUpPeriod", 0L);
             final long measurement = ModernReportGenerator.childLong(tcEl, "measurementPeriod", 0L);
+            final long shutdown = ModernReportGenerator.childLong(tcEl, "shutdownPeriod", 0L);
             final long thinkTime = ModernReportGenerator.childLong(tcEl, "actionThinkTime", 0L);
             final long thinkDev = ModernReportGenerator.childLong(tcEl, "actionThinkTimeDeviation", 0L);
 
@@ -1515,8 +1586,11 @@ public class ModernComparisonReportGenerator
             tcMap.put("users", usersStr);
             tcMap.put("iterations", itersStr);
             tcMap.put("arrivalRate", arrivalStr);
+            tcMap.put("initialDelay", Long.valueOf(initialDelay));
+            tcMap.put("warmUp", Long.valueOf(warmUp));
             tcMap.put("rampUp", Long.valueOf(rampUp));
             tcMap.put("measurement", Long.valueOf(measurement));
+            tcMap.put("shutdown", Long.valueOf(shutdown));
             tcMap.put("thinkTime", Long.valueOf(thinkTime));
             tcMap.put("thinkTimeDev", Long.valueOf(thinkDev));
 
@@ -2165,13 +2239,33 @@ public class ModernComparisonReportGenerator
         {
             final Path outPath = outputDir.getCanonicalFile().toPath();
             final Path targetPath = indexFile.getCanonicalFile().toPath();
-            return outPath.relativize(targetPath).toString().replace(File.separatorChar, '/');
+            final String rawRel = outPath.relativize(targetPath).toString().replace(File.separatorChar, '/');
+            return encodeRelativeReportHref(rawRel);
         }
         catch (final IOException | IllegalArgumentException e)
         {
             LOG.debug("Could not compute relative link from '{}' to '{}'", outputDir, indexFile, e);
             return null;
         }
+    }
+
+    static String encodeRelativeReportHref(final String relPath)
+    {
+        if (relPath == null || relPath.isEmpty())
+        {
+            return relPath;
+        }
+        final String[] segments = StringUtils.splitPreserveAllTokens(relPath, '/');
+        final StringBuilder sb = new StringBuilder(relPath.length() + 8);
+        for (int i = 0; i < segments.length; i++)
+        {
+            if (i > 0)
+            {
+                sb.append('/');
+            }
+            sb.append(segments[i].replace("%", "%25").replace("#", "%23").replace("?", "%3F"));
+        }
+        return sb.toString();
     }
 
     // =========================================================================

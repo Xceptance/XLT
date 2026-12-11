@@ -18,13 +18,17 @@ package com.xceptance.xlt.report.util;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
+import java.awt.Graphics2D;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.Date;
+import java.util.List;
 
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.LegendItem;
 import org.jfree.chart.LegendItemCollection;
+import org.jfree.chart.axis.DateAxis;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.block.BlockBorder;
 import org.jfree.chart.block.LineBorder;
@@ -40,6 +44,7 @@ import org.jfree.data.time.Minute;
 import org.jfree.data.time.Second;
 import org.jfree.data.time.TimeSeries;
 import org.jfree.data.time.TimeSeriesCollection;
+import org.jfree.data.xy.XYIntervalDataItem;
 import org.jfree.data.xy.XYIntervalSeries;
 import org.jfree.data.xy.XYIntervalSeriesCollection;
 import org.junit.After;
@@ -48,7 +53,9 @@ import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import com.xceptance.xlt.api.engine.RequestData;
 import com.xceptance.xlt.api.report.MovingAverageConfiguration;
+import com.xceptance.xlt.api.report.PostProcessedDataContainer;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartScale;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.ChartValueDisplay;
 import com.xceptance.xlt.report.ReportGeneratorMain;
@@ -452,11 +459,7 @@ public class JFreeChartUtilsTest
     @After
     public void resetChartStyle()
     {
-        JFreeChartUtils.setModernChartStyle(false);
-        JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
-        JFreeChartUtils.setModernRuntimePercentiles(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES);
-        JFreeChartUtils.setModernChartValueDisplay(JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY);
-        JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
+        JFreeChartUtils.resetModernDefaults();
     }
 
     /**
@@ -1275,6 +1278,405 @@ public class JFreeChartUtilsTest
             }
         }
         Assert.assertTrue("Modern chart with zero errors should render the 0-errors badge", foundBadgePixel);
+    }
+
+    /**
+     * Verifies that negative-valued CustomValue and External charts preserve their negative Y-axis range instead of
+     * being wiped out to [0.0, 1.0], that CustomValue side histograms directly inside CombinedRangeXYPlot suppress
+     * gridlines and show a left spine, and that genuinely all-zero series still anchor cleanly to [0.0, 1.0].
+     */
+    @Test
+    public void testNegativeCustomValueAndExternalChartsPreserveNegativeRangeAndSideHistogramStyling()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final DoubleMinMaxValueSet negSet = new DoubleMinMaxValueSet(64);
+        final FixedSizeHistogramDoubleValueSet negHist = new FixedSizeHistogramDoubleValueSet(64);
+        for (int i = 0; i < 10; i++)
+        {
+            final double v = -85.0 + i * 8.0;
+            negSet.addOrUpdateValue(100_000L + i * 1000L, v);
+            negHist.addValue(v);
+        }
+        final TimeSeries negSeries = JFreeChartUtils.toMinMaxTimeSeries(negSet, "Delta");
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(20);
+        final TimeSeries negAvg = JFreeChartUtils.createChartMovingAverageTimeSeries(negSeries, maConfig);
+
+        final XYPlot linePlot = JFreeChartUtils.createLinePlot(negSeries, negAvg, JFreeChartUtils.createTimeAxis(100_000L, 110_000L),
+                                                               "Delta [ms]", true, ChartScale.LINEAR, -1);
+        final XYPlot sideHistPlot = JFreeChartUtils.createHistogramPlot(negHist.toSeries("Distribution"),
+                                                                        linePlot.getRangeAxis().getRange(), ChartScale.LINEAR, -1);
+
+        final CombinedRangeXYPlot combined = new CombinedRangeXYPlot(linePlot.getRangeAxis());
+        combined.add(linePlot, 15);
+        combined.add(sideHistPlot, 1);
+
+        final JFreeChart customValueChart = JFreeChartUtils.createChart("Negative Custom Value", combined);
+        JFreeChartUtils.renderChart(customValueChart, 700, 300);
+
+        Assert.assertTrue("Negative CustomValue lower bound must encompass -85.0, was " + combined.getRangeAxis().getLowerBound(),
+                          combined.getRangeAxis().getLowerBound() <= -85.0);
+        Assert.assertTrue("Negative CustomValue upper bound must not be forced to 1.0, was " + combined.getRangeAxis().getUpperBound(),
+                          combined.getRangeAxis().getUpperBound() <= 0.01);
+        Assert.assertFalse("CustomValue side histogram must hide domain gridlines", sideHistPlot.isDomainGridlinesVisible());
+        Assert.assertFalse("CustomValue side histogram must hide range gridlines", sideHistPlot.isRangeGridlinesVisible());
+        Assert.assertTrue("CustomValue side histogram must draw vertical zero-baseline spine", sideHistPlot.isDomainZeroBaselineVisible());
+
+        // Small negative External metric [-1e-4, -1e-5] via createBasicLineChart + setAxisTimeSeriesCollection
+        final JFreeChart extChart = JFreeChartUtils.createBasicLineChart("External Metric", "Time", 100_000L, 105_000L);
+        final TimeSeries smallNeg = new TimeSeries("Offset");
+        smallNeg.add(getSecond(100), -1.0e-4);
+        smallNeg.add(getSecond(105), -1.0e-5);
+        final TimeSeriesConfiguration cfg = new TimeSeriesConfiguration(smallNeg);
+        JFreeChartUtils.setAxisTimeSeriesCollection(extChart, 0, "Clock Offset [s]", List.of(cfg));
+        JFreeChartUtils.renderChart(extChart, 700, 300);
+        final Range extRange = extChart.getXYPlot().getRangeAxis().getRange();
+        Assert.assertTrue("Small negative External series must not be wiped to [0, 1], was " + extRange,
+                          extRange.getLowerBound() < 0.0 && extRange.getUpperBound() <= 0.01);
+
+        // Truly all-zero series still anchors cleanly to [0.0, 1.0]
+        final TimeSeries allZero = new TimeSeries("Zero");
+        allZero.add(getSecond(100), 0.0);
+        allZero.add(getSecond(105), 0.0);
+        final JFreeChart zeroChart = JFreeChartUtils.createLineChart("Zero", "Count", allZero, 100_000L, 105_000L, false, maConfig, false);
+        JFreeChartUtils.renderChart(zeroChart, 700, 300);
+        Assert.assertEquals(0.0, zeroChart.getXYPlot().getRangeAxis().getLowerBound(), 1.0e-6);
+        Assert.assertEquals(1.0, zeroChart.getXYPlot().getRangeAxis().getUpperBound(), 1.0e-6);
+    }
+
+    /**
+     * Verifies that logarithmic charts render cleanly without throwing RuntimeException on 0 or negative samples,
+     * moving averages, percentiles, and duplicate-count histogram bins across classic, modern DOTS, and modern DENSITY
+     * modes without mutating shared input TimeSeries.
+     */
+    @Test
+    public void testLogarithmicScaleHandlesZeroAndNegativeSeriesAcrossAllModesWithoutMutatingInputs()
+    {
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createTimeConfig(2);
+        final IntMinMaxValueSet zeroStartSet = new IntMinMaxValueSet(32);
+        zeroStartSet.addOrUpdateValue(100_000L, 0);
+        zeroStartSet.addOrUpdateValue(101_000L, 0);
+        zeroStartSet.addOrUpdateValue(102_000L, 0);
+        zeroStartSet.addOrUpdateValue(103_000L, 120);
+        zeroStartSet.addOrUpdateValue(104_000L, 250);
+
+        final TimeSeries sharedSeries = JFreeChartUtils.toMinMaxTimeSeries(zeroStartSet, "Runtime");
+        final TimeSeries sharedMa = JFreeChartUtils.createMovingAverageTimeSeries(sharedSeries, maConfig);
+        Assert.assertEquals(0.0, sharedSeries.getValue(0).doubleValue(), 0.0);
+        Assert.assertEquals(0.0, sharedMa.getValue(0).doubleValue(), 0.0);
+
+        // 1) Classic mode
+        JFreeChartUtils.setModernChartStyle(false);
+        final XYPlot classicLog = JFreeChartUtils.createLinePlot(sharedSeries, sharedMa, maConfig,
+                                                                 JFreeChartUtils.createTimeAxis(100_000L, 105_000L), "Runtime [ms]", true,
+                                                                 true, ChartScale.LOGARITHMIC, -1);
+        Assert.assertEquals(600, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Classic Log", classicLog), 600, 250).getWidth());
+
+        // 2) Modern DOTS mode
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DOTS);
+        final XYPlot dotsLog = JFreeChartUtils.createLinePlot(sharedSeries, sharedMa, maConfig,
+                                                              JFreeChartUtils.createTimeAxis(100_000L, 105_000L), "Runtime [ms]", true,
+                                                              true, ChartScale.LOGARITHMIC, -1);
+        Assert.assertEquals(600, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Modern Dots Log", dotsLog), 600, 250).getWidth());
+
+        // 3) Modern DENSITY mode
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DENSITY);
+        final XYPlot densityLog = JFreeChartUtils.createLinePlot(sharedSeries, sharedMa, maConfig,
+                                                                 JFreeChartUtils.createTimeAxis(100_000L, 105_000L), "Runtime [ms]", true,
+                                                                 true, ChartScale.LOGARITHMIC, -1);
+        Assert.assertEquals(600,
+                            JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Modern Density Log", densityLog), 600, 250)
+                                           .getWidth());
+
+        // Shared TimeSeries must remain completely unmutated for concurrent linear / JSON tasks
+        Assert.assertEquals(0.0, sharedSeries.getValue(0).doubleValue(), 0.0);
+        Assert.assertEquals(0.0, sharedMa.getValue(0).doubleValue(), 0.0);
+
+        // 4) Negative custom value series on LogarithmicAxis must not crash
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DOTS);
+        final DoubleMinMaxValueSet negSet = new DoubleMinMaxValueSet(16);
+        negSet.addOrUpdateValue(100_000L, -50.0);
+        negSet.addOrUpdateValue(101_000L, 0.0);
+        final TimeSeries negTs = JFreeChartUtils.toMinMaxTimeSeries(negSet, "Neg");
+        final TimeSeries negMa = JFreeChartUtils.createChartMovingAverageTimeSeries(negTs, maConfig);
+        final XYPlot negLogPlot = JFreeChartUtils.createLinePlot(negTs, negMa, maConfig,
+                                                                 JFreeChartUtils.createTimeAxis(100_000L, 102_000L), "Custom", true, false,
+                                                                 ChartScale.LOGARITHMIC, -1);
+        Assert.assertEquals(600, JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Neg Log", negLogPlot), 600, 250).getWidth());
+
+        // 5) XYIntervalSeries with duplicate X counts and <= 0 Y bounds preserves all bins and true yHigh
+        final XYIntervalSeries hist = new XYIntervalSeries("Distribution");
+        hist.add(2.0, 0.0, 2.0, -5.0, -10.0, -5.0);
+        hist.add(2.0, 0.0, 2.0, 25.0, 0.0, 25.0);
+        hist.add(5.0, 0.0, 5.0, 50.0, 25.0, 50.0);
+        JFreeChartUtils.adjustSeriesForLogarithmicAxes(hist);
+        Assert.assertEquals("Duplicate-count histogram bins must not be lost", 3, hist.getItemCount());
+
+        boolean sawZeroToTwentyFiveBin = false;
+        for (int i = 0; i < hist.getItemCount(); i++)
+        {
+            final XYIntervalDataItem item = (XYIntervalDataItem) hist.getDataItem(i);
+            Assert.assertTrue(item.getYLowValue() > 0.0);
+            Assert.assertTrue(item.getYValue() > 0.0);
+            Assert.assertTrue(item.getYHighValue() > 0.0);
+            if (Math.abs(item.getYHighValue() - 25.0) < 1.0e-6)
+            {
+                sawZeroToTwentyFiveBin = true;
+                Assert.assertEquals(25.0, item.getYValue(), 1.0e-6);
+                Assert.assertEquals(JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES, item.getYLowValue(), 1.0e-12);
+            }
+        }
+        Assert.assertTrue("The [0, 25] bin must preserve yHigh=25.0 instead of collapsing to yLow", sawZeroToTwentyFiveBin);
+    }
+
+    /**
+     * Verifies that ModernDotsRenderer emits a single uncrowded dot for a 1-sample quantized bucket (515 ms, which
+     * IntLowPrecisionValueSet quantizes to 512 ms) and never leaks quantized dots below exactMin across a split-axis tear.
+     */
+    @Test
+    public void testModernDotsRendererSingleQuantizedSampleHasNoTwinDotAndNoCrossTearBleed()
+    {
+        // 1) 1-sample 515 ms bucket (IntLowPrecisionValueSet quantizes 515 -> 512)
+        final TimeSeries singleTs = new TimeSeries("Runtime");
+        singleTs.add(new IntMinMaxTimeSeriesDataItem(getSecond(10), new IntMinMaxValue(515)));
+        final MinMaxTimeSeriesCollection singleDs = new MinMaxTimeSeriesCollection(singleTs);
+        final ModernDotsRenderer renderer = new ModernDotsRenderer("Runtime");
+        final NumberAxis linearAxis = new NumberAxis("Runtime [ms]");
+        linearAxis.setRange(500.0, 530.0); // 30 ms over 300 px = 10 px/ms -> 512 vs 515 would be 30 px apart!
+        final XYPlot linearPlot = new XYPlot(singleDs, JFreeChartUtils.createTimeAxis(0L, 20_000L), linearAxis, renderer);
+
+        final Rectangle2D area = new Rectangle2D.Double(0.0, 0.0, 400.0, 300.0);
+        final BufferedImage singleImg = new BufferedImage(800, 600, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g2 = singleImg.createGraphics();
+        try
+        {
+            g2.scale(2.0, 2.0);
+            renderer.drawItem(g2, renderer.initialise(g2, area, linearPlot, singleDs, null), area, null, linearPlot,
+                              linearPlot.getDomainAxis(), linearAxis, singleDs, 0, 0, null, 0);
+        }
+        finally
+        {
+            g2.dispose();
+        }
+
+        int minDrawnY = Integer.MAX_VALUE;
+        int maxDrawnY = Integer.MIN_VALUE;
+        int peakAlpha = 0;
+        int peakRed = 255;
+        for (int y = 0; y < 600; y++)
+        {
+            for (int x = 0; x < 800; x++)
+            {
+                final int argb = singleImg.getRGB(x, y);
+                final int a = (argb >>> 24) & 0xFF;
+                if (a > 0)
+                {
+                    minDrawnY = Math.min(minDrawnY, y);
+                    maxDrawnY = Math.max(maxDrawnY, y);
+                    if (a > peakAlpha)
+                    {
+                        peakAlpha = a;
+                        peakRed = (argb >>> 16) & 0xFF;
+                    }
+                }
+            }
+        }
+        Assert.assertTrue("Single 515 ms dot must be drawn", peakAlpha > 0);
+        Assert.assertTrue("Single 515 ms dot must not emit a quantized 512 ms twin 60 px away (span was " + (maxDrawnY - minDrawnY) + ")",
+                          (maxDrawnY - minDrawnY) <= 6);
+        Assert.assertTrue("Lone 515 ms dot must use isolated slate-600 alpha/color rather than self-crowded faint slate-400, peak=" + peakAlpha + ", r=" + peakRed,
+                          peakAlpha >= 200 && peakRed < 90);
+
+        // 2) >8 distinct values all >= 310 ms (with 14,500 ms forcing scale=64 so 310 quantizes to 256 < splitValue=300)
+        final IntMinMaxValue highBucket = new IntMinMaxValue(310);
+        for (int k = 1; k <= 8; k++)
+        {
+            highBucket.updateValue(310 + k * 5);
+        }
+        highBucket.updateValue(14_500);
+        final TimeSeries splitTs = new TimeSeries("Runtime");
+        splitTs.add(new IntMinMaxTimeSeriesDataItem(getSecond(10), highBucket));
+        final MinMaxTimeSeriesCollection splitDs = new MinMaxTimeSeriesCollection(splitTs);
+        final ModernSplitRangeAxis splitAxis = new ModernSplitRangeAxis("Runtime [ms]", 300.0, 16_000.0);
+        final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(area);
+        final XYPlot splitPlot = new XYPlot(splitDs, JFreeChartUtils.createTimeAxis(0L, 20_000L), splitAxis, renderer);
+
+        final BufferedImage splitImg = new BufferedImage(400, 300, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D sg2 = splitImg.createGraphics();
+        try
+        {
+            renderer.drawItem(sg2, renderer.initialise(sg2, area, splitPlot, splitDs, null), area, null, splitPlot,
+                              splitPlot.getDomainAxis(), splitAxis, splitDs, 0, 0, null, 0);
+        }
+        finally
+        {
+            sg2.dispose();
+        }
+
+        final int forbiddenBelowTearY = (int) Math.ceil(layout.yTearBottom);
+        for (int y = forbiddenBelowTearY; y < 300; y++)
+        {
+            for (int x = 0; x < 400; x++)
+            {
+                Assert.assertEquals("Bucket with exactMin=310 > splitValue=300 must never bleed quantized 256 dot below tear at y=" + y,
+                                    0, (splitImg.getRGB(x, y) >>> 24));
+            }
+        }
+    }
+
+    /**
+     * Verifies that constant flat runtime series (10 ms, 496 ms, 511 ms, 4095 ms) clamp pooled sub-octave histogram
+     * interpolation to exact window bounds, producing exact quantiles and zero false outliers.
+     */
+    @Test
+    public void testConstantFlatSeriesQuantilesClampedWithoutFalseOutliers()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DENSITY);
+        final MovingAverageConfiguration maConfig = MovingAverageConfiguration.createPercentageConfig(10);
+
+        for (final int constantMs : new int[]
+            {
+                10, 496, 511, 4095
+            })
+        {
+            final IntMinMaxValueSet flatSet = new IntMinMaxValueSet(64);
+            for (int i = 0; i < 30; i++)
+            {
+                final long t = 100_000L + i * 1000L;
+                for (int k = 0; k < 12; k++)
+                {
+                    flatSet.addOrUpdateValue(t, constantMs);
+                }
+            }
+            final TimeSeries series = JFreeChartUtils.toMinMaxTimeSeries(flatSet, "Runtime");
+            final TimeSeries ma = JFreeChartUtils.createChartMovingAverageTimeSeries(series, maConfig);
+            final XYPlot plot = JFreeChartUtils.createLinePlot(series, ma, maConfig,
+                                                               JFreeChartUtils.createTimeAxis(100_000L, 130_000L), "Runtime [ms]", true,
+                                                               true, ChartScale.LINEAR, -1);
+
+            final TimeSeries p95 = ((TimeSeriesCollection) plot.getDataset(1)).getSeries(0);
+            final TimeSeries p99 = ((TimeSeriesCollection) plot.getDataset(2)).getSeries(0);
+            final ModernOutliersRenderer outliers = (ModernOutliersRenderer) plot.getRenderer(3);
+
+            for (int i = 0; i < series.getItemCount(); i++)
+            {
+                Assert.assertEquals("P95 on constant " + constantMs + " ms series must equal exact value",
+                                    constantMs, p95.getValue(i).doubleValue(), 1.0e-6);
+                Assert.assertEquals("P99 on constant " + constantMs + " ms series must equal exact value",
+                                    constantMs, p99.getValue(i).doubleValue(), 1.0e-6);
+                Assert.assertFalse("Constant " + constantMs + " ms series must never trigger false low outlier at bucket " + i,
+                                   constantMs < outliers.getLowerThresholds()[i]);
+                Assert.assertFalse("Constant " + constantMs + " ms series must never trigger false high outlier at bucket " + i,
+                                   constantMs > outliers.getUpperThresholds()[i]);
+            }
+        }
+    }
+
+    /**
+     * Verifies X-axis multi-second bucket timestamp alignment (getFirstSecond() when scale >= 2), TimerData.getEndTime()
+     * tracking in PostProcessedDataContainer, sub-second (< 100 ms) DateAxis span and Bucket 0 preservation, 0-count
+     * histogram bar outline suppression, ModernErrorRateAxis "Total" label, and WebP 16,383 px hard dimension cap.
+     */
+    @Test
+    public void testBucketTimestampAlignmentEndTimeSubSecondRunAndVisualPolish()
+    {
+        // 1) Multi-second bucket alignment (scale >= 2): odd start second ...003 + 500 ms aligns firstSecond to ...002s
+        final IntMinMaxValueSet intSet = new IntMinMaxValueSet(4);
+        intSet.addOrUpdateValue(1_700_000_003_500L, 100);
+        intSet.addOrUpdateValue(1_700_000_015_500L, 200);
+        Assert.assertEquals(2, intSet.getScale());
+        Assert.assertEquals(1_700_000_002_000L, intSet.getFirstSecond());
+        Assert.assertEquals(1_700_000_003_500L, intSet.getMinimumTime());
+
+        final TimeSeries intMinMaxTs = JFreeChartUtils.toMinMaxTimeSeries(intSet, "Runtime");
+        final TimeSeries intStdTs = JFreeChartUtils.toStandardTimeSeries(intSet, "Count");
+        Assert.assertEquals(1_700_000_002_000L, intMinMaxTs.getTimePeriod(0).getFirstMillisecond());
+        Assert.assertEquals(1_700_000_014_000L, intMinMaxTs.getTimePeriod(1).getFirstMillisecond());
+        Assert.assertEquals(1_700_000_002_000L, intStdTs.getTimePeriod(0).getFirstMillisecond());
+        Assert.assertEquals(1_700_000_014_000L, intStdTs.getTimePeriod(1).getFirstMillisecond());
+
+        final DoubleMinMaxValueSet dblSet = new DoubleMinMaxValueSet(4);
+        dblSet.addOrUpdateValue(1_700_000_003_500L, 1.5);
+        dblSet.addOrUpdateValue(1_700_000_015_500L, 2.5);
+        Assert.assertEquals(2, dblSet.getScale());
+        final TimeSeries dblTs = JFreeChartUtils.toMinMaxTimeSeries(dblSet, "Custom");
+        Assert.assertEquals(1_700_000_002_000L, dblTs.getTimePeriod(0).getFirstMillisecond());
+        Assert.assertEquals(1_700_000_014_000L, dblTs.getTimePeriod(1).getFirstMillisecond());
+
+        // 2) PostProcessedDataContainer tracks TimerData.getEndTime() for trailing slow requests
+        final PostProcessedDataContainer container = new PostProcessedDataContainer(4, 1);
+        final RequestData slowReq = new RequestData("SlowReq");
+        slowReq.setTime(10_000L);
+        slowReq.setRunTime(5_500);
+        container.add(slowReq);
+        Assert.assertEquals(10_000L, container.getMinimumTime());
+        Assert.assertEquals(15_500L, container.getMaximumTime());
+
+        // 3) Sub-second (30 ms) run floors DateAxis minimumDate to second boundary and guarantees >= 1s visible margin
+        final DateAxis shortAxis = JFreeChartUtils.createTimeAxis(1_700_000_000_450L, 1_700_000_000_480L);
+        Assert.assertEquals(1_700_000_000_000L, shortAxis.getMinimumDate().getTime());
+        Assert.assertTrue("Sub-second DateAxis must provide >= 1s span",
+                          shortAxis.getMaximumDate().getTime() >= 1_700_000_001_480L);
+
+        // 4) Zero-count bins in HistogramValueSet must not paint blue outlines on empty bins
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+        final XYIntervalSeries emptyBins = new XYIntervalSeries("Histogram");
+        emptyBins.add(0.0, 0.0, 50.0, 0.0, 0.0, 0.0);
+        emptyBins.add(50.0, 50.0, 100.0, 0.0, 0.0, 0.0);
+        final XYIntervalSeriesCollection emptyHistDs = new XYIntervalSeriesCollection();
+        emptyHistDs.addSeries(emptyBins);
+        final XYPlot emptyHistPlot = JFreeChartUtils.createBarPlot(emptyHistDs, new NumberAxis("Runtime"), "Count",
+                                                                   JFreeChartUtils.COLOR_HISTOGRAM);
+        new XltChartTheme(true).apply(JFreeChartUtils.createChart("Hist", emptyHistPlot));
+        final ModernThinBarRenderer thinBar = (ModernThinBarRenderer) emptyHistPlot.getRenderer(0);
+        Assert.assertTrue(thinBar.isDrawBarOutline());
+
+        final Rectangle2D barArea = new Rectangle2D.Double(10.0, 10.0, 200.0, 100.0);
+        emptyHistPlot.getDomainAxis().setRange(0.0, 100.0);
+        emptyHistPlot.getRangeAxis().setRange(0.0, 10.0);
+        final BufferedImage barCanvas = new BufferedImage(220, 120, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D bg2 = barCanvas.createGraphics();
+        try
+        {
+            final var bState = thinBar.initialise(bg2, barArea, emptyHistPlot, emptyHistDs, null);
+            thinBar.drawItem(bg2, bState, barArea, null, emptyHistPlot, emptyHistPlot.getDomainAxis(), emptyHistPlot.getRangeAxis(),
+                             emptyHistDs, 0, 0, null, 0);
+            thinBar.drawItem(bg2, bState, barArea, null, emptyHistPlot, emptyHistPlot.getDomainAxis(), emptyHistPlot.getRangeAxis(),
+                             emptyHistDs, 0, 1, null, 0);
+        }
+        finally
+        {
+            bg2.dispose();
+        }
+        for (int y = 0; y < 120; y++)
+        {
+            for (int x = 0; x < 220; x++)
+            {
+                Assert.assertEquals("Empty (count == 0) histogram bin must not draw outline over baseline",
+                                    0, (barCanvas.getRGB(x, y) >>> 24));
+            }
+        }
+
+        // 5) Error overview strip cumulative right-hand axis displays "Total" label
+        final ValueSet errVs = new ValueSet();
+        errVs.addOrUpdateValue(101_000L, 3);
+        final TimeSeries errTs = JFreeChartUtils.toAccumulatedBarTimeSeries(errVs, 600, 100_000L, 110_000L, "Errors");
+        final XYPlot errPlot = JFreeChartUtils.createBarPlot(new TimeSeriesCollection(errTs),
+                                                             JFreeChartUtils.createTimeAxis(100_000L, 110_000L), "Errors/s",
+                                                             JFreeChartUtils.COLOR_ERROR);
+        JFreeChartUtils.addCumulativeErrorTotalOverlay(errPlot, errVs, 600, 100_000L, 110_000L, true);
+        Assert.assertEquals("Total", errPlot.getRangeAxis(1).getLabel());
+
+        // 6) Oversized chart dimensions exceeding WebP's 16,383 px hard limit scale down proportionally
+        JFreeChartUtils.setModernChartScaleFactor(2.0);
+        final BufferedImage cappedWebp = JFreeChartUtils.renderChart(JFreeChartUtils.createChart("Tall", errPlot), 500, 9_000);
+        Assert.assertEquals(JFreeChartUtils.MAX_WEBP_DIMENSION, cappedWebp.getHeight());
+        Assert.assertTrue(cappedWebp.getWidth() <= JFreeChartUtils.MAX_WEBP_DIMENSION && cappedWebp.getWidth() > 500);
     }
 
     private static void assertBundledRobotoFont(final String label, final Font font, final String expectedFontName)

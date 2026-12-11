@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Properties;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -52,6 +53,7 @@ import com.xceptance.common.util.ProcessExitCodes;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.common.xml.DomUtils;
 import com.xceptance.xlt.common.XltConstants;
+import com.xceptance.xlt.engine.XltExecutionContext;
 import com.xceptance.xlt.report.ReportTransformer;
 import com.xceptance.xlt.report.modern.ModernComparisonReportGenerator;
 import com.xceptance.xlt.report.util.ElementSpecification;
@@ -64,6 +66,8 @@ import com.xceptance.xlt.report.util.TaskManager;
 public class DiffReportGeneratorMain
 {
     private static final Logger log = LoggerFactory.getLogger(DiffReportGeneratorMain.class);
+
+    private static final String OPTION_PROPERTY_DEFINITION = "D";
 
     public static void main(final String[] args)
     {
@@ -80,9 +84,18 @@ public class DiffReportGeneratorMain
 
         try
         {
-            final DiffReportGeneratorConfiguration config = new DiffReportGeneratorConfiguration();
-
             final CommandLine commandLine = new DefaultParser().parse(options, args);
+
+            final Properties commandLineProperties = commandLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
+            for (final String propName : commandLineProperties.stringPropertyNames())
+            {
+                System.setProperty(propName, commandLineProperties.getProperty(propName));
+            }
+
+            final DiffReportGeneratorConfiguration config = new DiffReportGeneratorConfiguration(
+                XltExecutionContext.getCurrent().getXltHomeDir(),
+                XltExecutionContext.getCurrent().getXltConfigDir(),
+                commandLineProperties);
 
             // get the command-line options
             final String outputDirName = commandLine.getOptionValue(XltConstants.COMMANDLINE_OPTION_OUTPUT_DIR);
@@ -188,6 +201,9 @@ public class DiffReportGeneratorMain
                                                          styleSheetFileNames.get(i));
                     styleSheetFiles.add(styleSheetFile);
                 }
+
+                // remove any stale modern comparison artifacts if this directory previously held a modern report
+                ModernComparisonReportGenerator.cleanStaleModernArtifacts(outputDir, outputFileNames);
 
                 // transform the report
                 final ReportTransformer reportTransformer = new ReportTransformer(outputFiles, styleSheetFiles, parameters);
@@ -343,6 +359,12 @@ public class DiffReportGeneratorMain
         linkToReports.setArgName("yes|no");
         options.addOption(linkToReports);
 
+        final Option propertyDefinition = new Option(OPTION_PROPERTY_DEFINITION, true, "override a property from file");
+        propertyDefinition.setValueSeparator('=');
+        propertyDefinition.setArgName("property=value");
+        propertyDefinition.setArgs(2);
+        options.addOption(propertyDefinition);
+
         return options;
     }
 
@@ -456,7 +478,9 @@ public class DiffReportGeneratorMain
             {
                 diffElement = createChangeElement(oldElement, newElement, document);
             }
-            else if (!isOldElementLeaf && !isNewElementLeaf)
+            else if ((!isOldElementLeaf && !isNewElementLeaf)
+                     || (isOldElementLeaf && oldElement.getTextContent().trim().isEmpty())
+                     || (isNewElementLeaf && newElement.getTextContent().trim().isEmpty()))
             {
                 for (final Entry<String, Element> entry : oldChildElements.entrySet())
                 {
@@ -468,7 +492,7 @@ public class DiffReportGeneratorMain
 
                 for (final Element childElement : newChildElements.values())
                 {
-                    diffElement.appendChild(diffElementTree(childElement, null, document));
+                    diffElement.appendChild(diffElementTree(null, childElement, document));
                 }
             }
             else

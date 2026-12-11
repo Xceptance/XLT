@@ -1,6 +1,8 @@
 <?xml version="1.0"?>
 <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
 
+    <xsl:param name="agentChartsEnabled" select="'true'"/>
+
     <xsl:template name="agents">
         <xsl:param name="rootNode"/>
         <xsl:param name="summaryNode"/>
@@ -11,12 +13,14 @@
             <div class="content">
                 <xsl:call-template name="description-agents"/>
 
-                <div class="charts overview">
-                    <xsl:call-template name="agent-chart">
-                        <xsl:with-param name="directory" select="'All Agents'" />
-                        <xsl:with-param name="isSummary" select="'true'" />
-                    </xsl:call-template>
-		</div>
+                <xsl:if test="string($agentChartsEnabled) = 'true'">
+                    <div class="charts overview">
+                        <xsl:call-template name="agent-chart">
+                            <xsl:with-param name="directory" select="'All Agents'" />
+                            <xsl:with-param name="isSummary" select="'true'" />
+                        </xsl:call-template>
+                    </div>
+                </xsl:if>
 
                 <div class="data">
                     <table class="c-tab-content table-autosort:0">
@@ -132,12 +136,19 @@
 
                                         <tr>
                                             <td class="value text colgroup1">
-                                                <a>
-                                                    <xsl:attribute name="href">#chart-<xsl:value-of select="$gid"/></xsl:attribute>
-                                                    <xsl:attribute name="data-id">tableEntry-<xsl:value-of
-                                                        select="$gid"/></xsl:attribute>
-                                                    <xsl:value-of select="name"/>
-                                                </a>
+                                                <xsl:choose>
+                                                    <xsl:when test="string($agentChartsEnabled) = 'true'">
+                                                        <a>
+                                                            <xsl:attribute name="href">#chart-<xsl:value-of select="$gid"/></xsl:attribute>
+                                                            <xsl:attribute name="data-id">tableEntry-<xsl:value-of
+                                                                select="$gid"/></xsl:attribute>
+                                                            <xsl:value-of select="name"/>
+                                                        </a>
+                                                    </xsl:when>
+                                                    <xsl:otherwise>
+                                                        <xsl:value-of select="name"/>
+                                                    </xsl:otherwise>
+                                                </xsl:choose>
                                             </td>
                                             <td class="value number">
                                                 <xsl:value-of select="format-number(transactions, '#,##0')"/>
@@ -210,7 +221,7 @@
                     </table>
                 </div>
 
-                <xsl:if test="count($rootNode/agent) &gt; 0">
+                <xsl:if test="string($agentChartsEnabled) = 'true' and count($rootNode/agent) &gt; 0">
                     <h3 class="no-print">
                         Individual Agents
                     </h3>

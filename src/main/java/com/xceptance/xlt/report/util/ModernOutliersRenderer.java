@@ -128,11 +128,12 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
         final RectangleEdge rangeEdge = plot.getRangeAxisEdge();
         final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
 
-        final double cx = domainAxis.valueToJava2D(x, dataArea, domainEdge);
-        if (!Double.isFinite(cx) || cx < dataArea.getMinX() || cx > dataArea.getMaxX())
+        final double rawCx = domainAxis.valueToJava2D(x, dataArea, domainEdge);
+        if (!Double.isFinite(rawCx) || rawCx < dataArea.getMinX() - 2.0 || rawCx > dataArea.getMaxX() + 2.0)
         {
             return;
         }
+        final double cx = Math.clamp(rawCx, dataArea.getMinX(), dataArea.getMaxX());
 
         final double dotSize = runtimeMode ? 2.25 : 2.0;
         final double half = dotSize / 2.0;
@@ -219,11 +220,6 @@ final class ModernOutliersRenderer extends AbstractXYItemRenderer
         {
             return null;
         }
-        final Range range = DatasetUtils.findRangeBounds(dataset, true);
-        if (range != null && getPlot() != null && getPlot().getRangeAxis() instanceof LogarithmicAxis && range.getLowerBound() <= 0.0)
-        {
-            return new Range(MIN_LOG_VALUE, Math.max(MIN_LOG_VALUE, range.getUpperBound()));
-        }
-        return range;
+        return JFreeChartUtils.clampRangeForLogarithmicAxis(DatasetUtils.findRangeBounds(dataset, true), getPlot(), dataset);
     }
 }

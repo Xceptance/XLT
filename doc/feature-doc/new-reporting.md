@@ -54,7 +54,7 @@ When `com.xceptance.xlt.diffreportgenerator.ui` or `com.xceptance.xlt.trendrepor
 ### Packaging & Regeneration
 To avoid `file:///` CORS blocks and avoid monolithic script parsing, comparison data is emitted into split per-page bundles: `js/report-meta.js` (`window.XLT_META`), `js/overview-data.js`, `js/transactions-data.js`, `js/actions-data.js`, `js/requests-data.js`, `js/custom-timers-data.js`, `js/custom-values-data.js`, `js/page-load-timings-data.js`, `js/web-vitals-data.js`, `js/errors-data.js`, `js/events-data.js`, `js/network-data.js`, and `js/config-data.js`.
 
-Both `bin/create_diff_report.sh` (`.cmd`) and `bin/create_trend_report.sh` (`.cmd`) keep full CLI compatibility, and `bin/update_report_ui.sh` (`.cmd`) refreshes existing `diffreport.xml`, `trendreport.xml`, or `comparison-snapshot.json` directories in place.
+Both `bin/create_diff_report.sh` (`.cmd`) and `bin/create_trend_report.sh` (`.cmd`) keep full CLI compatibility (including `-Dkey=value` property overrides), and `bin/update_report_ui.sh` (`.cmd`) refreshes existing `diffreport.xml`, `trendreport.xml`, or `comparison-runs.json.gz` directories in place.
 
 ---
 
@@ -76,7 +76,7 @@ The 7 workbench pages (`transactions.html`, `actions.html`, `requests.html`, `pa
 
 1. **Top Sticky Chart Workbench (`#workbench-section` inside `.workbench-scope`)**:
    - Stays pinned while inspecting table rows inside `.workbench-scope`, then unsticks when scrolling into the chart stream below.
-   - Multi-tab chart switching (`Overview`, `Moving Averages`, `Count/s`, `Dynamic Overview (Zoom)` powered by ECharts 6 + `charts/*/*.json`, plus `Summary`/`Resource Usage` tabs on `agents.html`).
+   - Multi-tab chart switching (`Overview`, `Moving Averages`, `Count/s`, `Dynamic Overview` powered by ECharts 6 reading `charts/*/*.json` over HTTP or `charts/*/*.js` callback wrappers over `file:///`, plus `Summary`/`Resource Usage` tabs on `agents.html`).
    - Headline KPI strip, URL-synced state (`?item=...&tab=...&tview=...&q=...&sort=...&view=...`), and high-resolution chart lightbox.
 2. **High-Density Directory Table (`#directory-section`)**:
    - Dedicated `Method` (on `requests.html`) and `Labels` (hidden when unused) columns keep timer names aligned cleanly.
@@ -133,7 +133,7 @@ The 7 workbench pages (`transactions.html`, `actions.html`, `requests.html`, `pa
 - **2×2 Telemetry Charts (`#sec-charts`)**: Concurrent Users (annotated with measured peak **`Max: <N> Users`** from `<general><maxConcurrentUsers>`), Requests per Second, Request Runtime, and Transaction Errors (`TransactionErrors.webp` with cumulative `Total Errors` overlay matching timer charts).
 - **3-Column Hotspot Triage (`#sec-hotspots`)**: Top Transactions, Root Cause Diagnostics, and Agents summary.
 - **Unified Scenario Load Profile Table (`#load-profile-table` & `configuration.html#profile-config-table`)**:
-  - Rendered on both `index.html` and `configuration.html` by shared helper [`UI.renderLoadProfileTable`](../../config/testreport-modern/js/report-utils.js#L552) with 10 consistent columns: `#`, `Name`, `Users`, `User Share`, `Iterations`, `Arrival Rate (1/h)`, `Arrival Share`, `Ramp-Up`, `Measurement`, and `Think Time`, with proportional share bars and filter DSL (`Space` = AND, `|` = OR, `-term` = exclude, `Esc` to clear).
+  - Rendered on both `index.html` and `configuration.html` by shared helper [`UI.renderLoadProfileTable`](../../config/testreport-modern/js/report-utils.js) with 10 core columns (`#`, `Name`, `Users`, `User Share`, `Iterations`, `Arrival Rate (1/h)`, `Arrival Share`, `Ramp-Up`, `Measurement`, and `Think Time`) plus dynamic `Initial Delay`, `Warm-Up`, and `Shutdown` columns when configured, proportional share bars, and filter DSL (`Space` = AND, `|` = OR, `-term` = exclude, `Esc` to clear).
 - **Cross-Tier Performance Summary Matrix (`#perf-summary-table`)**: Throughput, Errors/Events, Runtime Stats, and dynamic percentile columns across all tiers.
 
 ### B. Error Forensics & Configurable Stack-Trace Highlighting (`errors.html` / `errors-page.js`)
@@ -154,7 +154,7 @@ The 7 workbench pages (`transactions.html`, `actions.html`, `requests.html`, `pa
 
 ### E. Modern Chart Engine (`JFreeChartUtils` + `ModernDotsRenderer`)
 When generating charts in `modern` UI mode, XLT renders higher-clarity WebP charts with bundled Roboto fonts:
-- **900×400 default dimensions** (`charts.width = 900`, `charts.height = 400`) rendered at **2.0× HiDPI** (`charts.scaleFactor = 2.0`, generating crisp `1800×800` images) and WebP compression `0.5` (`charts.compressionFactor = 0.5`).
+- **900×400 default dimensions in modern mode** (`charts.width = 900`, `charts.modern.height = 400`; classic keeps `charts.height = 300`) rendered at **2.0× HiDPI** (`charts.scaleFactor = 2.0`, generating crisp `1800×800` images) and WebP compression `0.5` (`charts.modern.compressionFactor = 0.5`; classic keeps `charts.compressionFactor = 0.0`).
 - **Moving Multi-Percentile Curves**: Renders `P95` and `P99` curves by default (`charts.runtimePercentile = 95, 99`), with the highest configured percentile anchoring auto-split scaling.
 - **Crowding-Adaptive Scatter Dots vs. 2D Density**: Supports `charts.valueDisplay = dots` (default, crisp antialiased scatter dots with adaptive alpha/outline contrast for outliers via [`ModernDotsRenderer`](../../src/main/java/com/xceptance/xlt/report/util/ModernDotsRenderer.java)) or `density` (2D quantile heatmap / P25–P75 IQR band + highlighted outlier dots).
 - **Automatic Linear/Log Outlier Split Axis**: [`charts.autoSplitOutliers`](../../config/reportgenerator.properties#L174) (`true` / ratio `2.5` by default) keeps the core runtime distribution linear while compressing extreme outliers into an upper logarithmic lane separated by a soft paper tear when the max-to-percentile ratio exceeds the threshold (ignored in classic mode, logarithmic scale, or when capping is active).
@@ -171,9 +171,9 @@ Classic XSLT templates in [`config/testreport/`](../../config/testreport), [`con
 - **Single-Run Modern Templates — [`config/testreport-modern/`](../../config/testreport-modern)**:
   - **16 HTML pages**: `index.html`, `transactions.html`, `actions.html`, `requests.html`, `slowest-requests.html`, `custom-timers.html`, `custom-values.html`, `page-load-timings.html`, `web-vitals.html`, `agents.html`, `errors.html`, `events.html`, `network.html`, `external.html`, `configuration.html`, `scorecard.html`.
   - **Assets**: `css/style.css`, `fonts/` (9 `.woff2` Roboto / Roboto Condensed / Roboto Mono subsets), `images/` (light/dark SVG logos, favicon SVG/PNG, caret icons).
-  - **Client scripts (`js/`)**: `theme.js`, `report-utils.js`, `nav.js`, `workbench.js`, `chart-lightbox.js`, `dynamic-chart.js`, `table-copy-markdown.js`, `echarts-6.0.0.min.js`, and dedicated page controllers (`overview-page.js`, `errors-page.js`, `events-page.js`, `slowest-requests-page.js`, `network-page.js`, `config-page.js`, `external-page.js`, `scorecard-page.js`, `web-vitals-page.js`).
+  - **Client scripts (`js/`)**: `theme.js`, `page-loader.js`, `report-utils.js`, `nav.js`, `workbench.js`, `chart-lightbox.js`, `dynamic-chart.js`, `table-copy-markdown.js`, `echarts-6.0.0.min.js`, and dedicated page controllers (`overview-page.js`, `errors-page.js`, `events-page.js`, `slowest-requests-page.js`, `network-page.js`, `config-page.js`, `external-page.js`, `scorecard-page.js`, `web-vitals-page.js`).
 - **Comparison & Trend Modern Templates — [`config/comparison-modern/`](../../config/comparison-modern)**:
-  - **12 HTML pages**: `index.html`, `transactions.html`, `actions.html`, `requests.html`, `network.html`, `errors.html`, `events.html`, `configuration.html`, `custom-timers.html`, `custom-values.html`, `page-load-timings.html`, `web-vitals.html` (plus shared `css/`, `fonts/`, `images/`, `js/theme.js`, `js/report-utils.js`, `js/table-copy-markdown.js`, `js/echarts-6.0.0.min.js`, and comparison scripts `comparison-nav.js`, `comparison-overview.js`, `comparison-pages.js`, `comparison-workbench.js`).
+  - **12 HTML pages**: `index.html`, `transactions.html`, `actions.html`, `requests.html`, `network.html`, `errors.html`, `events.html`, `configuration.html`, `custom-timers.html`, `custom-values.html`, `page-load-timings.html`, `web-vitals.html`, together with `css/comparison.css` and comparison controllers (`comparison-nav.js`, `comparison-overview.js`, `comparison-pages.js`, `comparison-workbench.js`). Shared `css/style.css`, `fonts/`, `images/`, and `js/{theme.js, page-loader.js, report-utils.js, table-copy-markdown.js, echarts-6.0.0.min.js}` are copied automatically from `config/testreport-modern/` into the generated comparison directory.
 
 ---
 
@@ -195,8 +195,8 @@ Classic XSLT templates in [`config/testreport/`](../../config/testreport), [`con
 ### B. Standalone UI Regeneration (`bin/update_report_ui.sh` / `.cmd`)
 [`UpdateReportUiMain`](../../src/main/java/com/xceptance/xlt/report/UpdateReportUiMain.java) updates templates and regenerates all `js/*.js` bundles in ~1 second from an existing report directory without re-reading raw `timers.csv` logs:
 
-- Detects `testreport.xml` (single-run), `diffreport.xml`, `trendreport.xml`, or `comparison-snapshot.json`.
-- Supports `-linkToReports yes|no` (overriding `linkToReports` in `diffreportgenerator.properties` / `trendreportgenerator.properties`).
+- Detects `testreport.xml` (single-run), `diffreport.xml`, `trendreport.xml`, or `comparison-runs.json.gz` (and generates any missing `charts/*/*.js` wrappers for offline `file:///` dynamic charts).
+- Supports `-linkToReports yes|no` and `-Dproperty=value` overrides.
 
 ---
 
@@ -213,7 +213,7 @@ All data is written to `js/report-meta.js` (`window.XLT_META`) plus per-page scr
 | `js/requests-data.js` | `window.XLT_REQUESTS` | `requests.html` (`workbench.js`) | `<requests>`, `<summary>/requests`, `charts/requests/*.json` |
 | `js/slowest-requests-data.js` | `window.XLT_SLOWEST_REQUESTS` | `slowest-requests.html` (`slowest-requests-page.js`) | `<slowestRequests>`, baseline lookup from `<requests>` |
 | `js/custom-timers-data.js` | `window.XLT_CUSTOM_TIMERS` | `custom-timers.html` (`workbench.js`) | `<customTimers>`, `<summary>/customTimers`, `charts/custom/*.json` |
-| `js/custom-values-data.js` | `window.XLT_CUSTOM_VALUES` | `custom-values.html` (`workbench.js`) | `<customValues>`, `<customLogs>`, `charts/customvalues/*.json` |
+| `js/custom-values-data.js` | `window.XLT_CUSTOM_VALUES` | `custom-values.html` (`workbench.js`) | `<customValues>`, `<customLogs>` |
 | `js/page-load-timings-data.js` | `window.XLT_PAGE_LOAD_TIMINGS` | `page-load-timings.html` (`workbench.js`) | `<pageLoadTimings>`, `<summary>/pageLoadTimings`, `charts/pageLoadTimings/*.json` |
 | `js/web-vitals-data.js` | `window.XLT_WEB_VITALS` | `web-vitals.html` (`web-vitals-page.js`) | `<webVitalsList>` |
 | `js/agents-data.js` | `window.XLT_AGENTS` | `agents.html` (`workbench.js`) | `<agents>`, `charts/agents/*.webp` |
@@ -249,9 +249,10 @@ window.XLT_META = {
   durationMs: 3602000,
   durationDisplay: "01:00:02",
   chartsGenerated: true,
+  agentChartsGenerated: true,
   aiDataGenerated: true,
   pdfReportGenerated: false,
-  linkToResultBrowser: true,
+  linkToResultBrowser: false,
   counts: {
     transactions: 29,
     actions: 160,
@@ -305,6 +306,15 @@ window.XLT_META = {
         "com.xceptance.xlt.engine"
       ]
     }
+  },
+  reportGeneratorConfig: {
+    timeZoneLabel: "UTC",
+    timeZoneOffset: 0,
+    slowestRequestsTotal: 500,
+    slowestRequestsPerBucket: 20,
+    slowestRequestsMinRuntime: 3000,
+    slowestRequestsMaxRuntime: 600000,
+    dynamicChartsEnabled: true
   }
 };
 ```
@@ -334,16 +344,20 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 | Property Key (`com.xceptance.xlt.reportgenerator.*`) | Default | Valid Values / Format | Description |
 | :--- | :--- | :--- | :--- |
 | `ui` | `modern` | `modern` \| `classic` | Selects dynamic JS/HTML modern UI (`config/testreport-modern/`) or legacy XSLT 1.0 HTML UI (`config/testreport/`). Also configurable via `-Dcom.xceptance.xlt.reportgenerator.ui=classic`. |
-| `linkToResultBrowsers` | `true` in `config/reportgenerator.properties` (`false` in Java if unset) | `true` \| `false` | Controls whether error entries link to Result Browser dumps (`results/<dir>/`). |
+| `linkToResultBrowsers` | `false` | `true` \| `false` | Controls whether error entries link to Result Browser dumps (`results/<dir>/`). |
+| `pdf.enabled` | `false` | `true` \| `false` | Generates `load-report.pdf` alongside the HTML report (also enabled via `-pdf` CLI option) and exposes `PDF Report ↗` under `More ▾`. |
+| `dynamicCharts.enabled` | `true` | `true` \| `false` | Enables interactive ECharts `Dynamic Overview` tabs and emits `charts/*/*.json` + `charts/*/*.js` time-series files. |
 | `runtimePercentiles` | `50, 95, 99` *(updated from `50, 95, 99, 99.9`)* | Comma-separated doubles in `(0, 100]` | Quantiles computed into `testreport.xml` and rendered as dynamic percentile columns (empty disables percentiles). |
 | `errors.stackTraces.highlight.include` | *(empty — all frames are candidates)* | Comma-, semicolon-, or whitespace-separated Java package/class prefixes (optional trailing `*`) | **Step 1 filter** for stack trace highlighting on `errors.html`. When non-empty, only matching frames are candidates before exclusions apply. |
 | `errors.stackTraces.highlight.exclude` | `org.junit, java, javax, jdk, sun, com.sun, org.htmlunit, com.xceptance.xlt.api.actions.Abstract*, com.xceptance.xlt.engine` | Comma-, semicolon-, or whitespace-separated Java package/class prefixes (optional trailing `*`) | **Step 2 filter** subtracted from Step 1. Trailing `*` matches stem prefix; trailing `.` matches package prefix; plain names match `.`, `$`, or exact boundary. Leave empty (`=`) to exclude nothing. |
-| `charts.width` / `charts.height` | `900` / `400` *(height updated from `300`)* | Positive integers (px) | Logical pixel dimensions of generated telemetry charts. |
-| `charts.scaleFactor` | `2.0` *(ignored in classic mode)* | Double `>= 1.0` | HiDPI pixel multiplier for WebP charts in `modern` UI mode (classic always renders at `1.0x`). Set `1` to disable HiDPI scaling. |
+| `charts.width` / `charts.height` | `900` / `300` | Positive integers (px) | Logical pixel dimensions of generated telemetry charts in `classic` mode (`width` is shared with `modern` mode). |
+| `charts.modern.height` | `400` *(ignored in classic mode)* | Positive integer (px) | Logical pixel height of generated telemetry charts when `ui = modern`. |
+| `charts.scaleFactor` | `2.0` *(ignored in classic mode)* | Double `>= 1.0` | HiDPI pixel multiplier for WebP charts in `modern` UI mode (classic always renders at `1.0x`; output dimensions capped at WebP's `16,383 px` limit). Set `1` to disable HiDPI scaling. |
 | `charts.runtimePercentile` | `95, 99` *(ignored in classic mode)* | Comma-/whitespace-separated percentiles in `(0, 100)`, optional `p`/`P` prefix, or `0`/`off`/`none`/`false` | Moving percentile curve(s) drawn on runtime charts; highest configured percentile anchors automatic outlier axis splitting. |
 | `charts.valueDisplay` | `dots` *(ignored in classic mode)* | `dots` \| `density` | `dots` renders crowding-adaptive antialiased scatter dots; `density` renders a 2D quantile density heatmap / P25–P75 band with highlighted outlier dots. |
 | `charts.autoSplitOutliers` | `true` (ratio `2.5`) *(ignored in classic mode)* | `true`/`on`/`auto`/`yes`, `false`/`off`/`none`/`no`/`0`, or double `> 1.0` | Splits linear runtime y-axes with a lower linear core + log-compressed upper outlier lane when max exceeds `ratio × upperPercentile`. Ignored on log scale or active chart capping. |
-| `charts.compressionFactor` | `0.5` *(updated from `0.0`)* | Double in `[0, 1]` | WebP compression quality/size trade-off factor. |
+| `charts.compressionFactor` | `0.0` | Double in `[0, 1]` | WebP compression quality/size trade-off factor in `classic` UI mode. |
+| `charts.modern.compressionFactor` | `0.5` *(ignored in classic mode)* | Double in `[0, 1]` | WebP compression quality/size trade-off factor when `ui = modern`. |
 
 ### B. Diff & Trend Report Generators ([`config/diffreportgenerator.properties`](../../config/diffreportgenerator.properties), [`config/trendreportgenerator.properties`](../../config/trendreportgenerator.properties))
 
@@ -356,8 +370,8 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 
 ### C. CLI Commands & Overrides
 - **Single-Run Report**: `bin/create_report.sh <options> <resultsDir>` (override any property via `-Dcom.xceptance.xlt.reportgenerator.<key>=<value>`, e.g. `-Dcom.xceptance.xlt.reportgenerator.ui=classic`).
-- **Diff & Trend Reports**: `bin/create_diff_report.sh [-linkToReports yes|no] <run1> <run2>` and `bin/create_trend_report.sh [-linkToReports yes|no] <run1> <run2> <run3> ...`.
-- **Fast Modern UI Updater**: `bin/update_report_ui.sh [-linkToReports yes|no] <reportDir>` (and `.cmd` on Windows) refreshes templates and regenerates all `js/*.js` bundles from existing XML/JSON artifacts in place.
+- **Diff & Trend Reports**: `bin/create_diff_report.sh [-Dkey=value] [-linkToReports yes|no] <run1> <run2>` and `bin/create_trend_report.sh [-Dkey=value] [-linkToReports yes|no] <run1> <run2> <run3> ...`.
+- **Fast Modern UI Updater**: `bin/update_report_ui.sh [-Dkey=value] [-linkToReports yes|no] <reportDir>` (and `.cmd` on Windows) refreshes templates and regenerates all `js/*.js` bundles from existing XML/JSON artifacts in place.
 
 ---
 
@@ -367,7 +381,7 @@ To test single-run, comparison (diff), and trend reporting across both **Modern*
 
 - **Deterministic Generator**: [`ReportRegressionDatasetGenerator`](../../src/test/java/com/xceptance/xlt/report/regression/ReportRegressionDatasetGenerator.java) — serializes real XLT data records (`T`, `A`, `R`, `C`, `V`, `P`, `W`, `E`, `J`) via `CsvUtils.encode(record.toList())` along with Result Browser HTML error dumps, custom data logs, external CSVs, and configuration files.
 - **Static Config Templates**: [`src/test/resources/report-regression/`](../../src/test/resources/report-regression) — `scorecard-config.json`, `externaldataconfig.xml`, `jvmargs.cfg`, and `README.md` (~24 KB total in git).
-- **Automated Regression Suite**: [`ReportRegressionTest`](../../src/test/java/com/xceptance/xlt/report/regression/ReportRegressionTest.java) — 12 end-to-end JUnit tests exercising both Modern and Classic pipelines.
+- **Automated Regression Suite**: [`ReportRegressionTest`](../../src/test/java/com/xceptance/xlt/report/regression/ReportRegressionTest.java) — 15 end-to-end JUnit tests exercising both Modern and Classic pipelines.
 
 ### A. Canonical 3-Run Dataset (`ACME Demo Store`)
 
@@ -426,9 +440,9 @@ bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic \
   -o reports/reg-run-2-classic results/regression/run-2-improved
 bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic -pdf \
   -o reports/reg-run-3-classic results/regression/run-3-regression
-JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.diffreportgenerator.ui=classic" \
-  bin/create_diff_report.sh -o reports/reg-diff-classic reports/reg-run-1-classic reports/reg-run-3-classic
-JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.trendreportgenerator.ui=classic" \
-  bin/create_trend_report.sh -o reports/reg-trend-classic \
+bin/create_diff_report.sh -Dcom.xceptance.xlt.diffreportgenerator.ui=classic \
+  -o reports/reg-diff-classic reports/reg-run-1-classic reports/reg-run-3-classic
+bin/create_trend_report.sh -Dcom.xceptance.xlt.trendreportgenerator.ui=classic \
+  -o reports/reg-trend-classic \
   reports/reg-run-1-classic reports/reg-run-2-classic reports/reg-run-3-classic
 ```

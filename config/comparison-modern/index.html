@@ -53,7 +53,7 @@
       <div class="report-context-title">
         <span class="context-project" id="meta-project-badge" hidden></span>
         <span class="context-sep" id="meta-project-sep" aria-hidden="true" hidden>—</span>
-        <h1 class="context-heading" id="meta-kind-heading">Performance Comparison Report</h1>
+        <h1 class="context-heading" id="meta-kind-heading" data-overview-heading>Performance Comparison Report</h1>
         <span class="context-test-name" id="meta-runs-badge" hidden></span>
       </div>
       <div class="cmp-selector-bar" id="cmp-selector-bar" hidden></div>
@@ -70,9 +70,9 @@
           <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-cmp-timeline" popovertarget="tip-cmp-timeline" popovertargetaction="show" aria-label="About Multi-Run Progression Timeline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-cmp-timeline" class="info-tip-popover" popover="hint">Click a run to set <strong>Target (B)</strong>, or <kbd>Shift</kbd>+Click to set <strong>Baseline (A)</strong>.</div></span>
         </div>
         <div class="wb-tabs" id="cmp-trend-tier-tabs" role="tablist" aria-label="Trend trajectory section">
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" data-tier="transactions">Transactions</button>
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-tier="actions">Actions</button>
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-tier="requests">Requests</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" tabindex="0" data-tier="transactions">Transactions</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-tier="actions">Actions</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-tier="requests">Requests</button>
         </div>
       </div>
       <div class="card-body">
@@ -92,9 +92,9 @@
             <span>Latency Distribution (A vs B)</span>
           </div>
           <div class="wb-tabs" id="cmp-profile-tier-tabs" role="tablist" aria-label="Latency profile section">
-            <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" data-tier="transactions">Transactions</button>
-            <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-tier="actions">Actions</button>
-            <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-tier="requests">Requests</button>
+            <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" tabindex="0" data-tier="transactions">Transactions</button>
+            <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-tier="actions">Actions</button>
+            <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-tier="requests">Requests</button>
           </div>
         </div>
         <div class="card-body">
@@ -121,10 +121,10 @@
           <span>Notable Shifts Between Baseline (A) and Target (B)</span>
         </div>
         <div class="wb-tabs" id="cmp-movers-scope-tabs" role="tablist" aria-label="Movers scope">
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" data-scope="all">All</button>
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-scope="transactions">Transactions</button>
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-scope="actions">Actions</button>
-          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-scope="requests">Requests</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" tabindex="0" data-scope="all">All</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-scope="transactions">Transactions</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-scope="actions">Actions</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-scope="requests">Requests</button>
         </div>
       </div>
       <div class="card-body">

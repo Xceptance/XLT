@@ -18,6 +18,7 @@ package com.xceptance.xlt.api.report;
 import java.util.List;
 
 import com.xceptance.xlt.api.engine.Data;
+import com.xceptance.xlt.api.engine.TimerData;
 import com.xceptance.xlt.api.util.SimpleArrayList;
 
 public class PostProcessedDataContainer
@@ -55,9 +56,10 @@ public class PostProcessedDataContainer
 
         // maintain statistics
         final long time = d.getTime();
+        final long endTime = (d instanceof TimerData timerData) ? Math.max(time, timerData.getEndTime()) : time;
 
         minimumTime = Math.min(minimumTime, time);
-        maximumTime = Math.max(maximumTime, time);
+        maximumTime = Math.max(maximumTime, endTime);
     }
 
     /**

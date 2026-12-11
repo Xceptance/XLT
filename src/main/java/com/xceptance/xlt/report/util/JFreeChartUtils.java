@@ -29,7 +29,6 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -449,15 +448,51 @@ public final class JFreeChartUtils
     private static volatile double modernChartScaleFactor = DEFAULT_MODERN_CHART_SCALE_FACTOR;
 
     /**
+     * Default WebP compression factor (0 = fastest compression, 1 = highest compression).
+     */
+    public static final float DEFAULT_WEBP_COMPRESSION_FACTOR = 0.5f;
+
+    /**
      * The compression factor, to use when creating WebP images, where 0 is fastest compression and 1 is highest
      * compression (default: 0.5).
      */
-    private static float webpCompressionFactor = 0.5f;
+    private static volatile float webpCompressionFactor = DEFAULT_WEBP_COMPRESSION_FACTOR;
+
+    /**
+     * Hard maximum pixel dimension (width or height) supported by the WebP format specification.
+     */
+    static final int MAX_WEBP_DIMENSION = 16_383;
 
     /**
      * The replacement value for negative/0 values when making a series fit for logarithmic axes.
      */
-    private static final double MIN_VALUE_FOR_LOGARITHMIC_AXES = 0.00000001;
+    static final double MIN_VALUE_FOR_LOGARITHMIC_AXES = 0.00000001;
+
+    static boolean isLogarithmicRangeAxis(final XYPlot plot, final XYDataset dataset)
+    {
+        if (plot == null)
+        {
+            return false;
+        }
+        if (dataset != null)
+        {
+            final int idx = plot.indexOf(dataset);
+            if (idx >= 0)
+            {
+                return plot.getRangeAxisForDataset(idx) instanceof LogarithmicAxis;
+            }
+        }
+        return plot.getRangeAxis() instanceof LogarithmicAxis;
+    }
+
+    static Range clampRangeForLogarithmicAxis(final Range range, final XYPlot plot, final XYDataset dataset)
+    {
+        if (range != null && range.getLowerBound() <= 0.0 && isLogarithmicRangeAxis(plot, dataset))
+        {
+            return new Range(MIN_VALUE_FOR_LOGARITHMIC_AXES, Math.max(MIN_VALUE_FOR_LOGARITHMIC_AXES, range.getUpperBound()));
+        }
+        return range;
+    }
 
     /**
      * Creates a new line plot and adds it to the given chart.
@@ -1100,16 +1135,6 @@ public final class JFreeChartUtils
                                         final String rangeAxisTitle, final boolean showDots, final boolean isRuntimePlot,
                                         final ChartScale chartScale, final int cappingValue)
     {
-        // adjust time series if necessary
-        if (chartScale == ChartScale.LOGARITHMIC)
-        {
-            adjustSeriesForLogarithmicAxes(series);
-            if (movingAverageSeries != null)
-            {
-                adjustSeriesForLogarithmicAxes(movingAverageSeries);
-            }
-        }
-
         final boolean densityMode = modernChartStyle && showDots && modernChartValueDisplay == ChartValueDisplay.DENSITY;
         final MovingAverageConfiguration effectiveMaConfig = (modernChartStyle && showDots)
                                                                                             ? ((movingAverageConfig != null)
@@ -1133,6 +1158,12 @@ public final class JFreeChartUtils
                                                                                                                            rangeAxisTitle)
                                                                                                     : null;
 
+        // Build non-mutating adjusted copies for logarithmic axes so shared TimeSeries remain thread-safe across tasks
+        final TimeSeries effectiveSeries = (chartScale == ChartScale.LOGARITHMIC) ? adjustSeriesForLogarithmicAxes(series) : series;
+        final TimeSeries effectiveMovingAverageSeries = (chartScale == ChartScale.LOGARITHMIC && movingAverageSeries != null)
+                                                        ? adjustSeriesForLogarithmicAxes(movingAverageSeries)
+                                                        : movingAverageSeries;
+
         // response time axis & plot
         final XYPlot plot;
         if (splitAxis != null)
@@ -1152,13 +1183,13 @@ public final class JFreeChartUtils
             int nextSlot = 0;
 
             // Moving Average (on top & first in legend when present)
-            if (movingAverageSeries != null)
+            if (effectiveMovingAverageSeries != null)
             {
                 final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
                 movingAverageLineRenderer.setSeriesStroke(0, new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
                 plot.setRenderer(nextSlot, movingAverageLineRenderer);
-                plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
+                plot.setDataset(nextSlot, new TimeSeriesCollection(effectiveMovingAverageSeries));
                 nextSlot++;
             }
 
@@ -1172,11 +1203,9 @@ public final class JFreeChartUtils
                     final int pctCount = pctResult.percentileSeries.length;
                     for (int idx = 0; idx < pctCount; idx++)
                     {
-                        final TimeSeries ps = pctResult.percentileSeries[idx];
-                        if (chartScale == ChartScale.LOGARITHMIC)
-                        {
-                            adjustSeriesForLogarithmicAxes(ps);
-                        }
+                        final TimeSeries ps = (chartScale == ChartScale.LOGARITHMIC)
+                                              ? adjustSeriesForLogarithmicAxes(pctResult.percentileSeries[idx])
+                                              : pctResult.percentileSeries[idx];
                         final Color pctColor = resolveModernPercentileColor(idx, pctCount);
                         final float strokeWidth = (pctCount > 1 && idx == pctCount - 1) ? 0.95f : 1.05f;
                         final XYLineAndShapeRenderer pctRenderer = createLineRenderer(pctColor);
@@ -1187,7 +1216,7 @@ public final class JFreeChartUtils
                         nextSlot++;
                     }
                 }
-                else if (movingAverageSeries != null)
+                else if (effectiveMovingAverageSeries != null)
                 {
                     nextSlot = 2;
                 }
@@ -1197,16 +1226,16 @@ public final class JFreeChartUtils
                 final String outlierLabel = (activePcts.length > 0) ? "Outliers" : "Outliers (>P95)";
                 plot.setRenderer(nextSlot, new ModernOutliersRenderer(true, pctResult.upperThresholds, pctResult.lowerThresholds,
                                                                       outlierLabel));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
                 nextSlot++;
 
                 // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
                 plot.setRenderer(nextSlot, new ModernDensityRenderer(true, pctResult.highVolumeDensity, pctResult.p25, pctResult.p75));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
             }
             else
             {
-                if (movingAverageSeries != null)
+                if (effectiveMovingAverageSeries != null)
                 {
                     nextSlot = 2;
                 }
@@ -1215,13 +1244,13 @@ public final class JFreeChartUtils
 
                 // Needle-free Min/Max boundary dots
                 plot.setRenderer(nextSlot, new ModernOutliersRenderer(false, null, null, "Min/Max"));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
                 nextSlot++;
 
                 // Adaptive core distribution: smooth 2D Density for high-volume series, crisp P25–P75 band otherwise
                 plot.setRenderer(nextSlot,
                                  new ModernDensityRenderer(false, bandResult.highVolumeDensity, bandResult.p25, bandResult.p75));
-                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+                plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
             }
         }
         else if (modernChartStyle && showDots)
@@ -1229,12 +1258,12 @@ public final class JFreeChartUtils
             int nextSlot = 0;
 
             // Moving Average (on top with subtle halo so it stays crisp without overpowering the sample dots)
-            if (movingAverageSeries != null)
+            if (effectiveMovingAverageSeries != null)
             {
                 final XYLineAndShapeRenderer movingAverageLineRenderer = new ModernHaloLineRenderer(MODERN_COLOR_MOVING_AVERAGE, 210, 1.15f,
                                                                                                     MODERN_CURVE_HALO, 2.0f);
                 plot.setRenderer(nextSlot, movingAverageLineRenderer);
-                plot.setDataset(nextSlot, new TimeSeriesCollection(movingAverageSeries));
+                plot.setDataset(nextSlot, new TimeSeriesCollection(effectiveMovingAverageSeries));
                 nextSlot++;
             }
 
@@ -1244,11 +1273,9 @@ public final class JFreeChartUtils
                 final int pctCount = runtimePctResult.percentileSeries.length;
                 for (int idx = 0; idx < pctCount; idx++)
                 {
-                    final TimeSeries ps = runtimePctResult.percentileSeries[idx];
-                    if (chartScale == ChartScale.LOGARITHMIC)
-                    {
-                        adjustSeriesForLogarithmicAxes(ps);
-                    }
+                    final TimeSeries ps = (chartScale == ChartScale.LOGARITHMIC)
+                                          ? adjustSeriesForLogarithmicAxes(runtimePctResult.percentileSeries[idx])
+                                          : runtimePctResult.percentileSeries[idx];
                     final Color pctColor = resolveModernPercentileColor(idx, pctCount);
                     final boolean isTopOfMultiple = pctCount > 1 && idx == pctCount - 1;
                     final int strokeAlpha = isTopOfMultiple ? 168 : 184;
@@ -1263,19 +1290,20 @@ public final class JFreeChartUtils
             }
 
             // Crisp antialiased scatter dots for all recorded bucket values (drawn underneath the summary curves)
-            final String dotsLabel = (series != null && series.getKey() != null) ? series.getKey().toString() : "Values";
+            final String dotsLabel = (effectiveSeries != null && effectiveSeries.getKey() != null) ? effectiveSeries.getKey().toString()
+                                                                                                   : "Values";
             plot.setRenderer(nextSlot, new ModernDotsRenderer(dotsLabel));
-            plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(series));
+            plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
         }
         else
         {
             // moving average line renderer
-            if (movingAverageSeries != null)
+            if (effectiveMovingAverageSeries != null)
             {
                 final XYLineAndShapeRenderer movingAverageLineRenderer = createLineRenderer(COLOR_MOVING_AVERAGE);
 
                 plot.setRenderer(0, movingAverageLineRenderer);
-                plot.setDataset(0, new TimeSeriesCollection(movingAverageSeries));
+                plot.setDataset(0, new TimeSeriesCollection(effectiveMovingAverageSeries));
             }
 
             // dots renderer
@@ -1287,7 +1315,7 @@ public final class JFreeChartUtils
                 dotsRenderer.setDotHeight(2);
 
                 plot.setRenderer(1, dotsRenderer);
-                plot.setDataset(1, new MinMaxTimeSeriesCollection(series));
+                plot.setDataset(1, new MinMaxTimeSeriesCollection(effectiveSeries));
             }
 
             // line renderer (place in primary slot 0 when no moving average exists in modern mode so zero baseline has a renderer)
@@ -1295,9 +1323,9 @@ public final class JFreeChartUtils
             final XYLineAndShapeRenderer lineRenderer = createLineRenderer(lineColor);
             lineRenderer.setSeriesVisibleInLegend(0, !showDots);
 
-            final int lineSlot = (modernChartStyle && movingAverageSeries == null && !showDots) ? 0 : 2;
+            final int lineSlot = (modernChartStyle && effectiveMovingAverageSeries == null && !showDots) ? 0 : 2;
             plot.setRenderer(lineSlot, lineRenderer);
-            plot.setDataset(lineSlot, new MinMaxTimeSeriesCollection(series));
+            plot.setDataset(lineSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
         }
 
         // cap the plot if necessary
@@ -1696,6 +1724,8 @@ public final class JFreeChartUtils
         }
 
         final long[] times = new long[n];
+        final double[] bucketMin = new double[n];
+        final double[] bucketMax = new double[n];
         long totalSamples = 0L;
         int populatedBuckets = 0;
         boolean hasDoubleMinMax = false;
@@ -1703,6 +1733,7 @@ public final class JFreeChartUtils
         {
             final TimeSeriesDataItem item = series.getDataItem(i);
             times[i] = item.getPeriod().getFirstMillisecond();
+            extractBucketBounds(item, i, bucketMin, bucketMax);
             if (includeDensityDetails)
             {
                 final long vc = extractSampleCount(item);
@@ -1733,6 +1764,12 @@ public final class JFreeChartUtils
         }
 
         final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
+        final int[] minDeque = new int[n];
+        final int[] maxDeque = new int[n];
+        int minHead = 0;
+        int minTail = 0;
+        int maxHead = 0;
+        int maxTail = 0;
         long totalCount = 0L;
         int left = 0;
         int right = -1;
@@ -1747,6 +1784,22 @@ public final class JFreeChartUtils
             {
                 right++;
                 totalCount += adjustPercentilePool(series.getDataItem(right), pooledBins, 1);
+                if (java.lang.Double.isFinite(bucketMin[right]))
+                {
+                    while (minTail > minHead && bucketMin[minDeque[minTail - 1]] >= bucketMin[right])
+                    {
+                        minTail--;
+                    }
+                    minDeque[minTail++] = right;
+                }
+                if (java.lang.Double.isFinite(bucketMax[right]))
+                {
+                    while (maxTail > maxHead && bucketMax[maxDeque[maxTail - 1]] <= bucketMax[right])
+                    {
+                        maxTail--;
+                    }
+                    maxDeque[maxTail++] = right;
+                }
             }
 
             while (left < right && times[left] < tLo)
@@ -1754,17 +1807,29 @@ public final class JFreeChartUtils
                 totalCount += adjustPercentilePool(series.getDataItem(left), pooledBins, -1);
                 left++;
             }
+            while (minHead < minTail && minDeque[minHead] < left)
+            {
+                minHead++;
+            }
+            while (maxHead < maxTail && maxDeque[maxHead] < left)
+            {
+                maxHead++;
+            }
+
+            final double winMin = (minHead < minTail) ? bucketMin[minDeque[minHead]] : java.lang.Double.NEGATIVE_INFINITY;
+            final double winMax = (maxHead < maxTail) ? bucketMax[maxDeque[maxHead]] : java.lang.Double.POSITIVE_INFINITY;
 
             final TimeSeriesDataItem item = series.getDataItem(i);
             final double fallback = extractBucketMax(item);
             final double fallbackMid = item.getValue() != null ? item.getValue().doubleValue() : fallback;
-            final double q75 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.75, fallbackMid);
+            final double q75 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.75, fallbackMid, winMin, winMax);
 
             double q95 = java.lang.Double.NaN;
             double highestVal = fallback;
             for (int j = 0; j < pctCount; j++)
             {
-                final double val = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, pcts[j] / 100.0, fallback);
+                final double val = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, pcts[j] / 100.0, fallback, winMin,
+                                                                             winMax);
                 pctSeries[j].add(item.getPeriod(), val);
                 if (j == p95Index)
                 {
@@ -1777,7 +1842,7 @@ public final class JFreeChartUtils
             }
             if (!java.lang.Double.isFinite(q95))
             {
-                q95 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.95, fallback);
+                q95 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.95, fallback, winMin, winMax);
             }
             if (pctCount == 0)
             {
@@ -1786,7 +1851,7 @@ public final class JFreeChartUtils
 
             if (includeDensityDetails)
             {
-                final double q25 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.25, fallbackMid);
+                final double q25 = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalCount, 0.25, fallbackMid, winMin, winMax);
                 p25[i] = q25;
                 p75[i] = Math.max(q25, q75);
                 lowerThresholds[i] = (totalCount <= 1L) ? java.lang.Double.NEGATIVE_INFINITY : q25;
@@ -1800,6 +1865,40 @@ public final class JFreeChartUtils
         }
 
         return new MovingPercentileResult(pctSeries, highestPct, coreP95, upperThresholds, lowerThresholds, p25, p75, highVolumeDensity);
+    }
+
+    private static void extractBucketBounds(final TimeSeriesDataItem item, final int index, final double[] bucketMin,
+                                            final double[] bucketMax)
+    {
+        if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            final IntMinMaxValue mm = intItem.getMinMaxValue();
+            if (mm.getValueCount() > 0)
+            {
+                bucketMin[index] = mm.getMinimumValue();
+                bucketMax[index] = mm.getMaximumValue();
+                return;
+            }
+        }
+        else if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+        {
+            final DoubleMinMaxValue mm = doubleItem.getMinMaxValue();
+            if (mm.getValueCount() > 0)
+            {
+                bucketMin[index] = mm.getMinimumValue();
+                bucketMax[index] = mm.getMaximumValue();
+                return;
+            }
+        }
+        else if (item.getValue() != null)
+        {
+            final double v = item.getValue().doubleValue();
+            bucketMin[index] = v;
+            bucketMax[index] = v;
+            return;
+        }
+        bucketMin[index] = java.lang.Double.POSITIVE_INFINITY;
+        bucketMax[index] = java.lang.Double.NEGATIVE_INFINITY;
     }
 
     private static long extractSampleCount(final TimeSeriesDataItem item)
@@ -1844,7 +1943,7 @@ public final class JFreeChartUtils
                 final TimeSeriesDataItem item = series.getDataItem(k);
                 if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
                 {
-                    final double[] vals = doubleItem.getMinMaxValue().getValues();
+                    final double[] vals = doubleItem.getMinMaxValue().getDisplayValues();
                     if (count + vals.length > scratch.length)
                     {
                         scratch = Arrays.copyOf(scratch, Math.max(scratch.length * 2, count + vals.length));
@@ -2091,8 +2190,11 @@ public final class JFreeChartUtils
      */
     static BufferedImage renderPlaceholderChart(final int width, final int height)
     {
+        final int safeWidth = Math.clamp(width, 1, MAX_WEBP_DIMENSION);
+        final int safeHeight = Math.clamp(height, 1, MAX_WEBP_DIMENSION);
+
         // create the image with the correct dimensions
-        final BufferedImage bufferedImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        final BufferedImage bufferedImage = new BufferedImage(safeWidth, safeHeight, BufferedImage.TYPE_INT_ARGB);
 
         final XltChartTheme theme = getActiveChartTheme();
 
@@ -2102,7 +2204,7 @@ public final class JFreeChartUtils
         {
             graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             graphics.setBackground((Color) theme.getChartBackgroundPaint());
-            graphics.clearRect(0, 0, width, height);
+            graphics.clearRect(0, 0, safeWidth, safeHeight);
 
             // draw some info text using the bundled theme font
             final Font font = theme.getExtraLargeFont().deriveFont(32f);
@@ -2111,7 +2213,8 @@ public final class JFreeChartUtils
             final int stringWidth = fontMetrics.stringWidth(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE);
             final int stringHeight = fontMetrics.getAscent();
             graphics.setPaint(new Color(0xcccccc));
-            graphics.drawString(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE, (width - stringWidth) / 2, height / 2 + stringHeight / 4);
+            graphics.drawString(XltConstants.REPORT_CHART_PLACEHOLDER_MESSAGE, (safeWidth - stringWidth) / 2,
+                                safeHeight / 2 + stringHeight / 4);
         }
         finally
         {
@@ -2190,11 +2293,14 @@ public final class JFreeChartUtils
         // set the visible time range
         if (startTime > 0 && endTime < Long.MAX_VALUE)
         {
-            // add 1% of the time range as right margin, so details drawn at the very edge will become visible
-            final long margin = (endTime - startTime) / 100;
+            final long alignedStart = (startTime / 1000L) * 1000L;
+            final long effectiveEnd = Math.max(alignedStart, endTime);
+            // add 1% of the time range (at least 1 second) as right margin, so details drawn at the very edge
+            // and sub-second / single-timestamp runs always have a valid visible span
+            final long margin = Math.max(1000L, (effectiveEnd - alignedStart) / 100L);
 
-            timeAxis.setMinimumDate(new Date(startTime));
-            timeAxis.setMaximumDate(new Date(endTime + margin));
+            timeAxis.setMinimumDate(new Date(alignedStart));
+            timeAxis.setMaximumDate(new Date(effectiveEnd + margin));
         }
     }
 
@@ -2323,30 +2429,39 @@ public final class JFreeChartUtils
         // first of all apply the active XLT chart theme to the chart
         theme.apply(chart);
 
-        // render and brand chart (HiDPI over logical chart dimensions when modern theme is active)
-        final double scale = modern ? modernChartScaleFactor : 1.0;
-        final int scaledWidth = (scale == 1.0) ? chartWidth : (int) Math.round(chartWidth * scale);
-        final int scaledHeight = (scale == 1.0) ? chartHeight : (int) Math.round(chartHeight * scale);
-        final BufferedImage bufferedImage = (scale == 1.0)
-            ? chart.createBufferedImage(chartWidth, chartHeight)
-            : chart.createBufferedImage(scaledWidth, scaledHeight, chartWidth, chartHeight, null);
+        // render and brand chart (HiDPI over logical chart dimensions when modern theme is active, capped to WebP 16,383 px hard limit)
+        final int logicalWidth = Math.max(1, chartWidth);
+        final int logicalHeight = Math.max(1, chartHeight);
+        final double requestedScale = modern ? modernChartScaleFactor : 1.0;
+        final double maxAllowedScale = Math.min((double) MAX_WEBP_DIMENSION / logicalWidth,
+                                                (double) MAX_WEBP_DIMENSION / logicalHeight);
+        final double effectiveScale = Math.min(requestedScale, maxAllowedScale);
+        final int scaledWidth = (effectiveScale == 1.0)
+                                ? logicalWidth
+                                : Math.clamp((int) Math.round(logicalWidth * effectiveScale), 1, MAX_WEBP_DIMENSION);
+        final int scaledHeight = (effectiveScale == 1.0)
+                                 ? logicalHeight
+                                 : Math.clamp((int) Math.round(logicalHeight * effectiveScale), 1, MAX_WEBP_DIMENSION);
+        final boolean scaledRender = (scaledWidth != logicalWidth || scaledHeight != logicalHeight);
+        final BufferedImage bufferedImage = !scaledRender
+            ? chart.createBufferedImage(logicalWidth, logicalHeight)
+            : chart.createBufferedImage(scaledWidth, scaledHeight, logicalWidth, logicalHeight, null);
         final Graphics2D g2d = bufferedImage.createGraphics();
         try
         {
             g2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            if (scaledRender)
+            {
+                g2d.scale((double) scaledWidth / logicalWidth, (double) scaledHeight / logicalHeight);
+            }
 
             if (modern)
             {
-                if (scale != 1.0)
-                {
-                    g2d.scale((double) scaledWidth / chartWidth, (double) scaledHeight / chartHeight);
-                }
-
                 g2d.setFont(theme.getExtraLargeFont().deriveFont(11f));
                 g2d.setColor(MODERN_BRAND_COLOR);
                 final FontMetrics fontMetrics = g2d.getFontMetrics();
                 final int textWidth = fontMetrics.stringWidth(MODERN_BRAND_TEXT);
-                final int textX = chartWidth - 12 - textWidth;
+                final int textX = logicalWidth - 12 - textWidth;
                 final int textY = 8 + ((18 - fontMetrics.getHeight()) / 2) + fontMetrics.getAscent();
                 g2d.drawString(MODERN_BRAND_TEXT, textX, textY);
 
@@ -2371,7 +2486,7 @@ public final class JFreeChartUtils
                 // insert classic watermark
                 final FontMetrics fontMetrics = g2d.getFontMetrics();
                 final int textWidth = (int) fontMetrics.getStringBounds(WATERMARK_TEXT, g2d).getWidth();
-                final int x = chartWidth - (1 + 8 + textWidth);
+                final int x = logicalWidth - (1 + 8 + textWidth);
                 final int y = 1 + 8 + fontMetrics.getAscent();
                 g2d.drawString(WATERMARK_TEXT, x, y);
             }
@@ -2567,6 +2682,19 @@ public final class JFreeChartUtils
     {
         final double[] active = modernRuntimePercentiles;
         return active.length > 0 ? active[0] : 0.0;
+    }
+
+    /**
+     * Resets all global chart styling and WebP compression settings back to their classic/default initial values.
+     */
+    public static void resetModernDefaults()
+    {
+        modernChartStyle = false;
+        modernChartScaleFactor = DEFAULT_MODERN_CHART_SCALE_FACTOR;
+        modernRuntimePercentiles = DEFAULT_MODERN_RUNTIME_PERCENTILES.clone();
+        modernChartValueDisplay = DEFAULT_MODERN_CHART_VALUE_DISPLAY;
+        modernOutlierSplitRatio = DEFAULT_MODERN_OUTLIER_SPLIT_RATIO;
+        webpCompressionFactor = DEFAULT_WEBP_COMPRESSION_FACTOR;
     }
 
     /**
@@ -3024,6 +3152,7 @@ public final class JFreeChartUtils
         final long[] pooledBins = new long[SampleCountHistogram.BIN_COUNT];
         long totalSamples = 0L;
         int populatedBuckets = 0;
+        double globalMin = java.lang.Double.POSITIVE_INFINITY;
         double globalMax = 0.0;
 
         for (int i = 0; i < n; i++)
@@ -3039,9 +3168,17 @@ public final class JFreeChartUtils
                 totalSamples += vc;
                 populatedBuckets++;
             }
-            if (item instanceof IntMinMaxTimeSeriesDataItem)
+            if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
             {
                 adjustPercentilePool(item, pooledBins, 1);
+                if (intItem.getMinMaxValue().getValueCount() > 0)
+                {
+                    globalMin = Math.min(globalMin, intItem.getMinMaxValue().getMinimumValue());
+                }
+            }
+            else if (item.getValue() != null && java.lang.Double.isFinite(item.getValue().doubleValue()))
+            {
+                globalMin = Math.min(globalMin, item.getValue().doubleValue());
             }
             final double bucketMax = extractBucketMax(item);
             if (java.lang.Double.isFinite(bucketMax) && bucketMax > globalMax)
@@ -3073,7 +3210,8 @@ public final class JFreeChartUtils
         // not inflate the split threshold.
         final double highestPct = (pctResult.highestPercentile > 0.0) ? pctResult.highestPercentile : 99.0;
         final double globalCeiling = SampleCountHistogram.pickQuantileFromPool(pooledBins, totalSamples,
-                                                                               Math.max(0.99, highestPct / 100.0), coreCeiling);
+                                                                               Math.max(0.99, highestPct / 100.0), coreCeiling, globalMin,
+                                                                               globalMax);
         final double highestCurveCeiling = arrayQuantile(pctResult.upperThresholds, 0.75);
         final double rawTailAnchor = Math.max(highestCurveCeiling, globalCeiling);
         final double tailAnchor = Math.min(rawTailAnchor, coreCeiling * 2.2);
@@ -3195,40 +3333,82 @@ public final class JFreeChartUtils
      */
     private static void saveImage(final BufferedImage bufferedImage, final File outputFile)
     {
+        final BufferedImage safeImage = clampImageToWebpLimit(bufferedImage);
+
         // Encode image as webp using default settings and save it as webp file
         final ImageWriter writer = ImageIO.getImageWritersByMIMEType("image/webp").next();
-
-        // Set parameters for lossless webp files
-        final WebPWriteParam writeParam = new WebPWriteParam(writer.getLocale());
-
-        // Notify encoder to consider WebPWriteParams
-        writeParam.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-
-        // Set lossless compression
-        writeParam.setCompressionType(writeParam.getCompressionTypes()[WebPWriteParam.LOSSLESS_COMPRESSION]);
-
-        // Set quality of images
-        writeParam.setCompressionQuality(webpCompressionFactor);
-
         try
         {
-            // create parent directories if they don't exist
-            Files.createDirectories(Paths.get(outputFile.getParent()));
+            // Set parameters for lossless webp files
+            final WebPWriteParam writeParam = new WebPWriteParam(writer.getLocale());
 
-            // save the image
+            // Notify encoder to consider WebPWriteParams
+            writeParam.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+
+            // Set lossless compression
+            writeParam.setCompressionType(writeParam.getCompressionTypes()[WebPWriteParam.LOSSLESS_COMPRESSION]);
+
+            // Set quality of images
+            writeParam.setCompressionQuality(webpCompressionFactor);
+
+            // create parent directories if they don't exist
+            final File parentDir = outputFile.getParentFile();
+            if (parentDir != null)
+            {
+                Files.createDirectories(parentDir.toPath());
+            }
+
+            // save the image and delete any partial/0-byte file on failure
+            boolean success = false;
             try (final FileImageOutputStream fios = new FileImageOutputStream(outputFile))
             {
                 writer.setOutput(fios);
-                writer.write(null, new IIOImage(bufferedImage, null, null), writeParam);
+                writer.write(null, new IIOImage(safeImage, null, null), writeParam);
+                success = true;
+            }
+            finally
+            {
+                if (!success)
+                {
+                    Files.deleteIfExists(outputFile.toPath());
+                }
             }
         }
         catch (final IOException e)
         {
             log.error("Failed to save chart to file: " + outputFile, e);
         }
+        finally
+        {
+            // clean up
+            writer.dispose();
+        }
+    }
 
-        // clean up
-        writer.dispose();
+    private static BufferedImage clampImageToWebpLimit(final BufferedImage image)
+    {
+        final int w = image.getWidth();
+        final int h = image.getHeight();
+        if (w <= MAX_WEBP_DIMENSION && h <= MAX_WEBP_DIMENSION)
+        {
+            return image;
+        }
+
+        final double scale = Math.min((double) MAX_WEBP_DIMENSION / w, (double) MAX_WEBP_DIMENSION / h);
+        final int targetW = Math.clamp((int) Math.floor(w * scale), 1, MAX_WEBP_DIMENSION);
+        final int targetH = Math.clamp((int) Math.floor(h * scale), 1, MAX_WEBP_DIMENSION);
+        final BufferedImage scaled = new BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g2 = scaled.createGraphics();
+        try
+        {
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(image, 0, 0, targetW, targetH, null);
+        }
+        finally
+        {
+            g2.dispose();
+        }
+        return scaled;
     }
 
     /**
@@ -3332,8 +3512,8 @@ public final class JFreeChartUtils
         if (valueSet.getValueCount() > 0)
         {
             final DoubleMinMaxValue[] values = valueSet.getValues();
-            long time = valueSet.getMinimumTime();
-            final int timeIncrement = valueSet.getScale() * 1000;
+            long time = valueSet.getFirstSecond();
+            final long timeIncrement = valueSet.getScale() * 1000L;
 
             for (int i = 0; i < values.length; i++)
             {
@@ -3369,8 +3549,8 @@ public final class JFreeChartUtils
         if (minMaxValueSet.getValueCount() > 0)
         {
             final IntMinMaxValue[] values = minMaxValueSet.getValues();
-            long time = minMaxValueSet.getMinimumTime();
-            final int scale = minMaxValueSet.getScale();
+            long time = minMaxValueSet.getFirstSecond();
+            final long timeIncrement = minMaxValueSet.getScale() * 1000L;
 
             for (int i = 0; i < values.length; i++)
             {
@@ -3383,7 +3563,7 @@ public final class JFreeChartUtils
                     timeSeries.add(new IntMinMaxTimeSeriesDataItem(second, value));
                 }
 
-                time = time + scale * 1000;
+                time += timeIncrement;
             }
         }
 
@@ -3408,8 +3588,8 @@ public final class JFreeChartUtils
         if (minMaxValueSet.getValueCount() > 0)
         {
             final IntMinMaxValue[] values = minMaxValueSet.getValues();
-            long time = minMaxValueSet.getMinimumTime();
-            final int scale = minMaxValueSet.getScale();
+            long time = minMaxValueSet.getFirstSecond();
+            final long timeIncrement = minMaxValueSet.getScale() * 1000L;
 
             for (int i = 0; i < values.length; i++)
             {
@@ -3422,7 +3602,7 @@ public final class JFreeChartUtils
                     timeSeries.add(second, value.getMaximumValue());
                 }
 
-                time = time + scale * 1000;
+                time += timeIncrement;
             }
         }
 
@@ -3479,23 +3659,49 @@ public final class JFreeChartUtils
     }
 
     /**
-     * Fixes the given time series such that negative or 0 values are replaced with a very small positive number so the
-     * time series can be used together with logarithmic axes.
+     * Returns a time series safe for logarithmic axes by replacing negative or 0 values with a very small positive
+     * number on a fresh copy without mutating the input {@link TimeSeries} (which may be shared concurrently across
+     * linear chart and JSON export tasks). Returns {@code timeSeries} unchanged when all items are already positive.
      *
      * @param timeSeries
      *            the time series
+     * @return an adjusted copy if any item was {@code <= 0}, or {@code timeSeries} unchanged otherwise
      */
-    public static void adjustSeriesForLogarithmicAxes(final TimeSeries timeSeries)
+    public static TimeSeries adjustSeriesForLogarithmicAxes(final TimeSeries timeSeries)
     {
-        for (int i = 0; i < timeSeries.getItemCount(); i++)
+        if (timeSeries == null)
+        {
+            return null;
+        }
+
+        final int itemCount = timeSeries.getItemCount();
+        boolean needsAdjustment = false;
+        for (int i = 0; i < itemCount; i++)
+        {
+            final Number val = timeSeries.getValue(i);
+            if (val != null && val.doubleValue() <= 0.0)
+            {
+                needsAdjustment = true;
+                break;
+            }
+        }
+        if (!needsAdjustment)
+        {
+            return timeSeries;
+        }
+
+        final TimeSeries adjusted = new TimeSeries(timeSeries.getKey());
+        for (int i = 0; i < itemCount; i++)
         {
             final TimeSeriesDataItem dataItem = timeSeries.getDataItem(i);
-
-            if ((double) dataItem.getValue() <= 0)
+            final Number val = dataItem.getValue();
+            if (val != null && val.doubleValue() <= 0.0)
             {
                 dataItem.setValue(MIN_VALUE_FOR_LOGARITHMIC_AXES);
             }
+            adjusted.add(dataItem);
         }
+        return adjusted;
     }
 
     /**
@@ -3536,29 +3742,50 @@ public final class JFreeChartUtils
      */
     public static void adjustSeriesForLogarithmicAxes(final XYIntervalSeries intervalSeries)
     {
-        for (int i = 0; i < intervalSeries.getItemCount(); i++)
+        if (intervalSeries == null || intervalSeries.getItemCount() == 0)
+        {
+            return;
+        }
+
+        final int itemCount = intervalSeries.getItemCount();
+        boolean needsAdjustment = false;
+        for (int i = 0; i < itemCount; i++)
         {
             final XYIntervalDataItem dataItem = (XYIntervalDataItem) intervalSeries.getDataItem(i);
-
-            final java.lang.Double x = dataItem.getX();
-            double yLow = dataItem.getYLowValue();
-            double y = dataItem.getYLowValue();
-            double yHigh = dataItem.getYLowValue();
-
-            // check if the data item has to be adjusted
-            if (yLow <= 0 || y <= 0 || yHigh <= 0)
+            if (dataItem.getYLowValue() <= 0.0 || dataItem.getYValue() <= 0.0 || dataItem.getYHighValue() <= 0.0)
             {
-                // remove the old data item
-                intervalSeries.remove(x);
-
-                // limit the y values
-                yLow = (yLow <= 0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : yLow;
-                y = (y <= 0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : y;
-                yHigh = (yHigh <= 0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : yHigh;
-
-                // add a new data item
-                intervalSeries.add(x, dataItem.getXLowValue(), dataItem.getXHighValue(), y, yLow, yHigh);
+                needsAdjustment = true;
+                break;
             }
+        }
+        if (!needsAdjustment)
+        {
+            return;
+        }
+
+        final List<XYIntervalDataItem> snapshot = new ArrayList<>(itemCount);
+        for (int i = 0; i < itemCount; i++)
+        {
+            snapshot.add((XYIntervalDataItem) intervalSeries.getDataItem(i));
+        }
+
+        intervalSeries.clear();
+        for (final XYIntervalDataItem dataItem : snapshot)
+        {
+            final double x = dataItem.getX().doubleValue();
+            final double xLow = dataItem.getXLowValue();
+            final double xHigh = dataItem.getXHighValue();
+            final double rawLow = dataItem.getYLowValue();
+            final double rawMid = dataItem.getYValue();
+            final double rawHigh = dataItem.getYHighValue();
+
+            final double clampedLow = (rawLow <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawLow;
+            final double clampedHigh = (rawHigh <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawHigh;
+            final double yLow = Math.min(clampedLow, clampedHigh);
+            final double yHigh = Math.max(clampedLow, clampedHigh);
+            final double y = (rawMid <= 0.0) ? yLow : Math.clamp(rawMid, yLow, yHigh);
+
+            intervalSeries.add(x, xLow, xHigh, y, yLow, yHigh);
         }
     }
 

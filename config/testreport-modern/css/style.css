@@ -155,6 +155,12 @@
   --font-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --font-table: "Roboto Condensed", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
 
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
   --radius-sm: 5px;
   --radius-md: 7px;
 }
@@ -324,7 +330,7 @@ html.dark-theme .is-hash-target {
 .header-container {
   max-inline-size: 100%;
   margin-inline: auto;
-  min-block-size: calc(var(--header-height) - 1px);
+  min-block-size: 41px;
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -875,6 +881,12 @@ html.dark-theme .report-context-bar {
   border-color: var(--status-fail-border);
   color: var(--status-fail-text);
 }
+.status-pill.skipped,
+.status-pill.neutral {
+  background: var(--bg-subtle);
+  border-color: var(--border-medium);
+  color: var(--text-muted);
+}
 .data-table .status-pill {
   display: inline-block;
   padding: 1px 7px;
@@ -1013,6 +1025,21 @@ html.dark-theme .report-context-bar {
 }
 
 /* Grids for Charts & Hotspots */
+.grid-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.grid-2col > :only-child,
+.grid-2col:has(> [hidden]) > :not([hidden]) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 960px) {
+  .grid-2col {
+    grid-template-columns: 1fr;
+  }
+}
 .charts-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1057,7 +1084,7 @@ html.dark-theme .report-context-bar {
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
   box-shadow: none;
-  overflow: hidden;
+  overflow: visible;
 }
 .chart-workbench.unpinned {
   position: static;
@@ -1071,6 +1098,13 @@ html.dark-theme .report-context-bar {
   padding: 11px 18px;
   background: var(--bg-subtle);
   border-block-end: 1px solid var(--border-subtle);
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+}
+.chart-workbench:has(> .workbench-body[hidden]) > .workbench-header {
+  border-end-start-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+  border-block-end: none;
 }
 @media (max-width: 1240px) {
   .workbench-header {
@@ -1085,13 +1119,14 @@ html.dark-theme .report-context-bar {
   align-items: center;
   gap: 10px;
   min-inline-size: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .wb-title-stack {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
 }
@@ -1180,6 +1215,11 @@ html.dark-theme .cat-crawler, html.dark-theme .cat-other {
   background: rgba(148, 163, 184, 0.15);
   color: #cbd5e1;
   border-color: rgba(148, 163, 184, 0.3);
+}
+html.dark-theme .method-delete {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.4);
 }
 
 .workbench-name,
@@ -1404,6 +1444,8 @@ html.dark-theme .wb-kpi-val.highlight-cph {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  border-end-start-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
 }
 
 .workbench-body[hidden] {
@@ -1620,8 +1662,11 @@ html.dark-theme .wb-kpi-val.highlight-cph {
 }
 
 .table-scroll {
-  overflow-x: auto;
+  overflow: auto;
   max-inline-size: 100%;
+  max-block-size: min(76vh, 780px);
+  max-block-size: min(calc(100dvh - var(--header-height) - 88px), 76dvh, 780px);
+  scroll-padding-block: 54px 64px;
   container-type: inline-size;
 }
 
@@ -1671,6 +1716,12 @@ html.dark-theme .wb-kpi-val.highlight-cph {
   border-inline-end: 1px solid var(--border-subtle);
   border-block-end: 1px solid var(--border-subtle);
   color: var(--text-muted);
+  white-space: nowrap;
+}
+.data-table thead tr.group-header-row th:not([rowspan]) {
+  block-size: 24px;
+  padding-block: 0;
+  line-height: 23px;
 }
 .data-table thead tr.group-header-row th:last-child {
   border-inline-end: none;
@@ -1767,39 +1818,26 @@ html.dark-theme .label-chip {
 }
 
 .label-chip-popover {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  position: absolute;
-  inset-block-start: calc(100% + 5px);
-  inset-inline-start: 0;
-  z-index: 45;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 600;
   background: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border-medium);
   border-radius: 8px;
   padding: 6px 8px;
   box-shadow: var(--shadow-md);
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   gap: 4px;
   min-inline-size: max-content;
   max-inline-size: 280px;
-  transition: opacity 0.12s ease;
 }
 
-.label-chip-popover::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 100%;
-  block-size: 7px;
-}
-
-.label-more-wrap:hover:not(.is-dismissed) .label-chip-popover,
-.label-more-wrap:focus-within:not(.is-dismissed) .label-chip-popover {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
+.label-chip-popover:popover-open,
+.label-more-wrap.is-open:not(.is-dismissed) .label-chip-popover {
+  display: flex;
 }
 
 th.col-labels > button.th-sort-btn {
@@ -1883,6 +1921,11 @@ th:not([aria-sort]) .sort-icon::before {
 .data-table .cg-alt {
   background-color: var(--bg-colgroup);
 }
+.data-table thead th.cg-alt,
+.data-table tfoot td.cg-alt {
+  background-color: var(--bg-subtle);
+  background-color: color-mix(in srgb, var(--brand-blue) 6%, var(--bg-subtle));
+}
 .data-table tr:not(.group-header-row) th:not(.cg-alt) + th.cg-alt,
 .data-table td:not(.cg-alt) + td.cg-alt,
 .data-table tr:not(.group-header-row) th.cg-alt + th:not(.cg-alt),
@@ -1913,6 +1956,9 @@ th:not([aria-sort]) .sort-icon::before {
 }
 .data-table tbody tr.wb-row.is-selected td:first-child {
   box-shadow: inset 3px 0 0 var(--brand-blue);
+}
+.data-table tbody tr.row-highlight-error td:first-child {
+  box-shadow: inset 3px 0 0 var(--danger);
 }
 
 /* Latency Pills & TTFB Waterfall Bars */
@@ -2580,7 +2626,6 @@ img.zoomable-chart,
   border-inline-start: 3px solid var(--success);
   border-radius: var(--radius-md);
   padding: 16px 20px;
-  margin-bottom: 18px;
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -2675,7 +2720,7 @@ img.zoomable-chart,
 
 /* 1b. Test Rating & Evaluation Section */
 .test-rating-section {
-  margin-block-end: 18px;
+  margin-block-end: 0;
 }
 .rating-card {
   background: var(--bg-surface);
@@ -2768,7 +2813,7 @@ img.zoomable-chart,
 
 /* 2. Test Comment Section */
 .test-comment-section {
-  margin-block-end: 18px;
+  margin-block-end: 0;
 }
 .comment-card {
   background: var(--bg-surface);
@@ -3053,10 +3098,15 @@ img.zoomable-chart,
 
 /* 3. Executive Hero KPI Grid */
 .main-content.overview-main {
-  max-width: 100%;
+  max-inline-size: 100%;
   margin: 16px auto;
   padding: 0 16px 60px;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.main-content.overview-main > * {
+  margin-block: 0;
 }
 
 .badge-tag.badge-accent {
@@ -3077,7 +3127,6 @@ img.zoomable-chart,
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 18px;
 }
 .overview-hero-grid:empty {
   display: none;
@@ -3127,8 +3176,9 @@ img.zoomable-chart,
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
 }
-.charts-grid {
-  margin-bottom: 18px;
+.charts-grid:empty,
+.hotspots-grid:empty {
+  display: none;
 }
 @media (max-width: 1024px) {
   .charts-grid,
@@ -3879,7 +3929,6 @@ tr.is-jump-target .incident-error-headline::before,
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 16px;
-  margin-bottom: 18px;
 }
 @media (max-width: 1000px) {
   .hotspots-grid { grid-template-columns: 1fr; }
@@ -3976,8 +4025,7 @@ tr.is-jump-target .incident-error-headline::before,
 
 /* 6. Configured Load Profile with Visual Percentage Bars */
 .load-profile-section {
-  margin-top: 18px;
-  margin-bottom: 24px;
+  margin-block: 0;
 }
 .profile-card {
   background: var(--bg-surface);
@@ -4727,10 +4775,13 @@ html.dark-theme .info-tip-popover {
   .top-header,
   .wb-controls,
   .wb-pager,
+  .workbench-pager,
   .directory-toolbar,
   .btn-theme-toggle,
   .btn-copy-markdown,
   .copy-md-btn,
+  [data-copy-table],
+  [data-table],
   .hotspot-footer-btn,
   .chart-crosshair-overlay,
   .info-tip-wrap,
@@ -4773,7 +4824,13 @@ html.dark-theme .info-tip-popover {
     padding: 0 !important;
   }
   .table-scroll {
+    max-height: none !important;
+    max-block-size: none !important;
     overflow: visible !important;
+  }
+  .data-table thead th,
+  .data-table tfoot {
+    position: static !important;
   }
   .rating-card, .comment-card {
     box-shadow: none !important;

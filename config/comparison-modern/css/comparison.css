@@ -4,12 +4,20 @@
    ============================================================================ */
 
 :root {
+  --space-4: 16px;
   --cmp-base-accent: #244b73;
   --cmp-target-accent: #e07000;
 }
 html.dark-theme {
   --cmp-base-accent: #60a5fa;
   --cmp-target-accent: #fb923c;
+}
+
+/* Overview vertical section rhythm (16px gap between cards/grids) */
+.main-content.overview-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
 }
 
 /* Tier 2 Context Strip with Persistent Baseline <-> Target Run Switcher */
@@ -772,6 +780,13 @@ html.dark-theme {
   color: var(--text-primary);
   font-size: 14px;
   margin-block-end: 6px;
+}
+.cmp-run-jump-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-block-start: 10px;
 }
 
 /* High Contrast / Forced Colors Safety */

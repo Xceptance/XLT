@@ -22,24 +22,32 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorConfiguration;
+import com.xceptance.xlt.report.diffreport.DiffReportGeneratorMain;
 import com.xceptance.xlt.report.trendreport.TrendReportGeneratorConfiguration;
+import com.xceptance.xlt.report.trendreport.TrendReportGeneratorMain;
 
 /**
  * Unit tests for {@link ModernComparisonReportGenerator} and comparison/trend UI configuration modes.
@@ -185,7 +193,7 @@ public class ModernComparisonReportGeneratorTest
         final ModernComparisonReportGenerator generator = new ModernComparisonReportGenerator();
         final File configDir = new File("config");
 
-        // Default overload leaves reportHref disabled even when source index.html exists
+        // Default overload leaves reportHref disabled in js/report-meta.js while preserving it in comparison-runs.json.gz
         generator.generateFromTestReports("diff", "LinkShop", inputs, configDir, outOffDir);
         final Map<String, Object> metaOff = readJsBundle(new File(outOffDir, "js/report-meta.js"), "XLT_META");
         @SuppressWarnings("unchecked")
@@ -194,6 +202,15 @@ public class ModernComparisonReportGeneratorTest
         assertNull(runsOff.get(0).get("reportHref"));
         assertNull(runsOff.get(1).get("reportHref"));
         assertFalse(runsOff.get(0).containsKey("reportHref"));
+
+        // Toggling linkToReports=true via updateExistingReportDir on a directory initially generated with linkToReports=false
+        // restores relative reportHref links from comparison-runs.json.gz!
+        generator.updateExistingReportDir(configDir, outOffDir, true);
+        final Map<String, Object> metaToggledOn = readJsBundle(new File(outOffDir, "js/report-meta.js"), "XLT_META");
+        @SuppressWarnings("unchecked")
+        final List<Map<String, Object>> runsToggledOn = (List<Map<String, Object>>) metaToggledOn.get("runs");
+        assertEquals("../link-run-1/index.html", runsToggledOn.get(0).get("reportHref"));
+        assertEquals("../link-run-2/index.html", runsToggledOn.get(1).get("reportHref"));
 
         // Explicit opt-in emits relative reportHref links
         generator.generateFromTestReports("diff", "LinkShop", inputs, configDir, outOnDir, true);
@@ -663,6 +680,158 @@ public class ModernComparisonReportGeneratorTest
         assertEquals(1.5 * 3600.0, ((Number) runs.get(0).get("cph")).doubleValue(), 0.001);
         assertNull(runs.get(1));
         assertEquals(52.0, ((Number) runs.get(2).get("mean")).doubleValue(), 0.001);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCustomValuesOmitFabricatedMedianSpecialCharReportHrefEncodingAndLegacyMillisTimestamps() throws Exception
+    {
+        final File run1Dir = tempFolder.newFolder("run#1%50");
+        final File run2Dir = new File(tempFolder.getRoot(), "run#2%100");
+        assertTrue(run2Dir.mkdirs());
+        final File outDir = tempFolder.newFolder("cv-diff-out");
+
+        final String xml1 = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration><projectName>CvShop</projectName></configuration>
+              <testReportConfig><runtimePercentiles><string>50</string><string>95</string></runtimePercentiles></testReportConfig>
+              <general>
+                <startTime>2026-08-31 12:00:00.250 UTC</startTime>
+                <endTime>2026-08-31 12:10:00.250 UTC</endTime>
+                <duration>600</duration>
+              </general>
+              <summary/>
+              <customValues>
+                <customValue>
+                  <name>QueueDepth</name>
+                  <description>Pending jobs</description>
+                  <count>100</count>
+                  <countPerSecond>0.17</countPerSecond>
+                  <mean>14.5</mean>
+                  <min>2</min>
+                  <max>42</max>
+                  <standardDeviation>5.2</standardDeviation>
+                  <percentiles><p50>13.0</p50><p95>28.0</p95></percentiles>
+                </customValue>
+              </customValues>
+            </testreport>
+            """;
+        final String xml2 = xml1.replace("14.5", "19.0").replace("12:00:00.250", "13:00:00.750").replace("12:10:00.250", "13:10:00.750");
+
+        final File f1 = new File(run1Dir, XltConstants.LOAD_REPORT_XML_FILENAME);
+        final File f2 = new File(run2Dir, XltConstants.LOAD_REPORT_XML_FILENAME);
+        Files.writeString(f1.toPath(), xml1, StandardCharsets.UTF_8);
+        Files.writeString(f2.toPath(), xml2, StandardCharsets.UTF_8);
+        Files.writeString(new File(run1Dir, "index.html").toPath(), "<html></html>", StandardCharsets.UTF_8);
+        Files.writeString(new File(run2Dir, "index.html").toPath(), "<html></html>", StandardCharsets.UTF_8);
+
+        final List<ModernComparisonReportGenerator.RunInput> inputs = List.of(
+            new ModernComparisonReportGenerator.RunInput("run#1%50", run1Dir, ModernReportGenerator.parseXmlDocument(f1)),
+            new ModernComparisonReportGenerator.RunInput("run#2%100", run2Dir, ModernReportGenerator.parseXmlDocument(f2)));
+
+        final ModernComparisonReportGenerator generator = new ModernComparisonReportGenerator();
+        final File configDir = new File("config");
+
+        // Initially generate with linkToReports = false (default)
+        generator.generateFromTestReports("diff", "CvShop", inputs, configDir, outDir, false);
+
+        // 1. Custom values must NOT fabricate median: 0.0
+        final Map<String, Object> cvBundle = readJsBundle(new File(outDir, "js/custom-values-data.js"), "XLT_CUSTOM_VALUES");
+        final List<Map<String, Object>> cvItems = (List<Map<String, Object>>) cvBundle.get("items");
+        assertEquals(1, cvItems.size());
+        final List<Map<String, Object>> cvRuns = (List<Map<String, Object>>) cvItems.get(0).get("runs");
+        assertEquals(14.5, ((Number) cvRuns.get(0).get("mean")).doubleValue(), 0.001);
+        assertEquals(19.0, ((Number) cvRuns.get(1).get("mean")).doubleValue(), 0.001);
+        assertFalse("Custom value run 0 must NOT contain fabricated median", cvRuns.get(0).containsKey("median"));
+        assertFalse("Custom value run 1 must NOT contain fabricated median", cvRuns.get(1).containsKey("median"));
+
+        // 2. Legacy .SSS timestamps parsed accurately
+        final Map<String, Object> metaInitial = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
+        final List<Map<String, Object>> initialRuns = (List<Map<String, Object>>) metaInitial.get("runs");
+        assertEquals(Instant.parse("2026-08-31T12:00:00.250Z").toEpochMilli(),
+                     ((Number) initialRuns.get(0).get("startTimeMs")).longValue());
+        assertEquals(Instant.parse("2026-08-31T13:00:00.750Z").toEpochMilli(),
+                     ((Number) initialRuns.get(1).get("startTimeMs")).longValue());
+        assertFalse(initialRuns.get(0).containsKey("reportHref"));
+
+        // 3. Enable linkToReports on snapshot update and verify #, ?, % encoding
+        generator.updateExistingReportDir(configDir, outDir, true);
+        final Map<String, Object> metaLinked = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
+        final List<Map<String, Object>> linkedRuns = (List<Map<String, Object>>) metaLinked.get("runs");
+        assertEquals("../run%231%2550/index.html", linkedRuns.get(0).get("reportHref"));
+        assertEquals("../run%232%25100/index.html", linkedRuns.get(1).get("reportHref"));
+        assertEquals("../dir%23a%3Fb%25c/index.html",
+                     ModernComparisonReportGenerator.encodeRelativeReportHref("../dir#a?b%c/index.html"));
+
+        // 4. Switching modern -> classic cleans stale modern snapshot, bundles, CSS, and modern-only HTML shells
+        ModernComparisonReportGenerator.cleanStaleModernArtifacts(
+            outDir, List.of("index.html", "transactions.html", "actions.html", "requests.html", "custom-timers.html"));
+        assertFalse(new File(outDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
+        assertFalse(new File(outDir, "js/report-meta.js").exists());
+        assertFalse(new File(outDir, "js/transactions-data.js").exists());
+        assertFalse(new File(outDir, "css/comparison.css").exists());
+        assertFalse(new File(outDir, "css/style.css").exists());
+        assertFalse(new File(outDir, "network.html").exists());
+        assertFalse(new File(outDir, "errors.html").exists());
+        assertFalse(new File(outDir, "events.html").exists());
+        assertFalse(new File(outDir, "configuration.html").exists());
+        assertFalse(new File(outDir, "web-vitals.html").exists());
+        assertTrue(new File(outDir, "index.html").isFile());
+    }
+
+    @Test
+    public void testDiffElementTreeAddedChildrenAndEmptyContainerAndTrendHelpers() throws Exception
+    {
+        // 1. DiffReportGeneratorMain.diffElementTree: new-only child recorded as <newValue> and empty <percentiles/> vs populated
+        final Document srcDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+        final Document outDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+
+        final Element oldPct = srcDoc.createElement("percentiles");
+        final Element p50Old = srcDoc.createElement("p50");
+        p50Old.setTextContent("100.0");
+        oldPct.appendChild(p50Old);
+
+        final Element newPct = srcDoc.createElement("percentiles");
+        final Element p50New = srcDoc.createElement("p50");
+        p50New.setTextContent("120.0");
+        final Element p99New = srcDoc.createElement("p99");
+        p99New.setTextContent("350.0");
+        newPct.appendChild(p50New);
+        newPct.appendChild(p99New);
+
+        final DiffReportGeneratorMain diffMain = new DiffReportGeneratorMain();
+        final Method diffMethod = DiffReportGeneratorMain.class.getDeclaredMethod(
+            "diffElementTree", Element.class, Element.class, Document.class);
+        diffMethod.setAccessible(true);
+
+        final Element diffPct = (Element) diffMethod.invoke(diffMain, oldPct, newPct, outDoc);
+        final Element diffP99 = ModernReportGenerator.firstChildElement(diffPct, "p99");
+        assertNotNull("p99 present only in newElement must be emitted", diffP99);
+        assertNull("p99 present only in newElement must NOT have <oldValue>",
+                   ModernReportGenerator.firstChildElement(diffP99, "oldValue"));
+        assertEquals("350", ModernReportGenerator.childText(diffP99, "newValue", null));
+
+        // Empty <percentiles/> in Run A vs populated <percentiles> in Run B
+        final Element emptyOldPct = srcDoc.createElement("percentiles");
+        final Element diffFromEmptyOld = (Element) diffMethod.invoke(diffMain, emptyOldPct, newPct, outDoc);
+        final Element addedP50 = ModernReportGenerator.firstChildElement(diffFromEmptyOld, "p50");
+        assertNotNull("Empty old <percentiles/> must still compare against populated new <percentiles>", addedP50);
+        assertEquals("120", ModernReportGenerator.childText(addedP50, "newValue", null));
+
+        // 2. TrendReportGeneratorMain.parseCommentFromFileContent & computeNewKey with '%'
+        final TrendReportGeneratorMain trendMain = new TrendReportGeneratorMain();
+        final Method parseComment = TrendReportGeneratorMain.class.getDeclaredMethod("parseCommentFromFileContent", String.class);
+        parseComment.setAccessible(true);
+        assertNull(parseComment.invoke(trendMain, "<testreport><configuration></configuration></testreport>"));
+        assertNull(parseComment.invoke(trendMain, "<testreport><configuration><comments></comments></configuration></testreport>"));
+        assertEquals("Hello", parseComment.invoke(
+            trendMain, "<testreport><configuration><comments><string>Hello</string></comments></configuration></testreport>"));
+
+        final Method computeNewKey = TrendReportGeneratorMain.class.getDeclaredMethod("computeNewKey", Set.class, String.class);
+        computeNewKey.setAccessible(true);
+        assertEquals("load-50%(2)", computeNewKey.invoke(null, Set.of("load-50%"), "load-50%"));
+        assertEquals("load-50%(3)", computeNewKey.invoke(null, Set.of("load-50%", "load-50%(2)"), "load-50%"));
     }
 
     private static String buildSampleTestReportXml(

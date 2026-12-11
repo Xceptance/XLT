@@ -57,6 +57,10 @@ final class ModernHistogramBarRenderer extends XYBarRenderer
         {
             final double x0 = intervalDs.getStartXValue(series, item);
             final double x1 = intervalDs.getEndXValue(series, item);
+            if (!Double.isFinite(x0) || !Double.isFinite(x1) || Math.abs(x1 - x0) <= 0.0)
+            {
+                return;
+            }
             final double px0 = domainAxis.valueToJava2D(x0, dataArea, plot.getDomainAxisEdge());
             final double px1 = domainAxis.valueToJava2D(x1, dataArea, plot.getDomainAxisEdge());
             final double barLenPx = Math.abs(px1 - px0);

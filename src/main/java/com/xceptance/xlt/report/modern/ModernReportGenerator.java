@@ -24,6 +24,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -76,7 +78,16 @@ public class ModernReportGenerator
 
     private static final Logger LOG = LoggerFactory.getLogger(ModernReportGenerator.class);
 
-    private static final DateTimeFormatter XLT_DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z", Locale.US);
+    private static final DateTimeFormatter XLT_DATE_FMT = new DateTimeFormatterBuilder()
+        .appendPattern("yyyy-MM-dd HH:mm:ss")
+        .optionalStart()
+        .appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true)
+        .optionalEnd()
+        .appendPattern(" z")
+        .toFormatter(Locale.US);
+
+    private static final List<String> CHART_SERIES_SUBDIRS = List.of(
+        "transactions", "actions", "requests", "custom", "customvalues", "pageLoadTimings");
 
     private static final Pattern COMMENT_NAME_PATTERN = Pattern.compile(
         "<[^>]*class\\s*=\\s*['\"][^'\"]*\\bname\\b[^'\"]*['\"][^>]*>(.*?)</div\\s*>",
@@ -338,6 +349,9 @@ public class ModernReportGenerator
         final boolean linkToResultBrowser = StringUtils.isNotBlank(resultsPathPrefix);
 
         final File chartsDir = new File(reportDir, "charts");
+        ensureChartSeriesJsWrappers(chartsDir);
+        final File agentsChartsDir = new File(chartsDir, "agents");
+        final boolean agentChartsGenerated = chartsGenerated && hasGeneratedChartsInDir(agentsChartsDir);
 
         // 2. Timer sections: Transactions, Actions, Requests, Custom Timers, Page Load Timings
         final Map<String, Object> txBundle = buildTimerSectionBundle(
@@ -384,7 +398,9 @@ public class ModernReportGenerator
         // 5. Agents
         final Map<String, Object> agentsBundle = buildAgentsBundle(
             firstChildElement(root, "agents"),
-            firstChildElement(summaryEl, "agents"));
+            firstChildElement(summaryEl, "agents"),
+            agentsChartsDir,
+            agentChartsGenerated);
 
         // 6. Web Vitals
         final Map<String, Object> webVitalsBundle = buildWebVitalsBundle(firstChildElement(root, "webVitalsList"));
@@ -477,12 +493,14 @@ public class ModernReportGenerator
         metaBundle.put("durationMs", Long.valueOf(durationMs));
         metaBundle.put("durationDisplay", durationDisplay);
         metaBundle.put("chartsGenerated", Boolean.valueOf(chartsGenerated));
+        metaBundle.put("agentChartsGenerated", Boolean.valueOf(agentChartsGenerated));
         metaBundle.put("aiDataGenerated", Boolean.valueOf(aiDataGenerated));
         metaBundle.put("pdfReportGenerated", Boolean.valueOf(pdfReportGenerated));
         metaBundle.put("linkToResultBrowser", Boolean.valueOf(linkToResultBrowser));
         metaBundle.put("counts", counts);
         metaBundle.put("scorecard", scorecardSummary);
         metaBundle.put("testReportConfig", testReportConfig);
+        metaBundle.put("reportGeneratorConfig", configBundle.get("reportGeneratorConfig"));
 
         // 15. Write all JS bundles deterministically
         writeJsGlobal(new File(jsDir, "report-meta.js"), "XLT_META", metaBundle);
@@ -1294,10 +1312,12 @@ public class ModernReportGenerator
         return out;
     }
 
-    private Map<String, Object> buildAgentsBundle(final Element agentsEl, final Element summaryAgentsEl)
+    private Map<String, Object> buildAgentsBundle(
+        final Element agentsEl, final Element summaryAgentsEl, final File agentsChartsDir, final boolean agentChartsGenerated)
     {
         final List<Element> agentNodes = agentsEl != null ? childElements(agentsEl, "agent") : Collections.emptyList();
-        final Map<String, Object> out = new LinkedHashMap<>(2);
+        final Map<String, Object> out = new LinkedHashMap<>(3);
+        out.put("chartsGenerated", Boolean.valueOf(agentChartsGenerated));
 
         if (agentNodes.isEmpty())
         {
@@ -1310,12 +1330,12 @@ public class ModernReportGenerator
         Map<String, Object> totals = null;
         if (summaryAgentsEl != null)
         {
-            totals = parseAgentElement(summaryAgentsEl, true);
+            totals = parseAgentElement(summaryAgentsEl, true, agentsChartsDir);
             items.add(totals);
         }
         for (final Element agEl : agentNodes)
         {
-            items.add(parseAgentElement(agEl, false));
+            items.add(parseAgentElement(agEl, false, agentsChartsDir));
         }
 
         out.put("totals", totals != null ? totals : items.get(0));
@@ -1323,14 +1343,26 @@ public class ModernReportGenerator
         return out;
     }
 
-    private Map<String, Object> parseAgentElement(final Element agEl, final boolean isAggregate)
+    private Map<String, Object> parseAgentElement(final Element agEl, final boolean isAggregate, final File agentsChartsDir)
     {
         final Map<String, Object> item = new LinkedHashMap<>();
         final String name = childText(agEl, "name", isAggregate ? "All Agents" : "");
+        final String sanitizedName = com.xceptance.common.io.FileUtils.convertIllegalCharsInFileName(name);
+        final String chartBase;
+        if (agentsChartsDir != null && !name.isEmpty() && !name.equals(sanitizedName)
+            && !new File(agentsChartsDir, name).isDirectory()
+            && new File(agentsChartsDir, sanitizedName).isDirectory())
+        {
+            chartBase = sanitizedName;
+        }
+        else
+        {
+            chartBase = name;
+        }
         item.put("key", name);
         item.put("name", name);
         item.put("isAggregate", Boolean.valueOf(isAggregate));
-        item.put("chartBase", com.xceptance.common.io.FileUtils.convertIllegalCharsInFileName(name));
+        item.put("chartBase", chartBase);
         item.put("totalTx", Long.valueOf(childLong(agEl, "transactions", 0L)));
         item.put("errors", Long.valueOf(childLong(agEl, "transactionErrors", 0L)));
         item.put("errPct", Double.valueOf(childDouble(agEl, "transactionErrorPercentage", 0.0)));
@@ -1574,10 +1606,7 @@ public class ModernReportGenerator
                     c.put("title", title);
                     c.put("src", "charts/errors/t" + id + ".webp");
                     txErrCharts.add(c);
-                    if (!title.isEmpty())
-                    {
-                        txChartIdByTitle.put(title, id);
-                    }
+                    txChartIdByTitle.put(title, id);
                 }
             }
         }
@@ -1766,6 +1795,8 @@ public class ModernReportGenerator
         long sumArrival = 0L;
         boolean anyArrival = false;
         boolean complexArrival = false;
+        long maxInitialDelay = 0L;
+        long maxWarmUp = 0L;
         long maxRampUp = 0L;
         long maxMeasurement = 0L;
         long maxShutdown = 0L;
@@ -1782,6 +1813,8 @@ public class ModernReportGenerator
                 final String usersStr = childText(tcEl, "numberOfUsers", "0").trim();
                 final String itersStr = childText(tcEl, "numberOfIterations", "0").trim();
                 final String arrivalStr = childText(tcEl, "arrivalRate", "0").trim();
+                final long initialDelay = childLong(tcEl, "initialDelay", 0L);
+                final long warmUp = childLong(tcEl, "warmUpPeriod", 0L);
                 final long rampUp = childLong(tcEl, "rampUpPeriod", 0L);
                 final long measurement = childLong(tcEl, "measurementPeriod", 0L);
                 final long shutdown = childLong(tcEl, "shutdownPeriod", 0L);
@@ -1796,9 +1829,21 @@ public class ModernReportGenerator
                 tc.put("iterations", itersStr);
                 tc.put("arrivalRate", arrivalStr);
                 tc.put("arrivalPct", Double.valueOf(childDouble(tcEl, "arrivalRatePercentage", 0.0)));
+                tc.put("initialDelay", Long.valueOf(initialDelay));
+                tc.put("initialDelaySec", Long.valueOf(initialDelay));
+                tc.put("initialDelayDisplay", initialDelay > 0L ? formatDurationHms(initialDelay) : "");
+                tc.put("warmUp", Long.valueOf(warmUp));
+                tc.put("warmUpSec", Long.valueOf(warmUp));
+                tc.put("warmUpDisplay", warmUp > 0L ? formatDurationHms(warmUp) : "");
                 tc.put("rampUp", Long.valueOf(rampUp));
+                tc.put("rampUpSec", Long.valueOf(rampUp));
+                tc.put("rampUpDisplay", formatDurationHms(rampUp));
                 tc.put("measurement", Long.valueOf(measurement));
+                tc.put("measurementSec", Long.valueOf(measurement));
+                tc.put("measurementDisplay", formatDurationHms(measurement));
                 tc.put("shutdown", Long.valueOf(shutdown));
+                tc.put("shutdownSec", Long.valueOf(shutdown));
+                tc.put("shutdownDisplay", shutdown > 0L ? formatDurationHms(shutdown) : "");
                 tc.put("thinkTime", Long.valueOf(thinkTime));
                 tc.put("thinkTimeDev", Long.valueOf(thinkTimeDev));
                 items.add(tc);
@@ -1843,6 +1888,14 @@ public class ModernReportGenerator
                     }
                 }
 
+                if (initialDelay > maxInitialDelay)
+                {
+                    maxInitialDelay = initialDelay;
+                }
+                if (warmUp > maxWarmUp)
+                {
+                    maxWarmUp = warmUp;
+                }
                 if (rampUp > maxRampUp)
                 {
                     maxRampUp = rampUp;
@@ -1869,12 +1922,16 @@ public class ModernReportGenerator
         }
 
         final Map<String, Object> totals = new LinkedHashMap<>();
+        totals.put("totalUsers", Integer.valueOf((int) Math.min(Integer.MAX_VALUE, sumUsers)));
+        totals.put("totalArrivalRate", Integer.valueOf((int) Math.min(Integer.MAX_VALUE, sumArrival)));
         totals.put("usersDisplay", (complexUsers ? "up to " : "") + String.format(Locale.US, "%,d", Long.valueOf(sumUsers)));
         totals.put("iterationsDisplay", !anyIters ? "–" : (complexIters ? "variable" : String.format(Locale.US, "%,d", Long.valueOf(sumIters))));
         totals.put("arrivalDisplay", !anyArrival ? "0" : ((complexArrival ? "up to " : "") + String.format(Locale.US, "%,d", Long.valueOf(sumArrival))));
+        totals.put("initialDelayDisplay", maxInitialDelay > 0L ? formatDurationHms(maxInitialDelay) : "");
+        totals.put("warmUpDisplay", maxWarmUp > 0L ? formatDurationHms(maxWarmUp) : "");
         totals.put("rampUpDisplay", formatDurationHms(maxRampUp));
         totals.put("measurementDisplay", formatDurationHms(maxMeasurement));
-        totals.put("shutdownDisplay", formatDurationHms(maxShutdown));
+        totals.put("shutdownDisplay", maxShutdown > 0L ? formatDurationHms(maxShutdown) : "");
         totals.put("thinkTimeDisplay", items.isEmpty() ? "—" : (sameThink ? commonThinkDisplay : "mixed"));
 
         return new LoadProfileParsed(items, totals);
@@ -1954,7 +2011,7 @@ public class ModernReportGenerator
                 : Collections.emptyMap());
         }
         final Element sumAgentsEl = firstChildElement(summaryEl, "agents");
-        final Map<String, Object> agSummary = sumAgentsEl != null ? parseAgentElement(sumAgentsEl, true) : new LinkedHashMap<>();
+        final Map<String, Object> agSummary = sumAgentsEl != null ? parseAgentElement(sumAgentsEl, true, null) : new LinkedHashMap<>();
         agSummary.put("count", Integer.valueOf(agentCount));
         summary.put("agents", agSummary);
         out.put("summary", summary);
@@ -2389,14 +2446,143 @@ public class ModernReportGenerator
         return db.parse(xmlFile);
     }
 
+    /**
+     * Builds the JavaScript callback wrapper content for a chart time-series JSON payload so interactive ECharts
+     * work over both {@code file:///} and {@code http(s)://} protocols without XHR/CORS errors.
+     *
+     * @param chartType
+     *            the chart subdirectory name (e.g. {@code "transactions"}, {@code "requests"})
+     * @param baseName
+     *            the chart base filename without extension
+     * @param rawJsonArray
+     *            the raw JSON array string ({@code [[ts,mean,min,max,cps],...]})
+     * @return UTF-8 JS wrapper script content
+     */
+    public static String buildChartSeriesJsWrapper(final String chartType, final String baseName, final CharSequence rawJsonArray)
+    {
+        final String relPath = "charts/" + escapeJsString(chartType) + "/" + escapeJsString(baseName) + ".json";
+        final StringBuilder out = new StringBuilder(relPath.length() + rawJsonArray.length() + 80);
+        out.append("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"")
+           .append(relPath)
+           .append("\",")
+           .append(rawJsonArray)
+           .append(");\n");
+        return out.toString();
+    }
+
+    static String escapeJsString(final String s)
+    {
+        if (s == null || s.isEmpty())
+        {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0, len = s.length(); i < len; i++)
+        {
+            final char c = s.charAt(i);
+            switch (c)
+            {
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '"':
+                    sb.append("\\\"");
+                    break;
+                case '\b':
+                    sb.append("\\b");
+                    break;
+                case '\f':
+                    sb.append("\\f");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                case '\u2028':
+                    sb.append("\\u2028");
+                    break;
+                case '\u2029':
+                    sb.append("\\u2029");
+                    break;
+                default:
+                    if (c < 0x20)
+                    {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", Integer.valueOf(c)));
+                    }
+                    else
+                    {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        return sb.toString();
+    }
+
+    private void ensureChartSeriesJsWrappers(final File chartsDir)
+    {
+        if (chartsDir == null || !chartsDir.isDirectory())
+        {
+            return;
+        }
+        for (final String subDirName : CHART_SERIES_SUBDIRS)
+        {
+            final File subDir = new File(chartsDir, subDirName);
+            if (!subDir.isDirectory())
+            {
+                continue;
+            }
+            final File[] jsonFiles = subDir.listFiles((dir, name) -> name.endsWith(".json"));
+            if (jsonFiles == null)
+            {
+                continue;
+            }
+            for (final File jsonFile : jsonFiles)
+            {
+                if (!jsonFile.isFile())
+                {
+                    continue;
+                }
+                final String fileName = jsonFile.getName();
+                final String baseName = fileName.substring(0, fileName.length() - ".json".length());
+                final File jsFile = new File(subDir, baseName + ".js");
+                if (!jsFile.isFile() || jsFile.lastModified() < jsonFile.lastModified())
+                {
+                    try
+                    {
+                        final String rawJson = Files.readString(jsonFile.toPath(), StandardCharsets.UTF_8).trim();
+                        if (!rawJson.isEmpty())
+                        {
+                            final String jsContent = buildChartSeriesJsWrapper(subDirName, baseName, rawJson);
+                            Files.writeString(jsFile.toPath(), jsContent, StandardCharsets.UTF_8);
+                        }
+                    }
+                    catch (final IOException ex)
+                    {
+                        LOG.warn("Failed to create chart series JS wrapper '{}'", jsFile, ex);
+                    }
+                }
+            }
+        }
+    }
+
     private static boolean hasGeneratedCharts(final File reportDir)
     {
-        final Path chartsPath = reportDir.toPath().resolve("charts");
-        if (!Files.isDirectory(chartsPath))
+        return hasGeneratedChartsInDir(new File(reportDir, "charts"));
+    }
+
+    private static boolean hasGeneratedChartsInDir(final File dir)
+    {
+        if (dir == null || !dir.isDirectory())
         {
             return false;
         }
-        try (Stream<Path> walk = Files.walk(chartsPath, 3, FileVisitOption.FOLLOW_LINKS))
+        try (Stream<Path> walk = Files.walk(dir.toPath(), 3, FileVisitOption.FOLLOW_LINKS))
         {
             return walk.filter(Files::isRegularFile).anyMatch(p -> {
                 final String fileName = p.getFileName().toString().toLowerCase(Locale.ROOT);

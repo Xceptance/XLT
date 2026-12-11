@@ -28,7 +28,7 @@
           <li class="nav-item"><a href="network.html" class="nav-btn">Network <span class="badge-tag" data-nav-count="hosts" hidden></span></a></li>
           <li class="nav-item"><a href="errors.html" class="nav-btn">Errors <span class="nav-pill-count" id="nav-errors-pill" hidden></span></a></li>
           <li class="nav-item" data-has-menu>
-            <button type="button" class="nav-btn" aria-expanded="false" aria-controls="sub-more">More ▾</button>
+            <button type="button" class="nav-btn is-active" aria-expanded="false" aria-controls="sub-more">More ▾</button>
             <ul id="sub-more" class="nav-submenu align-end" hidden>
               <li><a class="nav-sublink" href="events.html">Events <span class="nav-pill-count warn" data-nav-count="events" hidden></span></a></li>
               <li><a class="nav-sublink" href="configuration.html" aria-current="page">Configuration <span class="badge-tag" data-nav-count="properties" hidden></span></a></li>
@@ -79,6 +79,7 @@
               <tr>
                 <th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Scenario</span><span class="sort-icon" aria-hidden="true"></span></button></th>
                 <th scope="col" class="col-num">Users</th>
+                <th scope="col" class="col-num">Iterations</th>
                 <th scope="col" class="col-num">Arrival Rate</th>
                 <th scope="col" class="col-num">Ramp-Up</th>
                 <th scope="col" class="col-num">Measurement</th>
@@ -103,7 +104,7 @@
         </div>
         <div class="directory-toolbar">
           <div class="table-search-wrap">
-            <input type="search" class="input-search" id="dir-filter-input" placeholder="Filter property names or values..." aria-label="Filter test properties" />
+            <input type="search" class="input-search" id="dir-filter-input" placeholder="Filter load profile or property names/values..." aria-label="Filter load profile and test properties" />
           </div>
           <div class="cmp-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Properties filter controls">
             <button type="button" class="cmp-toggle-btn" id="cfg-diff-only-btn" aria-pressed="true">Differences Only</button>

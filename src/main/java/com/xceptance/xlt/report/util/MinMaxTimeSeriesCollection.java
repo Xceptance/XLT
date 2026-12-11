@@ -146,4 +146,30 @@ public class MinMaxTimeSeriesCollection extends TimeSeriesCollection
                 };
         }
     }
+
+    /**
+     * Returns exact distinct bucket values when available, or range-anchored quantized bucket values otherwise.
+     */
+    double[] getDisplayValues(final int series, final int item)
+    {
+        final TimeSeries timeSeries = getSeries(series);
+
+        final TimeSeriesDataItem dataItem = timeSeries.getDataItem(item);
+        if (dataItem instanceof IntMinMaxTimeSeriesDataItem intItem)
+        {
+            return intItem.getMinMaxValue().getDisplayValues();
+        }
+        else if (dataItem instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+        {
+            return doubleItem.getMinMaxValue().getDisplayValues();
+        }
+        else
+        {
+            final Number val = dataItem.getValue();
+            return (val != null) ? new double[]
+                {
+                    val.doubleValue()
+                } : new double[0];
+        }
+    }
 }

@@ -43,5 +43,5 @@ while [ $I -le $# ]; do
     ARGS="$ARGS \"$x\""
     I=$((I+1))
 done
-eval $CMD $ARGS
+eval $CMD "$ARGS"
 

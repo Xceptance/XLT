@@ -38,6 +38,52 @@
     });
   }
 
+  function matchesQuery(text, query, metrics) {
+    var q = String(query == null ? "" : query).trim();
+    if (!q) return true;
+    if (typeof UI.matchesFilter === "function") {
+      return UI.matchesFilter(text, q, metrics || {});
+    }
+    return String(text == null ? "" : text).toLowerCase().indexOf(q.toLowerCase()) !== -1;
+  }
+
+  function buildOtherRunsCalloutHtml(items, st, nounPlural, nounSingular) {
+    var runs = CMP.getRuns ? CMP.getRuns() : [];
+    if (runs.length < 2 || !items || !items.length) return null;
+    var otherRuns = [];
+    runs.forEach(function (run, rIdx) {
+      if (rIdx === st.baseIdx || rIdx === st.targetIdx) return;
+      var sum = 0;
+      items.forEach(function (it) {
+        sum += Number((it && it.runs && it.runs[rIdx]) || 0);
+      });
+      if (sum > 0) {
+        otherRuns.push({ idx: rIdx, run: run, total: sum });
+      }
+    });
+    if (!otherRuns.length) return null;
+
+    var capNoun = nounPlural.charAt(0).toUpperCase() + nounPlural.slice(1);
+    var summaryList = otherRuns.map(function (o) {
+      return "Run #" + (o.idx + 1) + " (" + fmtInt(o.total) + ")";
+    }).join(", ");
+    var buttonsHtml = otherRuns.map(function (o) {
+      var rName = o.run && (o.run.commentHeadline || o.run.name) ? (" · " + (o.run.commentHeadline || o.run.name)) : "";
+      var unitLbl = o.total === 1 ? nounSingular : nounPlural;
+      return (
+        '<button type="button" class="btn-chip" data-select-target-run="' + o.idx + '">' +
+          "Set Target → Run #" + (o.idx + 1) + esc(rName) + " (" + fmtInt(o.total) + " " + esc(unitLbl) + ")" +
+        "</button>"
+      );
+    }).join("");
+
+    return (
+      "<strong>No " + esc(nounPlural) + " in selected comparison (Run #" + (st.baseIdx + 1) + " vs Run #" + (st.targetIdx + 1) + ").</strong>" +
+      "<p>" + esc(capNoun) + " were recorded in: " + esc(summaryList) + " — select it as Target to inspect:</p>" +
+      '<div class="cmp-run-jump-list">' + buttonsHtml + "</div>"
+    );
+  }
+
   function renderUnavailableNotice(containerId, title, detail) {
     var el = document.getElementById(containerId);
     if (!el) return;
@@ -51,19 +97,34 @@
 
   function wireViewToggleGroup(toolbarEl) {
     if (!toolbarEl) return;
-    var st = CMP.getState();
-    Array.prototype.forEach.call(toolbarEl.querySelectorAll("[data-cmp-view]"), function (b) {
-      b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === st.viewMode ? "true" : "false");
-    });
-    toolbarEl.addEventListener("click", function (e) {
-      var btn = e.target.closest("[data-cmp-view]");
-      if (!btn) return;
-      var mode = btn.getAttribute("data-cmp-view");
+    var syncPressed = function () {
+      var st = CMP.getState();
       Array.prototype.forEach.call(toolbarEl.querySelectorAll("[data-cmp-view]"), function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === st.viewMode ? "true" : "false");
       });
-      CMP.setState({ viewMode: mode });
+      Array.prototype.forEach.call(toolbarEl.querySelectorAll("[data-sort-basis]"), function (b) {
+        var basis = b.getAttribute("data-sort-basis");
+        var active = basis === "target" ? st.sortBasis === "target" : st.sortBasis !== "target";
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    };
+    syncPressed();
+    toolbarEl.addEventListener("click", function (e) {
+      var viewBtn = e.target.closest("[data-cmp-view]");
+      if (viewBtn) {
+        var mode = viewBtn.getAttribute("data-cmp-view");
+        CMP.setState({ viewMode: mode });
+        syncPressed();
+        return;
+      }
+      var basisBtn = e.target.closest("[data-sort-basis]");
+      if (basisBtn) {
+        var nextBasis = basisBtn.getAttribute("data-sort-basis") === "target" ? "target" : "abs";
+        CMP.setState({ sortBasis: nextBasis });
+        syncPressed();
+      }
     });
+    window.addEventListener("xlt-cmp-change", syncPressed);
     if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(toolbarEl);
   }
 
@@ -104,9 +165,19 @@
       var cntBadge = document.getElementById("dir-visible-count");
       if (!tbody) return;
 
-      var parsed = q.trim() && UI.parseSearchQuery ? UI.parseSearchQuery(q) : null;
+      var hasQuery = Boolean(q.trim());
       var visible = items.filter(function (it) {
-        return !parsed || UI.matchesParsedSearchQuery(it.name || "", parsed, {});
+        if (!hasQuery) return true;
+        var rB = (it.runs && it.runs[st.targetIdx]) || {};
+        var vB = function (k) { return rB[k] != null ? rB[k] : null; };
+        return matchesQuery(it.name || "", q, {
+          lcp: vB("lcp"),
+          cls: vB("cls"),
+          inp: vB("inp"),
+          fcp: vB("fcp"),
+          fid: vB("fid"),
+          ttfb: vB("ttfb")
+        });
       });
 
       if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " of " + fmtInt(items.length) + " shown";
@@ -117,8 +188,8 @@
         var cells = metrics.map(function (m) {
           var d = CMP.calcDelta(rA[m.key], rB[m.key]);
           var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: 2.0 });
-          var sortVal = d.valB !== null ? d.valB : (d.valA !== null ? d.valA : -1);
-          return '<td class="col-num" data-val="' + sortVal + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
+          var sortVal = d.valB !== null ? String(d.valB) : "";
+          return '<td class="col-num" data-val="' + esc(sortVal) + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
         }).join("");
         return (
           "<tr>" +
@@ -180,16 +251,31 @@
       });
     }
 
+    var errBodyEl = document.querySelector("#err-table tbody");
+    if (errBodyEl) {
+      errBodyEl.addEventListener("click", function (e) {
+        var jumpBtn = e.target.closest("[data-select-target-run]");
+        if (jumpBtn) {
+          CMP.setState({ targetIdx: Number(jumpBtn.getAttribute("data-select-target-run")) });
+        }
+      });
+    }
+
     function draw() {
       clearTableSortState("err-table");
       var st = CMP.getState();
-      var totalA = 0, totalB = 0, newSigs = 0, resolvedSigs = 0;
+      var byTarget = st.sortBasis === "target";
+      var countColLbl = document.getElementById("err-count-col-label");
+      if (countColLbl) countColLbl.textContent = byTarget ? "Count (B)" : "Count (Δ)";
+
+      var totalA = 0, totalB = 0, newSigs = 0, resolvedSigs = 0, activePairCount = 0;
 
       var enriched = items.map(function (it) {
         var cA = Number((it.runs && it.runs[st.baseIdx]) || 0);
         var cB = Number((it.runs && it.runs[st.targetIdx]) || 0);
         totalA += cA;
         totalB += cB;
+        if (cA > 0 || cB > 0) activePairCount++;
         var stTag;
         if (cA === 0 && cB > 0) { stTag = "new"; newSigs++; }
         else if (cA > 0 && cB === 0) { stTag = "resolved"; resolvedSigs++; }
@@ -202,7 +288,7 @@
       var kpis = document.getElementById("err-kpis");
       if (kpis) {
         var dTot = CMP.calcDelta(totalA, totalB);
-        var pc = CMP.polarityClass(dTot, "lower", 0);
+        var pc = CMP.polarityClass(dTot, "error", 0, { isError: true });
         kpis.innerHTML =
           '<article class="kpi-card"><span class="kpi-label">Target Errors (B)</span><div class="kpi-val' + (totalB > 0 ? " cell-err" : "") + '">' + fmtInt(totalB) + '</div><div class="kpi-sub">Baseline (A): ' + fmtInt(totalA) + "</div></article>" +
           '<article class="kpi-card"><span class="kpi-label">Net Error Delta</span><div class="kpi-val">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">Across matched signatures</div></article>' +
@@ -210,16 +296,19 @@
           '<article class="kpi-card"><span class="kpi-label">Resolved Signatures</span><div class="kpi-val" style="color:var(--status-pass-text)">' + fmtInt(resolvedSigs) + '</div><div class="kpi-sub">Cleared since Baseline (A)</div></article>';
       }
 
-      var parsed = q.trim() && UI.parseSearchQuery ? UI.parseSearchQuery(q) : null;
+      var hasQuery = Boolean(q.trim());
       var visible = enriched.filter(function (row) {
         if (row.cA === 0 && row.cB === 0) return false;
         if (statusFilter !== "all" && row.status !== statusFilter) return false;
-        if (parsed && UI.matchesParsedSearchQuery) {
+        if (hasQuery) {
           var txt = [row.item.testCaseName, row.item.actionName, row.item.requestName, row.item.message, row.status].join(" ");
-          if (!UI.matchesParsedSearchQuery(txt, parsed, { count: row.cB, errors: row.cB })) return false;
+          if (!matchesQuery(txt, q, { count: row.cB, errors: row.cB })) return false;
         }
         return true;
-      }).sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta) || (b.cB - a.cB); });
+      }).sort(function (a, b) {
+        if (byTarget) return (b.cB - a.cB) || (Math.abs(b.delta) - Math.abs(a.delta));
+        return (Math.abs(b.delta) - Math.abs(a.delta)) || (b.cB - a.cB);
+      });
 
       var cntBadge = document.getElementById("dir-visible-count");
       if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " shown";
@@ -227,7 +316,10 @@
       var tbody = document.querySelector("#err-table tbody");
       if (!tbody) return;
       if (!visible.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="cmp-empty-panel">No errors match the active runs or filters.</td></tr>';
+        var callout = activePairCount === 0 ? buildOtherRunsCalloutHtml(items, st, "errors", "error") : null;
+        tbody.innerHTML = '<tr><td colspan="6" class="cmp-empty-panel">' +
+          (callout || esc(activePairCount === 0 ? "No errors were recorded in the selected runs." : "No errors match the active filter.")) +
+          "</td></tr>";
         return;
       }
 
@@ -237,16 +329,17 @@
         var pillCls = row.status === "resolved" || row.status === "improved" ? "delta-good"
           : (row.status === "new" ? "delta-added" : (row.status === "regressed" ? "delta-bad" : "delta-flat"));
         var d = CMP.calcDelta(row.cA, row.cB);
-        var cd = CMP.buildComparisonCellData(d, fmtInt, "", "lower", st.viewMode, { deadband: 0, isError: true, absPill: true });
+        var cd = CMP.buildComparisonCellData(d, fmtInt, "", "error", st.viewMode, { deadband: 0, isError: true, absPill: true });
+        var sortVal = byTarget ? row.cB : row.delta;
 
         var tr = document.createElement("tr");
-        var scopeText = it.actionName + (it.requestName ? " / " + it.requestName : "");
+        var scopeText = (it.actionName || "") + (it.requestName ? " / " + it.requestName : "");
         tr.innerHTML =
           '<td class="col-idx">' + (idx + 1) + "</td>" +
           '<td class="col-cat"><span class="cmp-delta-pill ' + pillCls + '">' + esc(row.status.toUpperCase()) + "</span></td>" +
           '<td class="col-text"><strong>' + esc(it.testCaseName || "—") + '</strong><div class="name-cell-sub">' + esc(scopeText) + "</div></td>" +
           '<td class="col-text" style="white-space:normal;max-width:460px">' + esc(it.message || "(no message)") + "</td>" +
-          '<td class="col-num" data-val="' + row.delta + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
+          '<td class="col-num" data-val="' + sortVal + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
           '<td class="col-idx"><button type="button" class="drawer-btn" aria-expanded="false" aria-label="Toggle trace">▸</button></td>';
 
         var dBtn = tr.querySelector("button.drawer-btn");
@@ -298,34 +391,53 @@
     var searchEl = document.getElementById("dir-filter-input");
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
 
+    var evBodyEl = document.querySelector("#ev-table tbody");
+    if (evBodyEl) {
+      evBodyEl.addEventListener("click", function (e) {
+        var jumpBtn = e.target.closest("[data-select-target-run]");
+        if (jumpBtn) {
+          CMP.setState({ targetIdx: Number(jumpBtn.getAttribute("data-select-target-run")) });
+        }
+      });
+    }
+
     function draw() {
       clearTableSortState("ev-table");
       var st = CMP.getState();
-      var totA = 0, totB = 0;
-      items.forEach(function (it) {
-        totA += Number((it.runs && it.runs[st.baseIdx]) || 0);
-        totB += Number((it.runs && it.runs[st.targetIdx]) || 0);
+      var byTarget = st.sortBasis === "target";
+      var countColLbl = document.getElementById("ev-count-col-label");
+      if (countColLbl) countColLbl.textContent = byTarget ? "Count (B)" : "Count (Δ)";
+
+      var totA = 0, totB = 0, activePairCount = 0;
+      var enriched = items.map(function (it) {
+        var cA = Number((it.runs && it.runs[st.baseIdx]) || 0);
+        var cB = Number((it.runs && it.runs[st.targetIdx]) || 0);
+        totA += cA;
+        totB += cB;
+        if (cA > 0 || cB > 0) activePairCount++;
+        return { item: it, cA: cA, cB: cB, delta: cB - cA };
       });
 
       var kpis = document.getElementById("ev-kpis");
       if (kpis) {
         var dTot = CMP.calcDelta(totA, totB);
-        var pc = CMP.polarityClass(dTot, "warn", 0);
+        var pc = CMP.polarityClass(dTot, "warn", 0, { isEvent: true });
         kpis.innerHTML =
           '<article class="kpi-card"><span class="kpi-label">Target Events (B)</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + fmtInt(totB) + '</div><div class="kpi-sub">Baseline (A): ' + fmtInt(totA) + "</div></article>" +
           '<article class="kpi-card"><span class="kpi-label">Net Events Delta</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">Distinct event groups: ' + fmtInt(items.length) + "</div></article>";
       }
 
-      var parsed = q.trim() && UI.parseSearchQuery ? UI.parseSearchQuery(q) : null;
-      var visible = items.filter(function (it) {
-        var cA = Number((it.runs && it.runs[st.baseIdx]) || 0);
-        var cB = Number((it.runs && it.runs[st.targetIdx]) || 0);
-        if (cA === 0 && cB === 0) return false;
-        if (parsed && UI.matchesParsedSearchQuery) {
-          var txt = [it.testCaseName, it.name].concat(it.sampleMessages || []).join(" ");
-          if (!UI.matchesParsedSearchQuery(txt, parsed, { count: cB })) return false;
+      var hasQuery = Boolean(q.trim());
+      var visible = enriched.filter(function (row) {
+        if (row.cA === 0 && row.cB === 0) return false;
+        if (hasQuery) {
+          var txt = [row.item.testCaseName, row.item.name].concat(row.item.sampleMessages || []).join(" ");
+          if (!matchesQuery(txt, q, { count: row.cB, events: row.cB })) return false;
         }
         return true;
+      }).sort(function (a, b) {
+        if (byTarget) return (b.cB - a.cB) || (Math.abs(b.delta) - Math.abs(a.delta));
+        return (Math.abs(b.delta) - Math.abs(a.delta)) || (b.cB - a.cB);
       });
 
       var cntBadge = document.getElementById("dir-visible-count");
@@ -334,23 +446,26 @@
       var tbody = document.querySelector("#ev-table tbody");
       if (!tbody) return;
       if (!visible.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="cmp-empty-panel">No events match the selected runs or filter.</td></tr>';
+        var callout = activePairCount === 0 ? buildOtherRunsCalloutHtml(items, st, "events", "event") : null;
+        tbody.innerHTML = '<tr><td colspan="5" class="cmp-empty-panel">' +
+          (callout || esc(activePairCount === 0 ? "No events were recorded in the selected runs." : "No events match the active filter.")) +
+          "</td></tr>";
         return;
       }
 
-      tbody.innerHTML = visible.map(function (it, idx) {
-        var cA = Number((it.runs && it.runs[st.baseIdx]) || 0);
-        var cB = Number((it.runs && it.runs[st.targetIdx]) || 0);
-        var d = CMP.calcDelta(cA, cB);
+      tbody.innerHTML = visible.map(function (row, idx) {
+        var it = row.item;
+        var d = CMP.calcDelta(row.cA, row.cB);
         var cd = CMP.buildComparisonCellData(d, fmtInt, "", "warn", st.viewMode, { deadband: 0, isEvent: true, absPill: true });
         var sample = (it.sampleMessages && it.sampleMessages[0]) || "";
+        var sortVal = byTarget ? row.cB : row.delta;
         return (
           "<tr>" +
             '<td class="col-idx">' + (idx + 1) + "</td>" +
             '<td class="col-text">' + esc(it.testCaseName || "—") + "</td>" +
             '<td class="col-text"><strong class="cell-warn">' + esc(it.name || "—") + "</strong></td>" +
             '<td class="col-text" style="white-space:normal;max-width:440px">' + esc(sample || "—") + "</td>" +
-            '<td class="col-num" data-val="' + (cB - cA) + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
+            '<td class="col-num" data-val="' + sortVal + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>" +
           "</tr>"
         );
       }).join("");
@@ -491,18 +606,23 @@
     function syncTabRovingState(box) {
       if (!box) return;
       var btns = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
-      var hasNativeFg = typeof HTMLElement !== "undefined" && "focusGroup" in HTMLElement.prototype;
       btns.forEach(function (b) {
         var active = b.getAttribute("aria-selected") === "true" && !b.hidden;
         if (active) b.setAttribute("focusgroupstart", "");
         else b.removeAttribute("focusgroupstart");
-        if (!hasNativeFg) b.tabIndex = active ? 0 : -1;
+        b.tabIndex = active ? 0 : -1;
       });
     }
 
     function wireTablist(containerId, attrName, onSelect) {
       var box = document.getElementById(containerId);
       if (!box) return;
+      if (CMP.wireAccessibleTablist) {
+        CMP.wireAccessibleTablist(box, function (btn) {
+          onSelect(btn.getAttribute(attrName));
+        });
+        return;
+      }
       var btns = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
       function activate(btn, shouldFocus) {
         if (!btn || btn.hidden) return;
@@ -516,22 +636,20 @@
         if (!btn) return;
         activate(btn, false);
       });
-      if (typeof HTMLElement === "undefined" || !("focusGroup" in HTMLElement.prototype)) {
-        box.addEventListener("keydown", function (e) {
-          var visible = btns.filter(function (b) { return !b.hidden; });
-          var idx = visible.indexOf(e.target.closest('[role="tab"]'));
-          if (idx < 0 || visible.length < 2) return;
-          var rtl = getComputedStyle(box).direction === "rtl";
-          var nextIdx = -1;
-          if (e.key === "ArrowRight") nextIdx = (idx + (rtl ? -1 : 1) + visible.length) % visible.length;
-          else if (e.key === "ArrowLeft") nextIdx = (idx + (rtl ? 1 : -1) + visible.length) % visible.length;
-          else if (e.key === "Home") nextIdx = 0;
-          else if (e.key === "End") nextIdx = visible.length - 1;
-          else return;
-          e.preventDefault();
-          activate(visible[nextIdx], true);
-        });
-      }
+      box.addEventListener("keydown", function (e) {
+        var visible = btns.filter(function (b) { return !b.hidden; });
+        var idx = visible.indexOf(e.target.closest('[role="tab"]'));
+        if (idx < 0 || visible.length < 2) return;
+        var rtl = getComputedStyle(box).direction === "rtl";
+        var nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + (rtl ? -1 : 1) + visible.length) % visible.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx + (rtl ? 1 : -1) + visible.length) % visible.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = visible.length - 1;
+        else return;
+        e.preventDefault();
+        activate(visible[nextIdx], true);
+      });
       syncTabRovingState(box);
     }
 
@@ -1155,7 +1273,7 @@
           var errPctA = (baseRun.hits > 0 && errA !== null) ? fmtDec((errA * 100) / baseRun.hits, 3) + "%" : "";
           var errPctB = (targetRun.hits > 0 && errB !== null) ? fmtDec((errB * 100) / targetRun.hits, 3) + "%" : "";
           var errSub = (errPctA && errPctB) ? (errPctA + " → " + errPctB + " of hits") : "4xx, 5xx & status 0 responses";
-          fourthCard = renderNetKpi("HTTP Errors (4xx/5xx)", dErr, fmtInt, "lower", errSub, { deadband: 0, absPill: true });
+          fourthCard = renderNetKpi("HTTP Errors (4xx/5xx)", dErr, fmtInt, "error", errSub, { deadband: 0, absPill: true, isError: true });
         } else if (durA > 0 && durB > 0 && dRx.valA !== null && dRx.valB !== null) {
           var dBw = CMP.calcDelta(dRx.valA / durA, dRx.valB / durB);
           fourthCard = renderNetKpi("Avg Download Rate", dBw, function (v) { return fmtBytes(v) + "/s"; }, "neutral", "");
@@ -1200,8 +1318,8 @@
 
     function renderNetKpi(label, delta, fmtFn, pol, subText, opts) {
       opts = opts || {};
-      var pc = CMP.polarityClass(delta, pol, opts.deadband !== undefined ? opts.deadband : 1.0);
-      var pillTxt = opts.absPill ? CMP.formatAbsDelta(delta, fmtFn, "") : CMP.formatPct(delta);
+      var pc = CMP.polarityClass(delta, pol, opts.deadband !== undefined ? opts.deadband : 1.0, opts);
+      var pillTxt = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, "") : CMP.formatPct(delta);
       return (
         '<article class="kpi-card">' +
           '<div class="cmp-kpi-head"><span class="kpi-label">' + esc(label) + '</span><span class="cmp-delta-pill ' + pc + '">' + esc(pillTxt) + "</span></div>" +
@@ -1293,37 +1411,83 @@
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
 
     function fmtValPair(a, b) {
-      var sa = a == null ? "—" : String(a);
-      var sb = b == null ? "—" : String(b);
+      var sa = (a == null || a === "") ? "—" : String(a);
+      var sb = (b == null || b === "") ? "—" : String(b);
       if (sa === sb) return esc(sb);
       return '<span class="cmp-cell-base">' + esc(sa) + '</span> <span class="cmp-cell-arrow">→</span> <strong class="cell-warn">' + esc(sb) + "</strong>";
+    }
+
+    function readLpIterations(entry) {
+      if (!entry) return null;
+      if (entry.iterations !== undefined && entry.iterations !== null) return entry.iterations;
+      if (entry.numberOfIterations !== undefined && entry.numberOfIterations !== null) return entry.numberOfIterations;
+      return null;
+    }
+
+    function fmtOptionalCount(v) {
+      if (v === null || v === undefined || v === "") return null;
+      var s = String(v).trim();
+      if (!s) return null;
+      if (/^-?\d+$/.test(s)) return fmtInt(Number(s));
+      var n = Number(s);
+      return Number.isFinite(n) ? fmtInt(n) : s;
     }
 
     function draw() {
       clearTableSortState("cfg-lp-table");
       clearTableSortState("cfg-props-table");
       var st = CMP.getState();
+      var hasQuery = Boolean(q.trim());
 
       // Load Profile table
       var lpBody = document.querySelector("#cfg-lp-table tbody");
       var profiles = cfg.loadProfiles || [];
       if (lpBody) {
+        var presentProfiles = [];
+        profiles.forEach(function (lp) {
+          var a = lp.runs && lp.runs[st.baseIdx];
+          var b = lp.runs && lp.runs[st.targetIdx];
+          if (!a && !b) return;
+          var lpStatus = !a ? "added" : (!b ? "removed" : (JSON.stringify(a) !== JSON.stringify(b) ? "changed" : "same"));
+          var iterA = readLpIterations(a);
+          var iterB = readLpIterations(b);
+          if (hasQuery) {
+            var lpTxt = [
+              lp.name || "",
+              lp.className || "",
+              (a && a.users) || "",
+              (b && b.users) || "",
+              iterA != null ? String(iterA) : "",
+              iterB != null ? String(iterB) : "",
+              (a && a.arrivalRate) || "",
+              (b && b.arrivalRate) || "",
+              lpStatus
+            ].join(" ");
+            var numUsers = b && b.users != null && Number.isFinite(Number(b.users)) ? Number(b.users) : null;
+            if (!matchesQuery(lpTxt, q, { count: numUsers })) return;
+          }
+          presentProfiles.push({ lp: lp, a: a, b: b, iterA: iterA, iterB: iterB, status: lpStatus });
+        });
+
         if (!profiles.length) {
-          lpBody.innerHTML = '<tr><td colspan="7" class="cell-muted" style="text-align:center">No load profile recorded</td></tr>';
+          lpBody.innerHTML = '<tr><td colspan="8" class="cell-muted" style="text-align:center">No load profile recorded</td></tr>';
+        } else if (!presentProfiles.length) {
+          lpBody.innerHTML = '<tr><td colspan="8" class="cmp-empty-panel">' +
+            esc(hasQuery ? "No load profile scenarios match the active filter." : "No load profile recorded for the selected runs.") +
+            "</td></tr>";
         } else {
-          lpBody.innerHTML = profiles.map(function (lp) {
-            var a = lp.runs && lp.runs[st.baseIdx];
-            var b = lp.runs && lp.runs[st.targetIdx];
-            if (!a && !b) return "";
-            var tag = !a ? '<span class="cmp-delta-pill delta-added">Added</span>'
-              : (!b ? '<span class="cmp-delta-pill delta-removed">Removed</span>'
-                : (JSON.stringify(a) !== JSON.stringify(b)
+          lpBody.innerHTML = presentProfiles.map(function (row) {
+            var lp = row.lp, a = row.a, b = row.b;
+            var tag = row.status === "added" ? '<span class="cmp-delta-pill delta-added">Added</span>'
+              : (row.status === "removed" ? '<span class="cmp-delta-pill delta-removed">Removed</span>'
+                : (row.status === "changed"
                   ? '<span class="cmp-delta-pill delta-warn">Changed</span>'
                   : '<span class="cmp-delta-pill delta-flat">Same</span>'));
             return (
               "<tr>" +
                 '<td class="col-text"><strong>' + esc(lp.name) + '</strong><div class="name-cell-sub">' + esc(lp.className) + "</div></td>" +
-                '<td class="col-num">' + fmtValPair(a && a.users, b && b.users) + "</td>" +
+                '<td class="col-num">' + fmtValPair(fmtOptionalCount(a && a.users), fmtOptionalCount(b && b.users)) + "</td>" +
+                '<td class="col-num">' + fmtValPair(fmtOptionalCount(row.iterA), fmtOptionalCount(row.iterB)) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a && a.arrivalRate, b && b.arrivalRate) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.rampUp) : null, b ? fmtDurationHms(b.rampUp) : null) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.measurement) : null, b ? fmtDurationHms(b.measurement) : null) + "</td>" +
@@ -1341,7 +1505,6 @@
       var propCount = document.getElementById("cfg-prop-count");
       if (!propBody) return;
 
-      var parsed = q.trim() && UI.parseSearchQuery ? UI.parseSearchQuery(q) : null;
       var diffTotal = 0;
       var filtered = [];
 
@@ -1352,8 +1515,8 @@
         var status = vA == null ? "added" : (vB == null ? "removed" : (vA !== vB ? "changed" : "same"));
         if (status !== "same") diffTotal++;
         if (diffOnly && status === "same") return;
-        if (parsed && UI.matchesParsedSearchQuery) {
-          if (!UI.matchesParsedSearchQuery([p.key, vA || "", vB || "", status].join(" "), parsed, {})) return;
+        if (hasQuery) {
+          if (!matchesQuery([p.key, vA || "", vB || "", status].join(" "), q, {})) return;
         }
         filtered.push({ key: p.key, vA: vA, vB: vB, status: status });
       });

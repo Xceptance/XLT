@@ -115,6 +115,39 @@
 
     if (!tbody || !thead) return;
 
+    function detectTimezoneLabel() {
+      var tzRe = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+(.+)$/;
+      for (var i = 0; i < rowsData.length; i++) {
+        var tStr = rowsData[i] && rowsData[i].time ? String(rowsData[i].time).trim() : "";
+        if (tStr) {
+          var m = tzRe.exec(tStr);
+          if (m && m[1]) return m[1].trim();
+        }
+      }
+      var rgCfg = window.XLT_META && window.XLT_META.reportGeneratorConfig;
+      if (rgCfg && rgCfg.timeZoneLabel) return String(rgCfg.timeZoneLabel).trim();
+      var startStr = window.XLT_META && window.XLT_META.startTime ? String(window.XLT_META.startTime).trim() : "";
+      if (startStr) {
+        var sm = tzRe.exec(startStr);
+        if (sm && sm[1]) return sm[1].trim();
+      }
+      return "UTC";
+    }
+
+    function stripTrailingTz(timeStr, tz) {
+      var s = String(timeStr || "").trim();
+      if (tz && s.length > tz.length + 1 && s.slice(-(tz.length + 1)) === " " + tz) {
+        return s.slice(0, -(tz.length + 1));
+      }
+      return s;
+    }
+
+    var detectedTz = detectTimezoneLabel();
+    var timeThSpan = thead.querySelector('th[data-key="time"] .th-sort-btn > span');
+    if (timeThSpan) {
+      timeThSpan.textContent = "Timestamp (" + detectedTz + ")";
+    }
+
     if (!rowsData.length) {
       if (chipWrap) chipWrap.innerHTML = "";
       if (countBadge) countBadge.textContent = "0 requests";
@@ -170,13 +203,15 @@
         var dnsCount = r.ips ? r.ips.length : 0;
 
         var mCls = "method-" + String(r.method || "get").toLowerCase();
+        var timeDisp = stripTrailingTz(r.time, detectedTz);
+        var safeFullUrl = urlStr && UI.safeHref ? UI.safeHref(urlStr, "") : urlStr;
         tr.innerHTML =
           '<td class="col-num">' + fmtInt(r.rank) + "</td>" +
           '<td class="col-num cell-warn">' + fmtInt(r.runtime) + "</td>" +
           '<td class="col-num cg-alt">' + bMean + "</td>" +
           bPctCell +
-          '<td class="col-text">' + esc(String(r.time || "").replace(" UTC", "")) + "</td>" +
-          '<td class="col-text"><div class="name-cell-wrap">' +
+          '<td class="col-text">' + esc(timeDisp) + "</td>" +
+          '<td class="col-text" data-copy="' + esc(r.name || "") + '"><div class="name-cell-wrap">' +
             '<button type="button" class="drawer-btn" aria-expanded="false" title="Toggle full URL &amp; socket details">▸</button>' +
             '<a class="name-cell-text" href="' + esc(reqHref) + '" title="' + esc(r.name) + '">' + esc(r.name) + "</a>" +
           "</div></td>" +
@@ -188,10 +223,10 @@
           '<td class="col-num">' + fmtInt(r.send) + "</td>" +
           '<td class="col-num">' + fmtInt(r.busy) + "</td>" +
           '<td class="col-num">' + fmtInt(r.recv) + "</td>" +
-          '<td class="col-num cg-alt">' + fmtInt(r.ttfb) + "</td>" +
-          '<td class="col-num cg-alt">' + fmtInt(r.ttlb) + "</td>" +
-          '<td class="col-num">' + fmtInt(r.bytesSent) + "</td>" +
-          '<td class="col-num">' + fmtInt(r.bytesReceived) + "</td>" +
+          '<td class="col-num">' + fmtInt(r.ttfb) + "</td>" +
+          '<td class="col-num">' + fmtInt(r.ttlb) + "</td>" +
+          '<td class="col-num cg-alt">' + fmtInt(r.bytesSent) + "</td>" +
+          '<td class="col-num cg-alt">' + fmtInt(r.bytesReceived) + "</td>" +
           '<td class="col-text" title="' + esc(urlStr) + '">' + esc(shortUrl) + "</td>";
 
         var drawerTr = document.createElement("tr");
@@ -204,7 +239,11 @@
             '<div class="drawer-box" style="grid-column: span 2;">' +
               "<h4>Captured Full Request URL &amp; Request ID</h4>" +
               '<div style="font-family:var(--font-mono);font-size:11.5px;word-break:break-all;margin-bottom:6px;">' +
-                (urlStr ? '<a href="' + esc(urlStr) + '" target="_blank" rel="noopener">' + esc(urlStr) + " ↗</a>" : "—") +
+                (urlStr
+                  ? (safeFullUrl
+                      ? '<a href="' + esc(safeFullUrl) + '" target="_blank" rel="noopener">' + esc(urlStr) + " ↗</a>"
+                      : esc(urlStr))
+                  : "—") +
               "</div>" +
               '<div class="cell-muted" style="font-size:11px;">Request ID: <code>' + esc(r.requestId || "—") + "</code> • Content-Type: <code>" + esc(r.contentType || "—") + "</code></div>" +
             "</div>" +
@@ -240,8 +279,10 @@
 
         frag.appendChild(tr);
         frag.appendChild(drawerTr);
+        var filterItem = Object.assign({}, r, { basePct: basePctVal });
         records.push({
           item: r,
+          filterItem: filterItem,
           basePct: basePctVal,
           tr: tr,
           drawerTr: drawerTr,
@@ -272,7 +313,7 @@
           chipOk = r.conn >= 1000;
         }
 
-        var textOk = UI.matchesFilter(rec.blob, query, r);
+        var textOk = UI.matchesFilter(rec.blob, query, rec.filterItem);
 
         var show = chipOk && textOk;
         rec.tr.hidden = !show;
@@ -284,12 +325,24 @@
       var factor = sortDir === "ascending" ? 1 : -1;
       var isText = sortKey === "name" || sortKey === "method" || sortKey === "usedIp" || sortKey === "time" || sortKey === "url";
       records.sort(function (a, b) {
-        var va = sortKey === "basePct" ? a.basePct : a.item[sortKey];
-        var vb = sortKey === "basePct" ? b.basePct : b.item[sortKey];
+        var rawA = sortKey === "basePct" ? a.basePct : a.item[sortKey];
+        var rawB = sortKey === "basePct" ? b.basePct : b.item[sortKey];
         if (isText) {
-          return factor * collator.compare(String(va || ""), String(vb || ""));
+          var sa = String(rawA == null ? "" : rawA).trim();
+          var sb = String(rawB == null ? "" : rawB).trim();
+          if (!sa && !sb) return 0;
+          if (!sa) return 1;
+          if (!sb) return -1;
+          return factor * collator.compare(sa, sb);
         }
-        return factor * ((Number(va) || 0) - (Number(vb) || 0));
+        var va = (rawA === null || rawA === undefined || rawA === "") ? NaN : Number(rawA);
+        var vb = (rawB === null || rawB === undefined || rawB === "") ? NaN : Number(rawB);
+        var aMissing = !Number.isFinite(va);
+        var bMissing = !Number.isFinite(vb);
+        if (aMissing && bMissing) return 0;
+        if (aMissing) return 1;
+        if (bMissing) return -1;
+        return va === vb ? 0 : factor * (va < vb ? -1 : 1);
       });
 
       var frag = document.createDocumentFragment();
@@ -331,6 +384,14 @@
       filterInput.addEventListener("input", function () {
         query = filterInput.value;
         applyFilterAndSort();
+      });
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          query = "";
+          applyFilterAndSort();
+        }
       });
     }
 

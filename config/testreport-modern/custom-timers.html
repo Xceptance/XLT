@@ -252,7 +252,7 @@
         if (kpiGrid) {
           kpiGrid.innerHTML =
             '<article class="kpi-card"><span class="kpi-label">Custom Timers Total</span><div class="kpi-val" style="color:var(--text-muted);">0</div><div class="kpi-sub">No custom timers recorded in this run</div></article>' +
-            '<article class="kpi-card"><span class="kpi-label">Fleet Mean Duration</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No timing samples</div></article>' +
+            '<article class="kpi-card"><span class="kpi-label">Aggregate Mean Duration</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No timing samples</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Timer Error Rate</span><div class="kpi-val" style="color:var(--status-pass-text);">0.0%</div><div class="kpi-sub">0 errors</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Peak Timer Latency</span><div class="kpi-val" style="color:var(--text-muted);">—</div><div class="kpi-sub">No custom timer series</div></article>';
         }
@@ -273,7 +273,7 @@
             '<div class="kpi-sub">Across <strong>' + fmtInt(nonAgg.length) + ' custom timer' + (nonAgg.length === 1 ? '' : 's') + '</strong> (' + fmtDec(totals.rate || 0, 2) + ' /s, ' + fmtInt(totals.cph || 0) + ' /h)</div>' +
           '</article>' +
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Fleet Mean Duration</span>' +
+            '<span class="kpi-label">Aggregate Mean Duration</span>' +
             '<div class="kpi-val">' + fmtInt(totals.mean || 0) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">ms</span></div>' +
             '<div class="kpi-sub">' + pctSub + '</div>' +
           '</article>' +

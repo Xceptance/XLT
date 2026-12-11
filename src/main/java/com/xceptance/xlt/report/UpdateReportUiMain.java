@@ -20,6 +20,7 @@ import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Properties;
 
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.DefaultParser;
@@ -56,6 +57,8 @@ public final class UpdateReportUiMain
 
     private static final String OPTION_HELP = "help";
 
+    private static final String OPTION_PROPERTY_DEFINITION = "D";
+
     private final Options options;
 
     private File reportDir;
@@ -63,6 +66,8 @@ public final class UpdateReportUiMain
     private boolean helpRequested;
 
     private Boolean linkToReportsOverride;
+
+    private Properties commandLineProperties;
 
     private UpdateReportUiMain()
     {
@@ -129,6 +134,12 @@ public final class UpdateReportUiMain
         {
             helpRequested = true;
             return;
+        }
+
+        commandLineProperties = cmdLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
+        for (final String propName : commandLineProperties.stringPropertyNames())
+        {
+            System.setProperty(propName, commandLineProperties.getProperty(propName));
         }
 
         if (cmdLine.hasOption(XltConstants.COMMANDLINE_OPTION_LINK_TO_REPORTS))
@@ -220,11 +231,11 @@ public final class UpdateReportUiMain
         {
             if (new File(targetReportDir, XltConstants.DIFF_REPORT_XML_FILENAME).isFile())
             {
-                return new DiffReportGeneratorConfiguration(homeDir, configDir, null).isLinkToReports();
+                return new DiffReportGeneratorConfiguration(homeDir, configDir, commandLineProperties).isLinkToReports();
             }
             if (new File(targetReportDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile())
             {
-                return new TrendReportGeneratorConfiguration(homeDir, configDir, null).isLinkToReports();
+                return new TrendReportGeneratorConfiguration(homeDir, configDir, commandLineProperties).isLinkToReports();
             }
         }
         catch (final Exception e)
@@ -255,6 +266,13 @@ public final class UpdateReportUiMain
                                                 "whether or not to link diff/trend reports to single-run reports (default: no)");
         linkToReports.setArgName("yes|no");
         opts.addOption(linkToReports);
+
+        final Option propertyDefinition = new Option(OPTION_PROPERTY_DEFINITION, true, "override a property from file");
+        propertyDefinition.setValueSeparator('=');
+        propertyDefinition.setArgName("property=value");
+        propertyDefinition.setArgs(2);
+        opts.addOption(propertyDefinition);
+
         return opts;
     }
 }

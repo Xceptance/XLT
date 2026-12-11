@@ -131,7 +131,7 @@
     <section class="chart-workbench unpinned" id="workbench-section">
       <header class="workbench-header">
         <div class="workbench-title-area">
-          <span class="wb-badge" id="wb-badge" hidden>FLEET</span>
+          <span class="wb-badge" id="wb-badge" hidden>AGENTS</span>
           <span class="workbench-name" id="wb-name">All Agents</span>
         </div>
 
@@ -286,8 +286,16 @@
           '</article>';
       }
 
+      var globalNoCharts = Boolean(window.XLT_META && window.XLT_META.chartsGenerated === false);
+      var agentChartsGenerated = data.chartsGenerated !== false &&
+        (!window.XLT_META || (window.XLT_META.chartsGenerated !== false && window.XLT_META.agentChartsGenerated !== false));
+
       wb.init({
         entityLabel: "Agent",
+        chartsGenerated: agentChartsGenerated,
+        noChartsMessageHtml: globalNoCharts
+          ? 'Charts were not generated for this report (<code>-noCharts</code>).'
+          : 'Agent charts were not generated for this report (<code>-noAgentCharts</code>).',
         items: allItems,
         includeAggregateRowInTable: false,
         defaultSort: { key: "name", dir: "ascending" },

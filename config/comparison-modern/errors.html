@@ -86,6 +86,11 @@
               <button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="false">Δ% Only</button>
             </div>
             <span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>
+            <div class="cmp-toggle-group" role="group" aria-label="Numeric sort basis">
+              <button type="button" class="cmp-toggle-btn" data-sort-basis="abs" aria-pressed="true">Sort: Δ</button>
+              <button type="button" class="cmp-toggle-btn" data-sort-basis="target" aria-pressed="false">Target (B)</button>
+            </div>
+            <span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>
             <div class="cmp-toggle-group" role="group" aria-label="Error status filter">
               <button type="button" class="cmp-toggle-btn" data-status-filter="all" aria-pressed="true">All</button>
               <button type="button" class="cmp-toggle-btn" data-status-filter="new" aria-pressed="false">New</button>
@@ -104,7 +109,7 @@
                 <th scope="col" class="col-cat col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Status</span><span class="sort-icon" aria-hidden="true"></span></button></th>
                 <th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Test Case &amp; Scope</span><span class="sort-icon" aria-hidden="true"></span></button></th>
                 <th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Error Message</span><span class="sort-icon" aria-hidden="true"></span></button></th>
-                <th scope="col" class="col-num" data-type="number"><button type="button" class="th-sort-btn"><span>Count</span><span class="sort-icon" aria-hidden="true"></span></button></th>
+                <th scope="col" class="col-num" data-type="number"><button type="button" class="th-sort-btn"><span id="err-count-col-label">Count (Δ)</span><span class="sort-icon" aria-hidden="true"></span></button></th>
                 <th scope="col" class="col-idx" aria-label="Stack trace"></th>
               </tr>
             </thead>

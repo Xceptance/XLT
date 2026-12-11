@@ -51,6 +51,7 @@ import org.jfree.chart.title.Title;
 import org.jfree.chart.ui.HorizontalAlignment;
 import org.jfree.chart.ui.Layer;
 import org.jfree.chart.ui.RectangleInsets;
+import org.jfree.data.Range;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -447,7 +448,12 @@ public class XltChartTheme extends StandardChartTheme
 
         final ValueAxis domainAxis = xyPlot.getDomainAxis();
         final ValueAxis rangeAxis = xyPlot.getRangeAxis();
-        final boolean isSideHistogram = domainAxis != null && !domainAxis.isVisible() && rangeAxis != null && !rangeAxis.isVisible();
+        final boolean isSideHistogram = domainAxis != null && !domainAxis.isVisible()
+            && ((rangeAxis != null && !rangeAxis.isVisible())
+                || xyPlot.getRenderer() instanceof ModernHistogramBarRenderer
+                || (xyPlot.getParent() instanceof CombinedRangeXYPlot
+                    && xyPlot.getRenderer() instanceof XYBarRenderer barRenderer
+                    && barRenderer.getUseYInterval()));
 
         xyPlot.setDomainGridlinesVisible(!isSideHistogram);
         if (!isSideHistogram)
@@ -466,11 +472,15 @@ public class XltChartTheme extends StandardChartTheme
         xyPlot.setRangeZeroBaselinePaint(MODERN_BASELINE_PAINT);
         xyPlot.setRangeZeroBaselineStroke(MODERN_BASELINE_STROKE);
 
-        if (rangeAxis instanceof NumberAxis && !(rangeAxis instanceof LogarithmicAxis) && rangeAxis.isAutoRange()
+        if (!isSideHistogram && rangeAxis instanceof NumberAxis && !(rangeAxis instanceof LogarithmicAxis) && rangeAxis.isAutoRange()
             && rangeAxis.getLowerBound() < 0.0 && rangeAxis.getUpperBound() <= 1.0)
         {
-            // Anchor empty/all-zero subplots so the zero baseline sits cleanly at the bottom
-            rangeAxis.setRange(0.0, 1.0);
+            final Range dataRange = xyPlot.getDataRange(rangeAxis);
+            if (dataRange == null || (dataRange.getLowerBound() >= 0.0 && dataRange.getUpperBound() == 0.0))
+            {
+                // Anchor empty/all-zero subplots so the zero baseline sits cleanly at the bottom
+                rangeAxis.setRange(0.0, 1.0);
+            }
         }
 
         // Add a clean left vertical spine for the right-hand distribution histogram

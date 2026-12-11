@@ -86,11 +86,11 @@ bin/create_report.sh -Dcom.xceptance.xlt.reportgenerator.ui=classic -pdf \
   -o reports/reg-run-3-classic results/regression/run-3-regression
 
 # Classic Comparison (Diff) report
-JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.diffreportgenerator.ui=classic" \
-  bin/create_diff_report.sh -o reports/reg-diff-classic reports/reg-run-1-classic reports/reg-run-3-classic
+bin/create_diff_report.sh -Dcom.xceptance.xlt.diffreportgenerator.ui=classic \
+  -o reports/reg-diff-classic reports/reg-run-1-classic reports/reg-run-3-classic
 
 # Classic Multi-Run Trend report (N = 3)
-JDK_JAVA_OPTIONS="-Dcom.xceptance.xlt.trendreportgenerator.ui=classic" \
-  bin/create_trend_report.sh -o reports/reg-trend-classic \
+bin/create_trend_report.sh -Dcom.xceptance.xlt.trendreportgenerator.ui=classic \
+  -o reports/reg-trend-classic \
   reports/reg-run-1-classic reports/reg-run-2-classic reports/reg-run-3-classic
 ```

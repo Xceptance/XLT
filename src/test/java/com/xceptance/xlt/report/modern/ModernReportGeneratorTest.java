@@ -24,8 +24,10 @@ import static org.junit.Assert.assertTrue;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -33,6 +35,8 @@ import org.junit.rules.TemporaryFolder;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.xceptance.xlt.report.ReportGeneratorConfiguration;
+import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
 
 public class ModernReportGeneratorTest
 {
@@ -828,6 +832,204 @@ public class ModernReportGeneratorTest
         assertTrue(renderedMd.contains("<table>"));
         assertTrue(renderedMd.contains("<pre><code>"));
         assertTrue(renderedMd.contains("<blockquote>"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testReportGeneratorConfigInMetaChartJsWrappersEmptyExceptionLegacyTimestampsAgentsAndLoadProfile() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("contract-report");
+        final File chartsTxDir = new File(reportDir, "charts/transactions");
+        final File chartsReqDir = new File(reportDir, "charts/requests");
+        final File chartsAgentsDir = new File(reportDir, "charts/agents/ac01:8500");
+        assertTrue(chartsTxDir.mkdirs());
+        assertTrue(chartsReqDir.mkdirs());
+        assertTrue(chartsAgentsDir.mkdirs());
+
+        final String txSeriesJson = "[[1788177600000,120.5,80,210,1.5],[1788177660000,135.0,90,240,2.0]]";
+        final String reqSeriesJson = "[[1788177600000,45.0,20,95,4.0]]";
+        Files.writeString(new File(chartsTxDir, "TOrder.json").toPath(), txSeriesJson, StandardCharsets.UTF_8);
+        Files.writeString(new File(chartsReqDir, "SubmitOrder.json").toPath(), reqSeriesJson, StandardCharsets.UTF_8);
+        Files.write(new File(chartsAgentsDir, "CpuUsage.webp").toPath(), new byte[] { 'R', 'I', 'F', 'F' });
+
+        final String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>ContractSuite</projectName>
+                <reportGeneratorConfiguration>
+                  <timeZoneLabel>Europe/Berlin</timeZoneLabel>
+                  <timeZoneOffset>7200000</timeZoneOffset>
+                  <slowestRequestsTotal>250</slowestRequestsTotal>
+                  <slowestRequestsPerBucket>15</slowestRequestsPerBucket>
+                  <slowestRequestsMinRuntime>2000</slowestRequestsMinRuntime>
+                  <slowestRequestsMaxRuntime>300000</slowestRequestsMaxRuntime>
+                  <dynamicChartsEnabled>true</dynamicChartsEnabled>
+                </reportGeneratorConfiguration>
+                <loadProfile>
+                  <testCase>
+                    <userName>TOrder</userName>
+                    <testCaseClassName>com.acme.TOrder</testCaseClassName>
+                    <numberOfUsers>12</numberOfUsers>
+                    <numberOfUsersPercentage>100.0</numberOfUsersPercentage>
+                    <numberOfIterations>0</numberOfIterations>
+                    <arrivalRate>0</arrivalRate>
+                    <initialDelay>10</initialDelay>
+                    <warmUpPeriod>45</warmUpPeriod>
+                    <rampUpPeriod>30</rampUpPeriod>
+                    <measurementPeriod>300</measurementPeriod>
+                    <shutdownPeriod>15</shutdownPeriod>
+                    <actionThinkTime>1000</actionThinkTime>
+                    <actionThinkTimeDeviation>200</actionThinkTimeDeviation>
+                  </testCase>
+                </loadProfile>
+              </configuration>
+              <general>
+                <startTime>2026-08-31 12:00:00.345 UTC</startTime>
+                <endTime>2026-08-31 12:05:00.7 UTC</endTime>
+                <duration>300</duration>
+              </general>
+              <summary>
+                <transactions><name>Totals</name><count>10</count><errors>3</errors><errorPercentage>30.0</errorPercentage></transactions>
+                <agents><name>All Agents</name><transactions>10</transactions><transactionErrors>3</transactionErrors></agents>
+              </summary>
+              <transactions/>
+              <actions/>
+              <requests/>
+              <agents>
+                <agent>
+                  <name>ac01:8500</name>
+                  <transactions>10</transactions>
+                  <transactionErrors>3</transactionErrors>
+                </agent>
+              </agents>
+              <errors>
+                <transactionErrorOverviewCharts>
+                  <chart>
+                    <id>0</id>
+                    <title></title>
+                  </chart>
+                </transactionErrorOverviewCharts>
+                <error>
+                  <count>3</count>
+                  <testCaseName>TOrder</testCaseName>
+                  <actionName>PlaceOrder</actionName>
+                  <message></message>
+                  <trace>java.lang.NullPointerException
+            \tat com.acme.TOrder.placeOrder(TOrder.java:42)</trace>
+                  <detailChartID>1</detailChartID>
+                </error>
+              </errors>
+            </testreport>
+            """;
+        Files.writeString(new File(reportDir, "testreport.xml").toPath(), xml, StandardCharsets.UTF_8);
+
+        final ModernReportGenerator generator = new ModernReportGenerator();
+        generator.generateReportBundles(reportDir);
+
+        // 1. XLT_META.reportGeneratorConfig presence (matching XLT_CONFIG.reportGeneratorConfig)
+        final Map<String, Object> meta = readJsBundle(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        final Map<String, Object> cfgBundle = readJsBundle(new File(reportDir, "js/config-data.js"), "XLT_CONFIG");
+        final Map<String, Object> metaRgCfg = (Map<String, Object>) meta.get("reportGeneratorConfig");
+        assertNotNull("Expected reportGeneratorConfig in XLT_META", metaRgCfg);
+        assertEquals("Europe/Berlin", metaRgCfg.get("timeZoneLabel"));
+        assertEquals(7_200_000L, ((Number) metaRgCfg.get("timeZoneOffset")).longValue());
+        assertEquals(250L, ((Number) metaRgCfg.get("slowestRequestsTotal")).longValue());
+        assertEquals(Boolean.TRUE, metaRgCfg.get("dynamicChartsEnabled"));
+        assertEquals(cfgBundle.get("reportGeneratorConfig"), metaRgCfg);
+
+        // 2. charts/<type>/<name>.js wrapper generation & escaping
+        final File txJsWrapper = new File(chartsTxDir, "TOrder.js");
+        final File reqJsWrapper = new File(chartsReqDir, "SubmitOrder.js");
+        assertTrue("Expected charts/transactions/TOrder.js wrapper", txJsWrapper.isFile());
+        assertTrue("Expected charts/requests/SubmitOrder.js wrapper", reqJsWrapper.isFile());
+        assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/transactions/TOrder.json\","
+                         + txSeriesJson + ");\n",
+                     Files.readString(txJsWrapper.toPath(), StandardCharsets.UTF_8));
+        assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/requests/SubmitOrder.json\","
+                         + reqSeriesJson + ");\n",
+                     Files.readString(reqJsWrapper.toPath(), StandardCharsets.UTF_8));
+
+        final String escapedWrapper = ModernReportGenerator.buildChartSeriesJsWrapper("requests", "a\"b\\c", "[[1,2,1,3,1]]");
+        assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/requests/a\\\"b\\\\c.json\",[[1,2,1,3,1]]);\n",
+                     escapedWrapper);
+
+        // 3. Legacy fractional-second (.SSS and .S) timestamps
+        final long expectedStartMs = Instant.parse("2026-08-31T12:00:00.345Z").toEpochMilli();
+        final long expectedEndMs = Instant.parse("2026-08-31T12:05:00.700Z").toEpochMilli();
+        assertEquals(expectedStartMs, ((Number) meta.get("startTimeMs")).longValue());
+        assertEquals(expectedEndMs, ((Number) meta.get("endTimeMs")).longValue());
+
+        // 4. Empty-message exception maps to t0.webp (overviewChartId = "0", chartId = "0")
+        final Map<String, Object> errors = readJsBundle(new File(reportDir, "js/errors-data.js"), "XLT_ERRORS");
+        final List<Map<String, Object>> incidents = (List<Map<String, Object>>) errors.get("incidents");
+        assertEquals(1, incidents.size());
+        assertEquals("", incidents.get(0).get("message"));
+        assertEquals("0", incidents.get(0).get("overviewChartId"));
+        assertEquals("1", incidents.get(0).get("detailChartId"));
+        final List<Map<String, Object>> byMsg = (List<Map<String, Object>>) errors.get("overviewByMessage");
+        assertEquals(1, byMsg.size());
+        assertEquals("(No error message)", byMsg.get(0).get("message"));
+        assertEquals("0", byMsg.get(0).get("chartId"));
+
+        // 5. Agent chartBase raw directory resolution & agentChartsGenerated flag
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("agentChartsGenerated"));
+        final Map<String, Object> agents = readJsBundle(new File(reportDir, "js/agents-data.js"), "XLT_AGENTS");
+        assertEquals(Boolean.TRUE, agents.get("chartsGenerated"));
+        final List<Map<String, Object>> agentItems = (List<Map<String, Object>>) agents.get("items");
+        assertEquals(2, agentItems.size());
+        assertEquals("All Agents", agentItems.get(0).get("chartBase"));
+        assertEquals("ac01:8500", agentItems.get(1).get("chartBase"));
+
+        // Simulate -noAgentCharts (delete charts/agents while charts/transactions remains)
+        org.apache.commons.io.FileUtils.deleteDirectory(new File(reportDir, "charts/agents"));
+        generator.generateReportBundles(reportDir);
+        final Map<String, Object> metaNoAgentCharts = readJsBundle(new File(reportDir, "js/report-meta.js"), "XLT_META");
+        final Map<String, Object> agentsNoCharts = readJsBundle(new File(reportDir, "js/agents-data.js"), "XLT_AGENTS");
+        assertEquals(Boolean.TRUE, metaNoAgentCharts.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, metaNoAgentCharts.get("agentChartsGenerated"));
+        assertEquals(Boolean.FALSE, agentsNoCharts.get("chartsGenerated"));
+
+        // 6. Load profile initialDelay, warmUpPeriod, shutdownPeriod, totalUsers, and totalArrivalRate
+        final List<Map<String, Object>> lpItems = (List<Map<String, Object>>) cfgBundle.get("loadProfile");
+        assertEquals(1, lpItems.size());
+        final Map<String, Object> tc = lpItems.get(0);
+        assertEquals(10L, ((Number) tc.get("initialDelay")).longValue());
+        assertEquals(10L, ((Number) tc.get("initialDelaySec")).longValue());
+        assertEquals("00:00:10", tc.get("initialDelayDisplay"));
+        assertEquals(45L, ((Number) tc.get("warmUp")).longValue());
+        assertEquals(45L, ((Number) tc.get("warmUpSec")).longValue());
+        assertEquals("00:00:45", tc.get("warmUpDisplay"));
+        assertEquals(15L, ((Number) tc.get("shutdown")).longValue());
+        assertEquals(15L, ((Number) tc.get("shutdownSec")).longValue());
+        assertEquals("00:00:15", tc.get("shutdownDisplay"));
+
+        final Map<String, Object> lpTotals = (Map<String, Object>) cfgBundle.get("loadProfileTotals");
+        assertEquals(12, ((Number) lpTotals.get("totalUsers")).intValue());
+        assertEquals(0, ((Number) lpTotals.get("totalArrivalRate")).intValue());
+        assertEquals("00:00:10", lpTotals.get("initialDelayDisplay"));
+        assertEquals("00:00:45", lpTotals.get("warmUpDisplay"));
+        assertEquals("00:00:15", lpTotals.get("shutdownDisplay"));
+    }
+
+    @Test
+    public void testClassicVsModernChartDefaultsAndLinkToResultBrowsersDefault() throws Exception
+    {
+        final ReportGeneratorConfiguration modernCfg = new ReportGeneratorConfiguration(new Properties(), null, null);
+        assertEquals(UiMode.MODERN, modernCfg.getUiMode());
+        assertEquals(400, modernCfg.getChartHeight());
+        assertEquals(0.5f, modernCfg.getChartCompressionFactor(), 0.0001f);
+        assertFalse("linkToResultBrowsers must default to false", modernCfg.isGenerateErrorLinks());
+
+        final Properties classicOverride = new Properties();
+        classicOverride.setProperty(ReportGeneratorConfiguration.PROP_UI_MODE, "classic");
+        final ReportGeneratorConfiguration classicCfg = new ReportGeneratorConfiguration(
+            new Properties(), null, classicOverride);
+        assertEquals(UiMode.CLASSIC, classicCfg.getUiMode());
+        assertEquals(300, classicCfg.getChartHeight());
+        assertEquals(0.0f, classicCfg.getChartCompressionFactor(), 0.0001f);
+        assertFalse(classicCfg.isGenerateErrorLinks());
     }
 
     private static String escapeXmlText(final String raw)

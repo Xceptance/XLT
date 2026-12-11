@@ -23,6 +23,8 @@ import java.awt.RenderingHints;
 import java.awt.Stroke;
 import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -72,7 +74,9 @@ final class ModernSplitRangeAxis extends NumberAxis
 
     private static final double MAX_UPPER_FRACTION = 0.34;
 
-    private static final double UPPER_BOTTOM_CUSHION_PX = 2.5;
+    private static final double UPPER_BOTTOM_CUSHION_PX = 3.5;
+
+    static final double LOWER_TOP_CUSHION_PX = 2.2;
 
     private static final double MIN_UPPER_TICK_GAP_PX = 13.5;
 
@@ -285,6 +289,7 @@ final class ModernSplitRangeAxis extends NumberAxis
         final List<ValueTick> ticks = new ArrayList<>();
         final SplitLayout layout = computeLayout(dataArea);
         final NumberFormat nf = NumberFormat.getIntegerInstance(Locale.US);
+        final DecimalFormat fracFormat = new DecimalFormat("0.##", DecimalFormatSymbols.getInstance(Locale.US));
         final TextAnchor anchor = (edge == RectangleEdge.LEFT) ? TextAnchor.CENTER_RIGHT : TextAnchor.CENTER_LEFT;
 
         // 1) Lower linear zone ticks: evenly spaced from 0 up to splitValue inclusive
@@ -293,7 +298,7 @@ final class ModernSplitRangeAxis extends NumberAxis
         for (int i = 0; i <= lowerIntervals; i++)
         {
             final double v = (i == lowerIntervals) ? splitValue : i * lowerStep;
-            ticks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
+            ticks.add(new NumberTick(TickType.MAJOR, v, formatTickLabel(v, nf, fracFormat), anchor, anchor, 0.0));
         }
 
         // 2) Upper log-compressed zone ticks: labeled major ticks plus unlabeled logarithmic minor sublines
@@ -303,7 +308,7 @@ final class ModernSplitRangeAxis extends NumberAxis
         final List<ValueTick> upperTicks = new ArrayList<>(upperMajorValues.size() + upperMinorValues.size());
         for (final double v : upperMajorValues)
         {
-            upperTicks.add(new NumberTick(TickType.MAJOR, v, nf.format(Math.round(v)), anchor, anchor, 0.0));
+            upperTicks.add(new NumberTick(TickType.MAJOR, v, formatTickLabel(v, nf, fracFormat), anchor, anchor, 0.0));
         }
         for (final double v : upperMinorValues)
         {
@@ -315,14 +320,20 @@ final class ModernSplitRangeAxis extends NumberAxis
         return ticks;
     }
 
+    private static String formatTickLabel(final double v, final NumberFormat intFormat, final DecimalFormat fracFormat)
+    {
+        return (Math.abs(v - Math.rint(v)) > 1.0e-6) ? fracFormat.format(v) : intFormat.format(Math.round(v));
+    }
+
     private double chooseLowerTickStep(final double maxLinear, final double lowerPx)
     {
         final int maxIntervals = Math.max(2, (int) Math.floor(lowerPx / 17.5));
         final double minStep = maxLinear / maxIntervals;
         final double exponent = Math.floor(Math.log10(Math.max(1.0, minStep)));
         final double base = Math.pow(10.0, exponent);
+        final boolean requireIntegerStep = maxLinear >= 2.0 && Math.abs(maxLinear - Math.rint(maxLinear)) < 1.0e-6;
 
-        // Prefer a clean 1-2-2.5-5 step that evenly divides maxLinear
+        // Prefer a clean 1-2-2.5-5 step that evenly divides maxLinear (requiring integer steps for integer splitValue >= 2)
         for (int expOffset = 0; expOffset <= 1; expOffset++)
         {
             final double scale = base * Math.pow(10.0, expOffset);
@@ -330,6 +341,10 @@ final class ModernSplitRangeAxis extends NumberAxis
             {
                 final double candidate = m * scale;
                 if (candidate + 1.0e-9 < minStep || candidate > maxLinear + 1.0e-9)
+                {
+                    continue;
+                }
+                if (requireIntegerStep && Math.abs(candidate - Math.rint(candidate)) > 1.0e-6)
                 {
                     continue;
                 }
@@ -350,7 +365,7 @@ final class ModernSplitRangeAxis extends NumberAxis
                 return step;
             }
         }
-        return maxLinear / 2.0;
+        return requireIntegerStep ? maxLinear : (maxLinear / 2.0);
     }
 
     private List<Double> chooseUpperTickValues(final SplitLayout layout, final Rectangle2D dataArea, final RectangleEdge edge)
@@ -401,7 +416,7 @@ final class ModernSplitRangeAxis extends NumberAxis
     {
         final List<Double> minors = new ArrayList<>();
         final double minAllowedY = layout.yTop + MIN_UPPER_MINOR_EDGE_PX;
-        final double maxAllowedY = layout.yTearTop - MIN_UPPER_MINOR_EDGE_PX;
+        final double maxAllowedY = layout.yTearTop - Math.max(MIN_UPPER_MINOR_EDGE_PX, 4.2);
         if (maxAllowedY <= minAllowedY)
         {
             return minors;
@@ -524,7 +539,7 @@ final class ModernSplitRangeAxis extends NumberAxis
 
             // Upper log-compressed spine in matching amber-muted accent (clean open gap aligns with the paper tear)
             g2.setPaint(UPPER_AXIS_SPINE_COLOR);
-            g2.draw(new Line2D.Double(cursor, layout.yTearTop, cursor, layout.yTop));
+            g2.draw(new Line2D.Double(cursor, Math.max(layout.yTop, layout.yTearTop - 0.8), cursor, layout.yTop));
         }
         finally
         {

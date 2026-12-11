@@ -190,8 +190,8 @@
   function renderKpiCardHtml(label, valA, valB, fmtFn, unit, polarity, subHtml, opts) {
     opts = opts || {};
     var delta = CMP.calcDelta(valA, valB);
-    var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : 1.0);
-    var pillText = opts.absPill ? CMP.formatAbsDelta(delta, fmtFn, unit) : CMP.formatPct(delta);
+    var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : 1.0, opts);
+    var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, unit) : CMP.formatPct(delta);
     var u = unit ? " " + unit : "";
     var currText = delta.valB !== null ? fmtFn(delta.valB) + u : "—";
     var prevText = delta.valA !== null ? "from " + fmtFn(delta.valA) + u : "not in baseline";
@@ -305,7 +305,7 @@
         ? "Request errors: " + fmtInt(reqErrA, "0") + " → " + fmtInt(reqErrB, "0")
         : "Transaction errors delta";
     }
-    var card5 = renderKpiCardHtml("Transaction Errors", errA, errB, fmtInt, "err", "lower", errSub, { deadband: 0, absPill: true });
+    var card5 = renderKpiCardHtml("Transaction Errors", errA, errB, fmtInt, "err", "error", errSub, { deadband: 0, absPill: true, isError: true });
 
     grid.innerHTML = card1 + card2 + card3 + card4 + card5;
   }
@@ -419,9 +419,16 @@
 
     var pal = themePalette();
     var pcts = UI.getConfiguredPercentiles();
-    var cats = ["Mean", "Median"];
-    var valsA = [tierVal(baseRun, activeProfileTier, "mean"), tierVal(baseRun, activeProfileTier, "median")];
-    var valsB = [tierVal(targetRun, activeProfileTier, "mean"), tierVal(targetRun, activeProfileTier, "median")];
+    var cats = ["Mean"];
+    var valsA = [tierVal(baseRun, activeProfileTier, "mean")];
+    var valsB = [tierVal(targetRun, activeProfileTier, "mean")];
+    var profMedA = tierVal(baseRun, activeProfileTier, "median");
+    var profMedB = tierVal(targetRun, activeProfileTier, "median");
+    if (profMedA != null || profMedB != null) {
+      cats.push("Median");
+      valsA.push(profMedA);
+      valsB.push(profMedB);
+    }
 
     if (pcts.length) {
       pcts.forEach(function (p) {
@@ -593,14 +600,16 @@
 
       var dMean = CMP.calcDelta(rA.mean, rB.mean);
       var dErr = CMP.calcDelta(rA.errors, rB.errors);
+      var isInfReg = dMean.status === "both" && dMean.isInf && dMean.abs > 0;
       var rel = dMean.status === "both" && Number.isFinite(dMean.rel) ? dMean.rel : 0;
       var absMs = dMean.status === "both" ? dMean.abs : 0;
       var absErr = dErr.status === "both" ? dErr.abs : 0;
 
-      var score = (rel > 0 ? rel : -rel) + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
+      var effRelMag = isInfReg ? Math.max(100, absMs * 100) : (rel > 0 ? rel : -rel);
+      var score = effRelMag + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
 
-      if ((rel >= 2.0 && absMs >= 3) || absErr > 0) {
-        var useErr = absErr > 0 && rel < 5.0;
+      if (((isInfReg || rel >= 2.0) && absMs >= 3) || absErr > 0) {
+        var useErr = absErr > 0 && !isInfReg && rel < 5.0;
         regressions.push({
           type: b.type,
           href: b.href,
@@ -648,7 +657,10 @@
     }
 
     ul.innerHTML = list.map(function (m) {
-      var href = m.href + "?base=" + st.baseIdx + "&target=" + st.targetIdx + "&item=" + encodeURIComponent(m.key);
+      var href = m.href + "?base=" + st.baseIdx + "&target=" + st.targetIdx +
+        "&view=" + encodeURIComponent(st.viewMode) +
+        "&sortBasis=" + encodeURIComponent(st.sortBasis) +
+        "&item=" + encodeURIComponent(m.key);
       return (
         '<li class="cmp-mover-row">' +
           '<div class="cmp-mover-left">' +
@@ -670,13 +682,39 @@
   function wireTablist(containerId, onSelect) {
     var box = document.getElementById(containerId);
     if (!box) return;
+    if (CMP.wireAccessibleTablist) {
+      CMP.wireAccessibleTablist(box, onSelect);
+      return;
+    }
     var btns = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
-    box.addEventListener("click", function (e) {
-      var btn = e.target.closest('[role="tab"]');
+    var sync = function () {
+      btns.forEach(function (b) {
+        b.tabIndex = b.getAttribute("aria-selected") === "true" ? 0 : -1;
+      });
+    };
+    var activate = function (btn, focusIt) {
       if (!btn) return;
       btns.forEach(function (b) { b.setAttribute("aria-selected", b === btn ? "true" : "false"); });
+      sync();
+      if (focusIt) btn.focus();
       onSelect(btn);
+    };
+    box.addEventListener("click", function (e) {
+      var btn = e.target.closest('[role="tab"]');
+      if (btn) activate(btn, false);
     });
+    box.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+      var cur = e.target.closest('[role="tab"]');
+      var idx = btns.indexOf(cur);
+      if (idx < 0 || btns.length < 2) return;
+      var nextIdx = e.key === "Home" ? 0
+        : (e.key === "End" ? btns.length - 1
+          : (idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length);
+      e.preventDefault();
+      activate(btns[nextIdx], true);
+    });
+    sync();
   }
 
   function renderAll() {

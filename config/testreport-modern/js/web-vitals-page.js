@@ -94,7 +94,7 @@
    */
   function renderVitalCell(v, m) {
     if (!v || v.score === undefined || v.score === null) {
-      return '<td class="col-num cell-muted" data-val="-1">—</td>';
+      return '<td class="col-num cell-muted" data-val="" data-missing="1">—</td>';
     }
     var good = Number(v.goodCount) || 0;
     var imp = Number(v.improveCount) || 0;
@@ -199,25 +199,39 @@
         '<td class="col-text"><a href="actions.html?item=' + encodeURIComponent(it.name || "") + '">' + esc(it.name || "") + "</a></td>" +
         METRICS.map(function (m) { return renderVitalCell(it[m.key], m); }).join("");
       frag.appendChild(tr);
-      records.push({ tr: tr, name: (it.name || "").toLowerCase(), worst: worst });
+      var metricsObj = {
+        lcp: it.lcp && it.lcp.score != null ? Number(it.lcp.score) : undefined,
+        cls: it.cls && it.cls.score != null ? Number(it.cls.score) : undefined,
+        inp: it.inp && it.inp.score != null ? Number(it.inp.score) : undefined,
+        fcp: it.fcp && it.fcp.score != null ? Number(it.fcp.score) : undefined,
+        ttfb: it.ttfb && it.ttfb.score != null ? Number(it.ttfb.score) : undefined,
+        fid: it.fid && it.fid.score != null ? Number(it.fid.score) : undefined
+      };
+      records.push({
+        tr: tr,
+        name: (it.name || "").toLowerCase(),
+        worst: worst,
+        metrics: metricsObj
+      });
     });
     tbody.innerHTML = "";
     tbody.appendChild(frag);
 
-    // Interactive action-name + worst-rating filter (toggles tr.hidden without rebuilding DOM)
+    // Interactive action-name + metric predicate + worst-rating filter (toggles tr.hidden without rebuilding DOM)
     var activeChip = "all";
     var query = "";
     function applyFilter() {
-      var q = query.toLowerCase().trim();
       var vis = 0;
       records.forEach(function (r) {
         var chipOk = activeChip === "all" || r.worst === activeChip;
-        var textOk = !q || r.name.indexOf(q) !== -1;
+        var textOk = UI.matchesFilter(r.name, query, r.metrics);
         var show = chipOk && textOk;
         r.tr.hidden = !show;
-        if (show) {
+      });
+      Array.prototype.forEach.call(tbody.rows, function (tr) {
+        if (!tr.hidden) {
           vis++;
-          r.tr.cells[0].textContent = String(vis);
+          if (tr.cells && tr.cells[0]) tr.cells[0].textContent = String(vis);
         }
       });
       if (countBadge) countBadge.textContent = vis + " / " + records.length + " actions";
@@ -227,6 +241,14 @@
       filterInput.addEventListener("input", function () {
         query = filterInput.value;
         applyFilter();
+      });
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          query = "";
+          applyFilter();
+        }
       });
     }
     if (chipWrap) {

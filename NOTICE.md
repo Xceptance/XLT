@@ -192,8 +192,8 @@ java-websocket
 
 jaxb
 
-  * License: Common Development and Distribution License 1.1
-  * Homepage: https://javaee.github.io/jaxb-v2/
+  * License: Eclipse Distribution License 1.0
+  * Homepage: https://projects.eclipse.org/projects/ee4j.jaxb
   * More information in folder: doc/3rd-party-licenses/jaxb
 
 jaxen

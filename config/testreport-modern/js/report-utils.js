@@ -303,7 +303,7 @@
     return { headKey: list[0], tailKeys: [list[n - 3], list[n - 2]], subKey: list[n - 1] };
   }
 
-  var KNOWN_METRIC_FIELD_OP_RE = /(^|\s)(-?(?:count|cnt|n|hits|runs|errors?|err|failures?|fail|err%|errpct|error%|fail%|events?|evt|mean|avg|runtime|time|duration|min|max|dev|stddev|median|med|rate|rps|1\/s|cps|cph|1\/h|cpm|1\/min|cpd|1\/d|apdex|ttfb|conn|connect|recv|receive|send|dns|status|code|p\d+(?:\.\d+)?))\s+(<=|>=|!=|==|=|<|>)/g;
+  var KNOWN_METRIC_FIELD_OP_RE = /(^|\s)(-?(?:bytesreceived|bytessent|senttotal|sentrate|sentmean|sentmin|sentmax|recvtotal|recvrate|recvmean|recvmin|recvmax|minorgccount|minorgctime|minorgccpu|fullgccount|fullgctime|fullgccpu|totalcpumean|totalcpumax|agentcpumean|agentcpumax|actualvalue|actual|maxpoints|points|basemean|basepct|totaltx|dmean|busy|ttlb|fcp|lcp|cls|fid|inp|count|cnt|n|hits|runs|errors?|err|failures?|fail|err%|errpct|error%|fail%|events?|evt|mean|avg|runtime|time|duration|min|max|dev|stddev|median|med|rate|rps|1\/s|cps|cph|1\/h|cpm|1\/min|cpd|1\/d|apdex|ttfb|conn|connect|recv|receive|send|dns|status|code|p\d+(?:\.\d+)?))\s+(<=|>=|!=|==|=|<|>)/g;
   var OP_VALUE_SPACE_RE = /(<=|>=|!=|==|=|<|>)\s*(-?\d[\d,._]*)\s*(ms|s|%|k|m)?(?=\s|$)/g;
   var PREDICATE_TOKEN_RE = /^([a-z0-9_.%/]+)?(<=|>=|!=|==|=|<|>)(-?\d[\d,._]*)(ms|s|%|k|m)?$/;
 
@@ -414,8 +414,14 @@
         return { val: item.cpd, isDurationMs: false };
       case "apdex":
         return { val: (item.apdex && typeof item.apdex === "object") ? item.apdex.value : item.apdex, isDurationMs: false };
+      case "dmean":
+        return { val: item.dMean !== undefined ? item.dMean : item.dmean, isDurationMs: true };
       case "ttfb":
-        return { val: item.ttfb, isDurationMs: true };
+        return { val: (item.ttfb && typeof item.ttfb === "object") ? item.ttfb.score : item.ttfb, isDurationMs: true };
+      case "ttlb":
+        return { val: item.ttlb, isDurationMs: true };
+      case "busy":
+        return { val: item.busy, isDurationMs: true };
       case "conn":
       case "connect":
         return { val: item.conn !== undefined ? item.conn : item.connect, isDurationMs: true };
@@ -426,6 +432,44 @@
         return { val: item.send, isDurationMs: true };
       case "dns":
         return { val: item.dns, isDurationMs: true };
+      case "senttotal":
+      case "bytessent":
+        return { val: item.sentTotal !== undefined ? item.sentTotal : item.bytesSent, isDurationMs: false };
+      case "recvtotal":
+      case "bytesreceived":
+        return { val: item.recvTotal !== undefined ? item.recvTotal : item.bytesReceived, isDurationMs: false };
+      case "basemean":
+        return { val: item.baseMean, isDurationMs: true };
+      case "basepct":
+        return { val: item.basePct !== undefined ? item.basePct : item.baseP95, isDurationMs: true };
+      case "totaltx":
+        return { val: item.totalTx, isDurationMs: false };
+      case "fullgccount":
+        return { val: item.fullGcCount, isDurationMs: false };
+      case "minorgccount":
+        return { val: item.minorGcCount, isDurationMs: false };
+      case "minorgctime":
+        return { val: item.minorGcTime, isDurationMs: true };
+      case "fullgctime":
+        return { val: item.fullGcTime, isDurationMs: true };
+      case "totalcpumean":
+        return { val: item.totalCpuMean, isDurationMs: false };
+      case "totalcpumax":
+        return { val: item.totalCpuMax, isDurationMs: false };
+      case "agentcpumean":
+        return { val: item.agentCpuMean, isDurationMs: false };
+      case "agentcpumax":
+        return { val: item.agentCpuMax, isDurationMs: false };
+      case "fcp":
+        return { val: (item.fcp && typeof item.fcp === "object") ? item.fcp.score : item.fcp, isDurationMs: true };
+      case "lcp":
+        return { val: (item.lcp && typeof item.lcp === "object") ? item.lcp.score : item.lcp, isDurationMs: true };
+      case "cls":
+        return { val: (item.cls && typeof item.cls === "object") ? item.cls.score : item.cls, isDurationMs: false };
+      case "fid":
+        return { val: (item.fid && typeof item.fid === "object") ? item.fid.score : item.fid, isDurationMs: true };
+      case "inp":
+        return { val: (item.inp && typeof item.inp === "object") ? item.inp.score : item.inp, isDurationMs: true };
       case "status":
       case "code":
         return { val: item.status, isDurationMs: false };
@@ -436,6 +480,12 @@
         }
         if (Object.prototype.hasOwnProperty.call(item, f)) {
           return { val: item[f], isDurationMs: false };
+        }
+        var itemKeys = Object.keys(item);
+        for (var ki = 0; ki < itemKeys.length; ki++) {
+          if (itemKeys[ki].toLowerCase() === f) {
+            return { val: item[itemKeys[ki]], isDurationMs: false };
+          }
         }
         return { val: undefined, isDurationMs: false, unknownField: true };
     }
@@ -533,6 +583,69 @@
   }
 
   /**
+   * Sanitizes a dynamic URL for safe use in `<a href="...">`, rejecting dangerous schemes
+   * (`javascript:`, `data:`, `vbscript:`, `file:`) and unknown URI schemes while allowing
+   * relative report paths and `http://`, `https://`, `mailto:` links.
+   *
+   * @param {*} rawUrl Candidate URL value.
+   * @param {string} [fallback="#"] Fallback returned when `rawUrl` is empty or unsafe.
+   * @returns {string} Validated URL string or `fallback`.
+   */
+  function safeHref(rawUrl, fallback) {
+    var fb = fallback !== undefined ? fallback : "#";
+    var trimmed = String(rawUrl == null ? "" : rawUrl).trim();
+    if (!trimmed) return fb;
+    var compact = trimmed.replace(/[\u0000-\u0020]+/g, "");
+    if (/^(?:javascript|data|vbscript|file):/i.test(compact)) {
+      return fb;
+    }
+    if (/^(?:\.\.?\/|\/(?!\/)|#|\?)/.test(trimmed)) {
+      return trimmed;
+    }
+    var firstDelim = compact.search(/[/?#]/);
+    var head = firstDelim === -1 ? compact : compact.slice(0, firstDelim);
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(head)) {
+      if (/^(?:https?:\/\/|mailto:)/i.test(compact)) {
+        return trimmed;
+      }
+      return fb;
+    }
+    if (/^\/\//.test(compact)) {
+      return fb;
+    }
+    return trimmed;
+  }
+
+  function hasPhaseValue(disp, rawNum) {
+    if (disp !== undefined && disp !== null) {
+      var s = String(disp).trim();
+      if (s !== "" && s !== "-" && s !== "\u2013" && s !== "\u2014" && s !== "0" && s !== "00:00:00") {
+        return true;
+      }
+    }
+    return Number(rawNum) > 0;
+  }
+
+  function parsePhaseSortSec(rawNum, disp) {
+    if (rawNum !== undefined && rawNum !== null && rawNum !== "" && Number.isFinite(Number(rawNum))) {
+      return Number(rawNum);
+    }
+    var s = String(disp == null ? "" : disp).trim();
+    var hms = /^(\d+):(\d{2}):(\d{2})$/.exec(s);
+    if (hms) {
+      return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+    }
+    return parseLoadProfileSortVal(s);
+  }
+
+  function formatPhaseDisplay(disp, rawNum) {
+    if (disp !== undefined && disp !== null && String(disp).trim() !== "") {
+      return String(disp).trim();
+    }
+    return fmtDurationHms(rawNum || 0);
+  }
+
+  /**
    * Extracts the largest numeric value from a formatted XLT load-profile value or range
    * (e.g., `"1,021"` -> `1021`, `"1...14,400"` -> `14400`) for `data-val` sorting.
    *
@@ -553,8 +666,9 @@
   }
 
   /**
-   * Renders the interactive 10-column Scenario Load Profile table (`#load-profile-table` /
-   * `#profile-config-table`) with proportional share bars, total summary footer, and live
+   * Renders the interactive Scenario Load Profile table (`#load-profile-table` /
+   * `#profile-config-table`) with proportional share bars, optional phase columns
+   * (`Initial Delay`, `Warm-Up`, `Shutdown`), total summary footer, and live
    * XLT filter DSL (`Space` = AND, `|` = OR, `-term` = exclude; `Escape` clears).
    *
    * @param {Object} opts
@@ -568,6 +682,7 @@
     var cfg = opts || {};
     var table = cfg.table;
     if (!table) return;
+    var thead = table.tHead || (table.querySelector ? table.querySelector("thead") : null);
     var tbody = (table.tBodies && table.tBodies[0]) || (table.querySelector ? table.querySelector("tbody") : null);
     var tfoot = table.tFoot || (table.querySelector ? table.querySelector("tfoot") : null);
     if (!tbody) return;
@@ -577,21 +692,49 @@
     var subtitleEl = cfg.subtitleEl || null;
     var searchInput = cfg.searchInput || null;
 
+    var showInitialDelay = list.some(function (tc) { return tc && hasPhaseValue(tc.initialDelayDisplay, tc.initialDelay); });
+    var showWarmUp = list.some(function (tc) { return tc && hasPhaseValue(tc.warmUpDisplay, tc.warmUp); });
+    var showShutdown = list.some(function (tc) { return tc && hasPhaseValue(tc.shutdownDisplay, tc.shutdown); });
+    var totalColCount = 10 + (showInitialDelay ? 1 : 0) + (showWarmUp ? 1 : 0) + (showShutdown ? 1 : 0);
+
+    if (thead) {
+      var sortTh = function (label, cls, sorted) {
+        return '<th scope="col" class="' + cls + '"' + (sorted ? ' aria-sort="ascending"' : "") + '><button type="button" class="th-sort-btn"><span>' + esc(label) + '</span><span class="sort-icon"></span></button></th>';
+      };
+      thead.innerHTML =
+        "<tr>" +
+          '<th scope="col" class="col-idx">#</th>' +
+          sortTh("Name", "col-text", true) +
+          sortTh("Users", "col-num", false) +
+          sortTh("User Share", "col-num", false) +
+          sortTh("Iterations", "col-num", false) +
+          sortTh("Arrival Rate (1/h)", "col-num", false) +
+          sortTh("Arrival Share", "col-num", false) +
+          (showInitialDelay ? sortTh("Initial Delay", "col-num", false) : "") +
+          sortTh("Ramp-Up", "col-num", false) +
+          (showWarmUp ? sortTh("Warm-Up", "col-num", false) : "") +
+          sortTh("Measurement", "col-num", false) +
+          (showShutdown ? sortTh("Shutdown", "col-num", false) : "") +
+          sortTh("Think Time", "col-num", false) +
+        "</tr>";
+    }
+
     var hasItersTotal = !!(totals.iterationsDisplay &&
       totals.iterationsDisplay !== "\u2013" &&
+      totals.iterationsDisplay !== "\u2014" &&
       totals.iterationsDisplay !== "-" &&
       totals.iterationsDisplay !== "0");
     var defaultSummary = list.length
       ? fmtInt(list.length) + " test scenario(s) configured" +
         (totals.usersDisplay ? " \u2022 " + totals.usersDisplay + " configured users" : "") +
         (hasItersTotal ? " \u2022 " + totals.iterationsDisplay + " iterations" : "") +
-        (totals.arrivalDisplay && totals.arrivalDisplay !== "0" ? " \u2022 " + totals.arrivalDisplay + " /h target arrival rate" : "")
+        (totals.arrivalDisplay && totals.arrivalDisplay !== "0" && totals.arrivalDisplay !== "\u2014" ? " \u2022 " + totals.arrivalDisplay + " /h target arrival rate" : "")
       : "No load profile configured in testreport.xml";
 
     if (subtitleEl) subtitleEl.textContent = defaultSummary;
 
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="10" class="col-text" style="text-align:center;padding:24px;color:var(--text-muted);">No load profile entries configured for this run.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + totalColCount + '" class="col-text" style="text-align:center;padding:24px;color:var(--text-muted);">No load profile entries configured for this run.</td></tr>';
       if (tfoot) tfoot.innerHTML = "";
       return;
     }
@@ -611,36 +754,66 @@
       var aBarW = Math.min(100, (aPct / maxArrPct) * 100).toFixed(1);
       var name = tc.name || tc.userName || tc.className || "Scenario";
       var itersRaw = tc.iterations != null ? String(tc.iterations).trim() : "";
-      var hasIters = itersRaw !== "" && itersRaw !== "0";
+      var hasIters = itersRaw !== "" && itersRaw !== "0" && itersRaw !== "\u2013" && itersRaw !== "\u2014" && itersRaw !== "-";
+      var itersNum = hasIters && /^-?\d+(?:\.\d+)?$/.test(itersRaw) ? Number(itersRaw) : NaN;
+      var itersDisp = hasIters ? (Number.isFinite(itersNum) ? fmtInt(itersNum) : itersRaw) : "";
       var arrDisp = tc.arrivalRate && String(tc.arrivalRate) !== "0" ? String(tc.arrivalRate) : "0";
+      var rampDisp = formatPhaseDisplay(tc.rampUpDisplay, tc.rampUp);
+      var measDisp = formatPhaseDisplay(tc.measurementDisplay, tc.measurement);
+      var thinkDisp = (tc.thinkTimeDisplay && String(tc.thinkTimeDisplay).trim())
+        ? String(tc.thinkTimeDisplay).trim()
+        : fmtThinkTime(tc.thinkTime, tc.thinkTimeDev);
       return (
         "<tr>" +
           '<td class="col-idx">' + (idx + 1) + "</td>" +
           '<td class="col-text scenario-name"' + (tc.className ? ' title="' + esc(tc.className) + '"' : "") + '><a href="transactions.html?item=' + encodeURIComponent(name) + '">' + esc(name) + "</a></td>" +
           '<td class="col-num cell-primary-num" data-val="' + parseLoadProfileSortVal(tc.users) + '">' + esc(tc.users || "0") + "</td>" +
           '<td class="col-num" data-val="' + uPct.toFixed(4) + '"><span class="pct-bar-container"><span class="pct-bar-track"><span class="pct-bar" style="width:' + uBarW + '%"></span></span><span class="pct-text">' + fmtDec(uPct, 2) + "%</span></span></td>" +
-          '<td class="col-num ' + (hasIters ? "cell-primary-num" : "cell-secondary-num") + '" data-val="' + (hasIters ? parseLoadProfileSortVal(itersRaw) : 0) + '">' + (hasIters ? esc(tc.iterations) : "&ndash;") + "</td>" +
+          '<td class="col-num ' + (hasIters ? "cell-primary-num" : "cell-secondary-num") + '" data-val="' + (hasIters ? parseLoadProfileSortVal(itersRaw) : "") + '">' + (hasIters ? esc(itersDisp) : "&ndash;") + "</td>" +
           '<td class="col-num cell-primary-num" data-val="' + parseLoadProfileSortVal(arrDisp) + '">' + esc(arrDisp) + "</td>" +
           '<td class="col-num" data-val="' + aPct.toFixed(4) + '"><span class="pct-bar-container"><span class="pct-bar-track"><span class="pct-bar bar-purple" style="width:' + aBarW + '%"></span></span><span class="pct-text">' + fmtDec(aPct, 2) + "%</span></span></td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.rampUp) || 0) + '">' + esc(fmtDurationHms(tc.rampUp || 0)) + "</td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.measurement) || 0) + '">' + esc(fmtDurationHms(tc.measurement || 0)) + "</td>" +
-          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.thinkTime) || 0) + '">' + esc(fmtThinkTime(tc.thinkTime, tc.thinkTimeDev)) + "</td>" +
+          (showInitialDelay
+            ? '<td class="col-num cell-secondary-num" data-val="' + parsePhaseSortSec(tc.initialDelay, tc.initialDelayDisplay) + '">' + esc(formatPhaseDisplay(tc.initialDelayDisplay, tc.initialDelay)) + "</td>"
+            : "") +
+          '<td class="col-num cell-secondary-num" data-val="' + parsePhaseSortSec(tc.rampUp, tc.rampUpDisplay) + '">' + esc(rampDisp) + "</td>" +
+          (showWarmUp
+            ? '<td class="col-num cell-secondary-num" data-val="' + parsePhaseSortSec(tc.warmUp, tc.warmUpDisplay) + '">' + esc(formatPhaseDisplay(tc.warmUpDisplay, tc.warmUp)) + "</td>"
+            : "") +
+          '<td class="col-num cell-secondary-num" data-val="' + parsePhaseSortSec(tc.measurement, tc.measurementDisplay) + '">' + esc(measDisp) + "</td>" +
+          (showShutdown
+            ? '<td class="col-num cell-secondary-num" data-val="' + parsePhaseSortSec(tc.shutdown, tc.shutdownDisplay) + '">' + esc(formatPhaseDisplay(tc.shutdownDisplay, tc.shutdown)) + "</td>"
+            : "") +
+          '<td class="col-num cell-secondary-num" data-val="' + (Number(tc.thinkTime) || parseLoadProfileSortVal(thinkDisp)) + '">' + esc(thinkDisp) + "</td>" +
         "</tr>"
       );
     }).join("");
 
     if (tfoot) {
+      var hasTotalUsers = totals.totalUsers !== undefined
+        ? Number(totals.totalUsers) > 0
+        : (totals.usersDisplay !== undefined
+            ? parseLoadProfileSortVal(totals.usersDisplay) > 0
+            : sortedItems.some(function (tc) { return parseLoadProfileSortVal(tc.users) > 0; }));
+      var hasTotalArrival = totals.totalArrivalRate !== undefined
+        ? Number(totals.totalArrivalRate) > 0
+        : (totals.arrivalDisplay !== undefined
+            ? parseLoadProfileSortVal(totals.arrivalDisplay) > 0
+            : sortedItems.some(function (tc) { return parseLoadProfileSortVal(tc.arrivalRate) > 0; }));
+
       tfoot.innerHTML =
         "<tr>" +
           '<td class="col-idx">\u03a3</td>' +
           '<td class="col-text">Totals (' + fmtInt(list.length) + " scenarios configured)</td>" +
           '<td class="col-num">' + esc(totals.usersDisplay || "0") + "</td>" +
-          '<td class="col-num">100.00%</td>' +
+          '<td class="col-num">' + (hasTotalUsers ? "100.00%" : "\u2014") + "</td>" +
           '<td class="col-num">' + esc(totals.iterationsDisplay || "\u2013") + "</td>" +
           '<td class="col-num">' + esc(totals.arrivalDisplay || "0") + "</td>" +
-          '<td class="col-num">100.00%</td>' +
+          '<td class="col-num">' + (hasTotalArrival ? "100.00%" : "\u2014") + "</td>" +
+          (showInitialDelay ? '<td class="col-num">' + esc(totals.initialDelayDisplay || "\u2014") + "</td>" : "") +
           '<td class="col-num">' + esc(totals.rampUpDisplay || "\u2014") + "</td>" +
+          (showWarmUp ? '<td class="col-num">' + esc(totals.warmUpDisplay || "\u2014") + "</td>" : "") +
           '<td class="col-num">' + esc(totals.measurementDisplay || "\u2014") + "</td>" +
+          (showShutdown ? '<td class="col-num">' + esc(totals.shutdownDisplay || "\u2014") + "</td>" : "") +
           '<td class="col-num">' + esc(totals.thinkTimeDisplay || "\u2014") + "</td>" +
         "</tr>";
     }
@@ -1144,6 +1317,7 @@
     pickRepresentativePercentile: pickRepresentativePercentile,
     partitionPercentilesForKpis: partitionPercentilesForKpis,
     matchesFilter: matchesFilter,
+    safeHref: safeHref,
     renderLoadProfileTable: renderLoadProfileTable,
     INFO_ICON_SVG: INFO_ICON_SVG,
     renderInfoTip: renderInfoTip,

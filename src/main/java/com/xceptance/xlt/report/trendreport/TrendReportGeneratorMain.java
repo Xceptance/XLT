@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -68,6 +69,7 @@ import com.xceptance.common.util.ProcessExitCodes;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.common.xml.DomUtils;
 import com.xceptance.xlt.common.XltConstants;
+import com.xceptance.xlt.engine.XltExecutionContext;
 import com.xceptance.xlt.report.ReportTransformer;
 import com.xceptance.xlt.report.modern.ModernComparisonReportGenerator;
 import com.xceptance.xlt.report.util.CategoryItemRenderer;
@@ -86,6 +88,8 @@ public class TrendReportGeneratorMain
      * The logger.
      */
     private static final Logger log = LoggerFactory.getLogger(TrendReportGeneratorMain.class);
+
+    private static final String OPTION_PROPERTY_DEFINITION = "D";
 
     /**
      * The trend report generator's main method.
@@ -196,6 +200,12 @@ public class TrendReportGeneratorMain
         linkToReports.setArgName("yes|no");
         options.addOption(linkToReports);
 
+        final Option propertyDefinition = new Option(OPTION_PROPERTY_DEFINITION, true, "override a property from file");
+        propertyDefinition.setValueSeparator('=');
+        propertyDefinition.setArgName("property=value");
+        propertyDefinition.setArgs(2);
+        options.addOption(propertyDefinition);
+
         return options;
     }
 
@@ -301,10 +311,16 @@ public class TrendReportGeneratorMain
         if (file.isFile())
         {
             // the test report content
-            String fileContent = FileUtils.readFileToString(file, StandardCharsets.UTF_8);
+            final String fileContent = FileUtils.readFileToString(file, StandardCharsets.UTF_8);
+            final int startIdx = fileContent.indexOf("<startTime>");
+            final int endIdx = startIdx >= 0 ? fileContent.indexOf("</startTime>", startIdx + 11) : -1;
+            if (startIdx < 0 || endIdx < 0)
+            {
+                log.warn("The specified directory '" + dir + "' does not contain a valid <startTime> element. Skipping it.");
+                return null;
+            }
             // get the test report date
-            testReportData.put("reportDate",
-                               fileContent.substring(fileContent.indexOf("<startTime>") + 11, fileContent.indexOf("</startTime>")));
+            testReportData.put("reportDate", fileContent.substring(startIdx + 11, endIdx));
             // get the test report comment
             testReportData.put("reportComment", parseCommentFromFileContent(fileContent));
             return testReportData;
@@ -323,16 +339,35 @@ public class TrendReportGeneratorMain
      *            the string to get the test report comment from
      * @return
      */
-    private String parseCommentFromFileContent(String fileContent)
+    private String parseCommentFromFileContent(final String fileContent)
     {
         // no comment was set
-        if (fileContent.contains("<comments/>"))
+        if (fileContent == null || fileContent.contains("<comments/>"))
         {
             return null;
         }
-        String subStringComment = fileContent.substring(fileContent.indexOf("<comments>"), fileContent.indexOf("</comments>"));
-        // get comment from sub string
-        return subStringComment.substring(subStringComment.indexOf("<string>") + 8, subStringComment.indexOf("</string>"));
+        final int commentsStart = fileContent.indexOf("<comments>");
+        if (commentsStart < 0)
+        {
+            return null;
+        }
+        final int commentsEnd = fileContent.indexOf("</comments>", commentsStart + 10);
+        if (commentsEnd < 0)
+        {
+            return null;
+        }
+        final String subStringComment = fileContent.substring(commentsStart + 10, commentsEnd);
+        final int strStart = subStringComment.indexOf("<string>");
+        if (strStart < 0)
+        {
+            return null;
+        }
+        final int strEnd = subStringComment.indexOf("</string>", strStart + 8);
+        if (strEnd < 0)
+        {
+            return null;
+        }
+        return subStringComment.substring(strStart + 8, strEnd);
     }
 
     /**
@@ -569,6 +604,7 @@ public class TrendReportGeneratorMain
         final File chartsDir = new File(outputDir, XltConstants.TREND_REPORT_CHART_DIR);
         if (generateClassicCharts)
         {
+            JFreeChartUtils.setModernChartStyle(false);
             FileUtils.forceMkdir(chartsDir);
             JFreeChartUtils.createPlaceholderChart(chartsDir, config.getChartWidth(), config.getChartHeight());
         }
@@ -853,9 +889,18 @@ public class TrendReportGeneratorMain
 
         try
         {
-            config = new TrendReportGeneratorConfiguration();
-
             final CommandLine commandLine = new DefaultParser().parse(options, args);
+
+            final Properties commandLineProperties = commandLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
+            for (final String propName : commandLineProperties.stringPropertyNames())
+            {
+                System.setProperty(propName, commandLineProperties.getProperty(propName));
+            }
+
+            config = new TrendReportGeneratorConfiguration(
+                XltExecutionContext.getCurrent().getXltHomeDir(),
+                XltExecutionContext.getCurrent().getXltConfigDir(),
+                commandLineProperties);
 
             noCharts = commandLine.hasOption(XltConstants.COMMANDLINE_OPTION_NO_CHARTS);
             noSorting = commandLine.hasOption("noSorting");
@@ -905,8 +950,6 @@ public class TrendReportGeneratorMain
             // configure the thread pool
             TaskManager.getInstance().setMaximumThreadCount(config.getThreadCount());
 
-            FileUtils.forceMkdir(outputDir);
-
             // create initial trend values
             // either maintain the order of the reports as given on the command line or sort them by date
             initialTrendValues = noSorting ? new LinkedHashSet<TrendValue>() : new TreeSet<TrendValue>();
@@ -941,6 +984,17 @@ public class TrendReportGeneratorMain
                                                                                     testReportByName.getTestReport()));
                 }
             }
+
+            if (documents.size() < 2)
+            {
+                final String errMsg = "At least 2 valid, non-duplicate test report directories are required to create a trend report (found "
+                                      + documents.size() + ").";
+                System.err.println(errMsg);
+                log.error(errMsg);
+                System.exit(ProcessExitCodes.PARAMETER_ERROR);
+            }
+
+            FileUtils.forceMkdir(outputDir);
 
             // create the trend report and the trend charts
             System.out.println("Creating the XML trend report ...");
@@ -994,6 +1048,9 @@ public class TrendReportGeneratorMain
                                                          styleSheetFileNames.get(i));
                     styleSheetFiles.add(styleSheetFile);
                 }
+
+                // remove any stale modern comparison artifacts if this directory previously held a modern report
+                ModernComparisonReportGenerator.cleanStaleModernArtifacts(outputDir, outputFileNames);
 
                 // transform the report
                 final ReportTransformer reportTransformer = new ReportTransformer(outputFiles, styleSheetFiles, parameters);
@@ -1056,13 +1113,12 @@ public class TrendReportGeneratorMain
      */
     private static String computeNewKey(final Set<String> knownKeys, final String key)
     {
-        final String format = key.concat("(%d)");
         int i = 2;
-        String newKey = String.format(format, i);
+        String newKey = key + "(" + i + ")";
         while (knownKeys.contains(newKey))
         {
             ++i;
-            newKey = String.format(format, i);
+            newKey = key + "(" + i + ")";
         }
 
         return newKey;

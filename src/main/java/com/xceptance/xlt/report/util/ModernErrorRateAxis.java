@@ -37,7 +37,7 @@ final class ModernErrorRateAxis extends NumberAxis
 
     ModernErrorRateAxis(final double totalCount, final Color paint, final Font font)
     {
-        super(null);
+        super("Total");
         final double clampedTop = Math.max(1.0, Math.rint(totalCount));
         setRange(0.0, clampedTop * HEADROOM_FACTOR);
         setAutoRangeIncludesZero(true);
@@ -64,6 +64,8 @@ final class ModernErrorRateAxis extends NumberAxis
                 return null;
             }
         });
+        setLabelFont(font.deriveFont(10.5f));
+        setLabelPaint(paint);
         setTickLabelPaint(paint);
         setTickLabelFont(font);
         setAxisLinePaint(new Color(0x94A3B8));

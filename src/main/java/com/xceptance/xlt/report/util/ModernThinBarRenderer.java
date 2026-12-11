@@ -27,6 +27,7 @@ import org.jfree.chart.renderer.xy.XYBarRenderer;
 import org.jfree.chart.renderer.xy.XYItemRendererState;
 import org.jfree.chart.ui.RectangleEdge;
 import org.jfree.data.time.TimeSeriesCollection;
+import org.jfree.data.xy.IntervalXYDataset;
 import org.jfree.data.xy.XYDataset;
 
 /**
@@ -51,6 +52,23 @@ final class ModernThinBarRenderer extends XYBarRenderer
     {
         if (!(dataset instanceof TimeSeriesCollection))
         {
+            if (getUseYInterval() && dataset instanceof IntervalXYDataset intervalDs)
+            {
+                final double xSpan = Math.abs(intervalDs.getEndXValue(series, item) - intervalDs.getStartXValue(series, item));
+                final double ySpan = Math.abs(intervalDs.getEndYValue(series, item) - intervalDs.getStartYValue(series, item));
+                if (!Double.isFinite(xSpan) || !Double.isFinite(ySpan) || xSpan <= 0.0 || ySpan <= 0.0)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                final double val = dataset.getYValue(series, item);
+                if (!Double.isFinite(val) || Math.abs(val - getBase()) <= 0.0)
+                {
+                    return;
+                }
+            }
             super.drawItem(g2, state, dataArea, info, plot, domainAxis, rangeAxis, dataset, series, item, crosshairState, pass);
             return;
         }
@@ -79,14 +97,16 @@ final class ModernThinBarRenderer extends XYBarRenderer
             return;
         }
 
-        if (cx < dataArea.getMinX() || cx > dataArea.getMaxX())
+        if (cx < dataArea.getMinX() - 2.0 || cx > dataArea.getMaxX() + 2.0)
         {
             return;
         }
 
         final double scaleX = Math.max(1.0, Math.abs(g2.getTransform().getScaleX()));
         final double barW = 1.0 / scaleX;
-        final double snappedX = Math.round(cx * scaleX) / scaleX;
+        final double minBarX = Math.ceil(dataArea.getMinX() * scaleX) / scaleX;
+        final double maxBarX = Math.max(minBarX, (Math.floor(dataArea.getMaxX() * scaleX) / scaleX) - barW);
+        final double snappedX = Math.clamp(Math.round(cx * scaleX) / scaleX, minBarX, maxBarX);
 
         final double top = Math.max(dataArea.getMinY(), Math.min(y0, y1));
         final double bottom = Math.min(dataArea.getMaxY(), Math.max(y0, y1));

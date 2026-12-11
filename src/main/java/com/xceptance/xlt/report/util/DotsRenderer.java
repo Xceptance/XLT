@@ -22,6 +22,7 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Rectangle2D;
 
 import org.jfree.chart.LegendItem;
+import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.plot.CrosshairState;
 import org.jfree.chart.plot.PlotOrientation;
@@ -100,11 +101,23 @@ public class DotsRenderer extends XYDotRenderer
             g2.setPaint(getItemPaint(series, item));
 
             final double transX = domainAxis.valueToJava2D(x, dataArea, xAxisLocation) - adjx;
+            final boolean logAxis = rangeAxis instanceof LogarithmicAxis;
 
             // draw each value as a dot
             for (final double y : yValues)
             {
-                final double transY = rangeAxis.valueToJava2D(y, dataArea, yAxisLocation) - adjy;
+                if (!Double.isFinite(y))
+                {
+                    continue;
+                }
+                final double clampedY = (logAxis && y < JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES)
+                                        ? JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES
+                                        : y;
+                final double transY = rangeAxis.valueToJava2D(clampedY, dataArea, yAxisLocation) - adjy;
+                if (!Double.isFinite(transY))
+                {
+                    continue;
+                }
 
                 final PlotOrientation orientation = plot.getOrientation();
                 if (orientation == PlotOrientation.HORIZONTAL)
@@ -160,7 +173,7 @@ public class DotsRenderer extends XYDotRenderer
     {
         if (dataset != null)
         {
-            return DatasetUtils.findRangeBounds(dataset, true);
+            return JFreeChartUtils.clampRangeForLogarithmicAxis(DatasetUtils.findRangeBounds(dataset, true), getPlot(), dataset);
         }
         else
         {

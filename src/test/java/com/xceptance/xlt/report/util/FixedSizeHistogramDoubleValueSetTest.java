@@ -192,6 +192,30 @@ public class FixedSizeHistogramDoubleValueSetTest
         }
     }
 
+    @Test
+    public void toSeries_negativeValuesPreserveTightBuckets()
+    {
+        final double[] values =
+            {
+                -500.0, -495.0, -490.0
+            };
+        for (final double v : values)
+        {
+            valueSet.addValue(v);
+        }
+
+        Assert.assertTrue("Negative histogram should keep tight bucket width (< 0.25), was " + valueSet.getBucketWidth(),
+                          valueSet.getBucketWidth() < 0.25);
+        final XYIntervalSeries series = valueSet.toSeries("Negative");
+        Assert.assertEquals(3, series.getItemCount());
+        for (int i = 0; i < series.getItemCount(); i++)
+        {
+            final XYIntervalDataItem item = (XYIntervalDataItem) series.getDataItem(i);
+            Assert.assertEquals(values[i], item.getYLowValue(), 0.25);
+            Assert.assertEquals(values[i], item.getYHighValue(), 0.25);
+        }
+    }
+
     // --- helper methods ---
 
     private void checkCounts(final int expectedCountPerBucket, final FixedSizeHistogramDoubleValueSet valueSet)

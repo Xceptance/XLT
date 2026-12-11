@@ -340,6 +340,36 @@ public class LowPrecisionDoubleValueSetTest
         Assert.assertEquals(25, values[3], 0);
     }
 
+    @Test
+    public void getValues_negativeValuesPreserveFinePrecisionAndShiftWithoutDrop()
+    {
+        // Purely negative series [-500.0, -499.5, -499.0] must not stretch bucket range up to +Double.MIN_VALUE (~0.0)
+        final DoubleLowPrecisionValueSet negFine = new DoubleLowPrecisionValueSet(128);
+        negFine.addValue(-500.0);
+        negFine.addValue(-499.5);
+        negFine.addValue(-499.0);
+
+        Assert.assertTrue("Negative series should keep fine bucket width (< 0.05), was " + negFine.getBucketWidth(),
+                          negFine.getBucketWidth() < 0.05);
+        final double[] fineVals = negFine.getValues();
+        Assert.assertEquals(3, fineVals.length);
+        Assert.assertEquals(-500.0, fineVals[0], 0.02);
+        Assert.assertEquals(-499.5, fineVals[1], 0.02);
+        Assert.assertEquals(-499.0, fineVals[2], 0.02);
+
+        // Decreasing negative values must track scaled upper bucket bound so top bucket (-5.0) is never shifted off the end
+        final DoubleLowPrecisionValueSet negShift = new DoubleLowPrecisionValueSet(100);
+        negShift.addValue(-5.0);
+        negShift.addValue(-15.0);
+        negShift.addValue(-17.45);
+
+        final double[] shiftVals = negShift.getValues();
+        Assert.assertEquals(3, shiftVals.length);
+        Assert.assertEquals(-17.45, shiftVals[0], 0.25);
+        Assert.assertEquals(-15.0, shiftVals[1], 0.25);
+        Assert.assertEquals(-5.0, shiftVals[2], 0.25);
+    }
+
     // --- helper methods ---
 
     private void addValues(final double[] values, final DoubleLowPrecisionValueSet valueSet)

@@ -216,15 +216,40 @@ final class SampleCountHistogram
         }
     }
 
+    double[] getExactValues()
+    {
+        if (binCounts != null || exactSize <= 0)
+        {
+            return null;
+        }
+        final double[] values = new double[exactSize];
+        for (int i = 0; i < exactSize; i++)
+        {
+            values[i] = exactValues[i];
+        }
+        return values;
+    }
+
     static double pickQuantileFromPool(final long[] pooledBins, final long totalCount, final double quantileFraction, final double fallback)
+    {
+        return pickQuantileFromPool(pooledBins, totalCount, quantileFraction, fallback, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+    }
+
+    static double pickQuantileFromPool(final long[] pooledBins, final long totalCount, final double quantileFraction, final double fallback,
+                                       final double minBound, final double maxBound)
     {
         if (totalCount <= 0L)
         {
             return fallback;
         }
+        if (Double.isFinite(minBound) && Double.isFinite(maxBound) && minBound >= maxBound)
+        {
+            return minBound;
+        }
 
         final double target = totalCount * quantileFraction;
         long acc = 0L;
+        double raw = BIN_HIGH[BIN_COUNT - 1] - 1.0;
         for (int b = 0; b < BIN_COUNT; b++)
         {
             final long c = pooledBins[b];
@@ -235,12 +260,23 @@ final class SampleCountHistogram
             if (acc + c >= target)
             {
                 final double frac = Math.clamp((target - acc) / (double) c, 0.0, 1.0);
-                return BIN_LOW[b] + frac * (BIN_HIGH[b] - BIN_LOW[b]);
+                final double binLo = BIN_LOW[b];
+                final double binHi = Math.max(binLo, BIN_HIGH[b] - 1.0);
+                raw = binLo + frac * (binHi - binLo);
+                break;
             }
             acc += c;
         }
 
-        return BIN_HIGH[BIN_COUNT - 1];
+        if (Double.isFinite(minBound) && raw < minBound)
+        {
+            raw = minBound;
+        }
+        if (Double.isFinite(maxBound) && raw > maxBound)
+        {
+            raw = maxBound;
+        }
+        return raw;
     }
 
     static void accumulateBucketIntoColumn(final IntMinMaxValue bucket, final ValueAxis rangeAxis, final Rectangle2D dataArea,

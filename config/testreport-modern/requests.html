@@ -422,9 +422,12 @@
                 '<ul class="url-sample-list">' +
                   item.sampleUrls.map(function (u, idx) {
                     var str = String(u || "");
+                    var safeUrl = window.XLT_UI.safeHref ? window.XLT_UI.safeHref(str, "") : str;
                     return '<li class="url-sample-item">' +
                       '<span class="url-sample-idx">' + (idx + 1) + '</span>' +
-                      '<a class="url-sample-link" href="' + escFn(str) + '" target="_blank" rel="noopener" title="' + escFn(str) + '">' + escFn(str) + '</a>' +
+                      (safeUrl
+                        ? '<a class="url-sample-link" href="' + escFn(safeUrl) + '" target="_blank" rel="noopener" title="' + escFn(str) + '">' + escFn(str) + '</a>'
+                        : '<span class="url-sample-link" title="' + escFn(str) + '">' + escFn(str) + '</span>') +
                     '</li>';
                   }).join('') +
                 '</ul>' +

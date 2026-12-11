@@ -238,10 +238,7 @@
   <script src="js/nav.js"></script>
   <script src="js/chart-lightbox.js"></script>
   <script src="js/table-copy-markdown.js"></script>
-  <script>window.XLT_LOADER&&window.XLT_LOADER.step(25,"Loading chart engine…","customValues");</script>
-  <script src="js/echarts-6.0.0.min.js"></script>
-  <script src="js/dynamic-chart.js"></script>
-  <script>window.XLT_LOADER&&window.XLT_LOADER.step(55,"Loading custom values data…","customValues");</script>
+  <script>window.XLT_LOADER&&window.XLT_LOADER.step(35,"Loading custom values data…","customValues");</script>
   <script src="js/custom-values-data.js"></script>
   <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering custom values…","customValues");</script>
   <script src="js/workbench.js"></script>
@@ -276,7 +273,8 @@
         });
         logsTbody.innerHTML = sortedLogs.map(function (lg, idx) {
           var name = lg.name || lg.fileName || String(lg);
-          var href = lg.href || lg.path || ("custom_data_logs/" + encodeURIComponent(name));
+          var rawHref = lg.href || lg.path || ("custom_data_logs/" + encodeURIComponent(name));
+          var href = window.XLT_UI.safeHref ? window.XLT_UI.safeHref(rawHref, "#") : rawHref;
           var sizeVal = lg.sizeBytes !== undefined ? Number(lg.sizeBytes) || 0 : 0;
           var sizeTxt = lg.sizeBytes !== undefined ? fmtBytes(lg.sizeBytes) : (lg.size || "—");
           return (
@@ -369,7 +367,6 @@
         defaultSort: { key: "name", dir: "ascending" },
         tabs: [
           { key: "overview", label: "Overview", url: function (it, enc) { return "charts/customvalues/" + enc(it.chartBase) + ".webp"; } },
-          { key: "dynamic", label: "Dynamic Overview", type: "echart", available: function (it) { return Array.isArray(it.spark) && it.spark.length > 0; }, url: function (it, enc) { return "charts/customvalues/" + enc(it.chartBase) + ".json"; } },
           { key: "average", label: "Moving Averages", url: function (it, enc) { return "charts/customvalues/" + enc(it.chartBase) + "_Average.webp"; } }
         ],
         columns: cvCols,

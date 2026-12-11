@@ -17,11 +17,17 @@ set JAVA_OPTIONS=
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Xmx4g
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Dcom.xceptance.xlt.home="%XLT_HOME%"
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Dlogback.configurationFile="%XLT_CONFIG_DIR%\diffreportgenerator-logback.xml"
+set JAVA_OPTIONS=%JAVA_OPTIONS% -Djava.awt.headless=true
 rem set JAVA_OPTIONS=%JAVA_OPTIONS% -agentlib:jdwp=transport=dt_socket,address=localhost:6666,server=y,suspend=n
 set JAVA_OPTIONS=%JAVA_OPTIONS% -cp "%CLASSPATH%"
 
 :: workaround for Java4Shell issue (GH#730)
 set JAVA_OPTIONS=%JAVA_OPTIONS% -XX:-UseBASE64Intrinsics
+
+:: append options to suppress illegal access warnings for Java 9+
+set PACKAGES=java.base/java.lang.reflect java.base/java.text java.base/java.util java.desktop/java.awt.font
+for %%p in (%PACKAGES%) do set JAVA_OPTIONS=!JAVA_OPTIONS! --add-opens=%%p=ALL-UNNAMED
+set JAVA_OPTIONS=%JAVA_OPTIONS% -XX:+IgnoreUnrecognizedVMOptions
 
 :: run Java
 java %JAVA_OPTIONS% com.xceptance.xlt.report.diffreport.DiffReportGeneratorMain %*

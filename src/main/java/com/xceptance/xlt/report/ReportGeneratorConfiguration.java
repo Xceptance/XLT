@@ -215,9 +215,13 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_CHARTS_AVERAGES_ADDITIONAL = PROP_CHARTS_PREFIX + "averages.";
 
-    private static final String PROP_CHARTS_COMPRESSION_FACTOR = PROP_CHARTS_PREFIX + "compressionFactor";
+    static final String PROP_CHARTS_COMPRESSION_FACTOR = PROP_CHARTS_PREFIX + "compressionFactor";
 
-    private static final String PROP_CHARTS_HEIGHT = PROP_CHARTS_PREFIX + "height";
+    static final String PROP_CHARTS_MODERN_COMPRESSION_FACTOR = PROP_CHARTS_PREFIX + "modern.compressionFactor";
+
+    static final String PROP_CHARTS_HEIGHT = PROP_CHARTS_PREFIX + "height";
+
+    static final String PROP_CHARTS_MODERN_HEIGHT = PROP_CHARTS_PREFIX + "modern.height";
 
     private static final String PROP_CHARTS_WIDTH = PROP_CHARTS_PREFIX + "width";
 
@@ -639,9 +643,20 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         customChartCappingInfo = readChartCappingInfo("custom", defaultChartCappingValue, defaultChartCappingFactor,
                                                       defaultChartCappingMode);
 
-        chartsCompressionFactor = (float) getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5f);
+        uiMode = getEnumProperty(UiMode.class, PROP_UI_MODE, UiMode.MODERN);
+
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
-        chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 400);
+        if (uiMode == UiMode.MODERN)
+        {
+            chartsHeight = getIntProperty(PROP_CHARTS_MODERN_HEIGHT, getIntProperty(PROP_CHARTS_HEIGHT, 400));
+            chartsCompressionFactor = (float) getDoubleProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR,
+                                                                getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5));
+        }
+        else
+        {
+            chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
+            chartsCompressionFactor = (float) getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.0);
+        }
         chartsScaleFactor = readChartScaleFactor();
         chartsRuntimePercentiles = readChartRuntimePercentiles();
         chartsValueDisplay = readChartValueDisplay();
@@ -651,7 +666,6 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
         dynamicChartsEnabled = getBooleanProperty(PROP_DYNAMIC_CHARTS_ENABLED, true);
         pdfReportEnabled = getBooleanProperty(PROP_PDF_REPORT_ENABLED, false);
-        uiMode = getEnumProperty(UiMode.class, PROP_UI_MODE, UiMode.MODERN);
 
         readerThreadCount = Math.max(1, getIntProperty(PROP_READER_THREAD_COUNT, Runtime.getRuntime().availableProcessors()));
         parserThreadCount = Math.max(1, getIntProperty(PROP_PARSER_THREAD_COUNT, Runtime.getRuntime().availableProcessors()));

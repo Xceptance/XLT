@@ -170,17 +170,10 @@
 
     // Filter toggles tr.hidden across cached property rows without regenerating HTML
     function applyFilter() {
-      var tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
       var vis = 0;
       rows.forEach(function (r) {
         var prefOk = activePrefix === "all" || r.prefix === activePrefix || r.name.indexOf(activePrefix) === 0;
-        var textOk = true;
-        for (var i = 0; i < tokens.length; i++) {
-          if (r.blob.indexOf(tokens[i]) === -1) {
-            textOk = false;
-            break;
-          }
-        }
+        var textOk = UI.matchesFilter(r.blob, query);
         var show = prefOk && textOk;
         r.tr.hidden = !show;
         if (show) vis++;
@@ -200,6 +193,14 @@
       filterInput.addEventListener("input", function () {
         query = filterInput.value;
         applyFilter();
+      });
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          query = "";
+          applyFilter();
+        }
       });
     }
 
