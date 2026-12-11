@@ -49,11 +49,13 @@ function createClassList(initial = "") {
 function createMockElement(tagName, opts = {}) {
   const attrs = new Map(Object.entries(opts.attrs || {}));
   const listeners = new Map();
+  let clsList = createClassList(opts.className || "");
   const el = {
     tagName: tagName.toUpperCase(),
     id: opts.id || "",
-    className: opts.className || "",
-    classList: createClassList(opts.className || ""),
+    get className() { return clsList.toString(); },
+    set className(v) { clsList = createClassList(v); },
+    get classList() { return clsList; },
     textContent: opts.textContent || "",
     innerHTML: opts.innerHTML || "",
     hidden: Boolean(opts.hidden),
@@ -273,7 +275,11 @@ function createSandbox(overrides = {}) {
     navigator: windowObj.navigator,
     sessionStorage: windowObj.sessionStorage,
     localStorage: windowObj.localStorage,
-    setTimeout,
+    setTimeout(fn, ms) {
+      const t = setTimeout(fn, ms);
+      if (t && typeof t.unref === "function") t.unref();
+      return t;
+    },
     clearTimeout,
     requestAnimationFrame(fn) { fn(); return 1; },
     cancelAnimationFrame() {},
@@ -578,4 +584,165 @@ test("dynamic-chart.js: normalizes series keys, rounds TZ fallback, escapes erro
   assert.doesNotMatch(errStage.innerHTML, /<img/);
   assert.doesNotMatch(errStage.innerHTML, /<script>/);
   assert.match(errStage.innerHTML, /&lt;img src=x&gt;/);
+});
+
+test("workbench.js: clicking a table row updates upper chart only; clicking trendline marks, updates upper chart, materializes lazy card, and scrolls", async () => {
+  const scrollCalls = [];
+  const topHeader = createMockElement("header", { className: "top-header", rect: { top: 0, bottom: 42, left: 0, right: 1280, width: 1280, height: 42 } });
+  const streamHeader = createMockElement("div", { className: "stream-sticky-header", rect: { top: 42, bottom: 90, left: 0, right: 1280, width: 1280, height: 48 } });
+  const wbName = createMockElement("div", { id: "wb-name" });
+  const wbRoot = createMockElement("section", { id: "workbench-section", children: [wbName] });
+  const wbStage = createMockElement("div", { id: "wb-stage" });
+  const wbTabs = createMockElement("div", { id: "wb-tabs" });
+  const wbCounter = createMockElement("span", { id: "wb-counter" });
+  const thead = createMockElement("thead");
+  const tbody = createMockElement("tbody");
+  const tfoot = createMockElement("tfoot");
+  const table = createMockElement("table", { id: "dir-table", children: [thead, tbody, tfoot] });
+  table.tHead = thead;
+  table.tBodies = [tbody];
+  table.tFoot = tfoot;
+  const dirRoot = createMockElement("section", { id: "directory-section", children: [table] });
+  const streamGrid = createMockElement("div", { id: "stream-cards-grid" });
+  const streamLoadBar = createMockElement("div", { id: "stream-load-bar" });
+  const streamSentinel = createMockElement("div", { id: "stream-sentinel" });
+  const streamRoot = createMockElement("section", { id: "stream-section", children: [streamHeader, streamGrid, streamLoadBar, streamSentinel] });
+
+  // Keep dynamic innerHTML writes on streamRoot from wiping our mock child refs
+  Object.defineProperty(streamRoot, "innerHTML", {
+    get() { return this._html || ""; },
+    set(v) { this._html = v; }
+  });
+
+  const elementsById = {
+    "workbench-section": wbRoot,
+    "stream-section": streamRoot,
+    "directory-section": dirRoot,
+    "wb-name": wbName,
+    "wb-stage": wbStage,
+    "wb-tabs": wbTabs,
+    "wb-counter": wbCounter,
+    "dir-table": table,
+    "stream-cards-grid": streamGrid,
+    "stream-load-bar": streamLoadBar,
+    "stream-sentinel": streamSentinel
+  };
+
+  const { context, window } = createSandbox({
+    XLT_META: { chartsGenerated: true, reportGeneratorConfig: { dynamicChartsEnabled: false } },
+    elementsById,
+    queryMap: {
+      ".top-header": [topHeader]
+    }
+  });
+  window.scrollY = 0;
+  window.scrollTo = (opts) => {
+    scrollCalls.push(opts);
+    if (opts && typeof opts.top === "number") window.scrollY = opts.top;
+    return Promise.resolve();
+  };
+  window.matchMedia = () => ({ matches: true });
+  context.window.scrollY = 0;
+
+  // Give each dynamically created stream card a deterministic document top based on its insertion index
+  const origCreateEl = context.document.createElement.bind(context.document);
+  let cardCount = 0;
+  context.document.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (tag === "article") {
+      const idx = cardCount++;
+      el.getBoundingClientRect = () => ({
+        top: 1200 + idx * 500 - window.scrollY,
+        bottom: 1680 + idx * 500 - window.scrollY,
+        left: 0,
+        right: 1200,
+        width: 1200,
+        height: 480
+      });
+    }
+    return el;
+  };
+  // Track element innerHTML -> querySelector(".drawer-btn") and querySelector(".stream-card-body")
+  const origCreateEl2 = context.document.createElement;
+  context.document.createElement = (tag) => {
+    const el = origCreateEl2(tag);
+    const origQs = el.querySelector.bind(el);
+    el.querySelector = (sel) => {
+      const found = origQs(sel);
+      if (found) return found;
+      if (sel === ".drawer-btn") return createMockElement("button", { className: "drawer-btn" });
+      if (sel === ".stream-card-body") return createMockElement("div", { className: "stream-card-body" });
+      return null;
+    };
+    return el;
+  };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/workbench.js"), context);
+
+  // Create 30 items (> initial stream batch size of 24) with non-empty sparklines
+  const items = [];
+  for (let i = 1; i <= 30; i++) {
+    items.push({
+      key: `Item${i}`,
+      name: `Item ${i}`,
+      count: 100 + i,
+      mean: 50 + i,
+      min: 10,
+      max: 200,
+      dev: 15,
+      spark: [40, 50, 60, 55]
+    });
+  }
+
+  window.XltWorkbench.init({
+    entityLabel: "Request",
+    items,
+    columns: [
+      { key: "name", label: "Name", type: "text", sortable: true },
+      { key: "spark", label: "Trend", type: "spark", sortable: false },
+      { key: "mean", label: "Mean", type: "num", sortable: true }
+    ],
+    tabs: [
+      { key: "overview", label: "Overview", url: (it) => `charts/requests/${it.key}.webp` }
+    ],
+    defaultSort: { key: "mean", dir: "ascending" }
+  });
+
+  // Initial stream only materializes the first 24 cards
+  assert.equal(streamGrid.children.length, 24);
+  assert.equal(wbName.textContent, "Item 1");
+
+  // 1) Clicking anywhere else in row #5 marks row #5 and updates upper workbench ONLY — zero scroll
+  const row5 = tbody.rows.find((r) => r.getAttribute("data-key") === "Item5");
+  assert.ok(row5, "Row for Item5 must exist");
+  row5.dispatchEvent({ type: "click", stopPropagation() {} });
+  assert.equal(wbName.textContent, "Item 5");
+  assert.equal(row5.classList.contains("is-selected"), true);
+  assert.equal(scrollCalls.length, 0, "Clicking non-trendline table cell must NOT scroll");
+
+  // 2) Clicking trendline cell on row #28 marks row #28, updates upper workbench, materializes lazy cards through #28, AND scrolls!
+  const row28 = tbody.rows.find((r) => r.getAttribute("data-key") === "Item28");
+  assert.ok(row28, "Row for Item28 must exist");
+  const sparkTd28 = row28.cells.find((td) => td.classList.contains("col-spark"));
+  assert.ok(sparkTd28, "Trendline cell for Item28 must exist");
+  assert.equal(sparkTd28.classList.contains("has-spark-jump"), true);
+  assert.match(sparkTd28.innerHTML, /class="spark-jump-btn"/);
+
+  let propagated = true;
+  sparkTd28.dispatchEvent({ type: "click", stopPropagation() { propagated = false; } });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(propagated, false, "Trendline click must stop propagation to row handler");
+  assert.equal(wbName.textContent, "Item 28");
+  assert.equal(row28.classList.contains("is-selected"), true);
+  assert.equal(row5.classList.contains("is-selected"), false);
+  assert.equal(streamGrid.children.length, 28, "Lazy stream batches must materialize up through Item28");
+  assert.ok(scrollCalls.length >= 1, "Trendline click must scroll down to matching stream card");
+  const card28 = streamGrid.children.find((c) => c.getAttribute("data-stream-key") === "Item28");
+  assert.ok(card28, "Stream card for Item28 must be mounted");
+  assert.equal(card28.classList.contains("is-jump-target"), true, "Target stream card must receive jump highlight");
+  // Expected top = (1200 + 27*500) - (42 + 48 + 14) = 14700 - 104 = 14596
+  assert.equal(window.scrollY, 14596);
 });

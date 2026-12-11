@@ -175,7 +175,7 @@
   }
 
   // Real SVG sparkline from moving-average time-series buckets (0-anchored for non-negative values)
-  function renderRealSparkline(spark, unitSuffix) {
+  function renderRealSparkline(spark, unitSuffix, itemName, canJump) {
     if (!spark || !spark.length) {
       return '<span class="cell-muted">—</span>';
     }
@@ -233,12 +233,27 @@
 
     var dec = (Math.max(Math.abs(minV), Math.abs(maxV)) < 10 && unit === "") ? 2 : 0;
     var title = "Moving avg (5%): " + fmtDec(minV, dec) + " – " + fmtDec(maxV, dec) + unit;
+    var svgInner =
+      baseLineHtml +
+      areaHtml +
+      '<polyline fill="none" stroke="var(--brand-blue)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '"/>';
+
+    if (canJump) {
+      var jumpTitle = title + " — Click to jump to chart below";
+      var jumpAria = "Jump to chart for " + (itemName || "selected item") + " (" + title + ")";
+      return (
+        '<button type="button" class="spark-jump-btn" title="' + escHtml(jumpTitle) + '" aria-label="' + escHtml(jumpAria) + '">' +
+          '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" style="display:block;" aria-hidden="true" focusable="false">' +
+            svgInner +
+          '</svg>' +
+        '</button>'
+      );
+    }
+
     return (
       '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" style="display:block;margin-inline:auto;" aria-label="' + escHtml(title) + '" role="img">' +
       '<title>' + escHtml(title) + '</title>' +
-      baseLineHtml +
-      areaHtml +
-      '<polyline fill="none" stroke="var(--brand-blue)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '"/>' +
+      svgInner +
       '</svg>'
     );
   }
@@ -995,7 +1010,16 @@
           });
         } else if (col.type === "spark") {
           td.setAttribute("data-copy", "");
-          td.innerHTML = renderRealSparkline(item.spark, cfg.sparkUnit);
+          var canJumpToChart = Boolean(chartsAvailable && streamRoot && item.spark && item.spark.length);
+          td.innerHTML = renderRealSparkline(item.spark, cfg.sparkUnit, item.name, canJumpToChart);
+          if (canJumpToChart) {
+            td.classList.add("has-spark-jump");
+            td.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              selectByKey(item.key, false);
+              jumpToStreamCard(item.key);
+            });
+          }
         } else if (col.key === "ttfb" && item.ttfb !== undefined && !col.disableTtfbWaterfall) {
           td.setAttribute("data-copy", fmtInt(item.ttfb));
           td.innerHTML = renderTtfbWaterfall(item);
@@ -1280,6 +1304,57 @@
     var currentRowScrollId = 0;
     var highlightedJumpRow = null;
     var jumpRowTimer = null;
+    var ensureStreamCardFn = null;
+
+    function getStreamCardClearance() {
+      var topHeader = document.querySelector(".top-header");
+      var headerH = topHeader ? topHeader.getBoundingClientRect().height : 52;
+      var streamHeader = streamRoot ? streamRoot.querySelector(".stream-sticky-header") : null;
+      var streamBarH = streamHeader ? streamHeader.getBoundingClientRect().height : 0;
+      return headerH + streamBarH + 14;
+    }
+
+    async function jumpToStreamCard(key) {
+      if (!chartsAvailable || !streamRoot || streamRoot.hidden || typeof ensureStreamCardFn !== "function") return;
+      var card = ensureStreamCardFn(key);
+      if (!card) return;
+      var scrollId = ++currentRowScrollId;
+      if (highlightedJumpRow) {
+        highlightedJumpRow.classList.remove("is-jump-target");
+        highlightedJumpRow = null;
+      }
+      clearTimeout(jumpRowTimer);
+
+      var pendingBox = card.querySelector ? card.querySelector(".wb-echart-box") : null;
+      if (pendingBox && pendingBox._xltUrl && window.XltDynamicChart) {
+        if (streamEchartObserver) streamEchartObserver.unobserve(pendingBox);
+        var pendingUrl = pendingBox._xltUrl;
+        var pendingName = pendingBox._xltName;
+        pendingBox._xltUrl = null;
+        window.XltDynamicChart.render(pendingBox, pendingUrl, pendingName);
+      }
+
+      var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var behavior = reduceMotion ? "auto" : "smooth";
+      var targetY = Math.max(0, window.scrollY + card.getBoundingClientRect().top - getStreamCardClearance());
+      await scrollToYAsync(targetY, behavior);
+      if (scrollId !== currentRowScrollId) return;
+
+      var drift = card.getBoundingClientRect().top - getStreamCardClearance();
+      if (Math.abs(drift) > 8) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + drift), behavior: "auto" });
+      }
+
+      void card.offsetWidth;
+      card.classList.add("is-jump-target");
+      highlightedJumpRow = card;
+      jumpRowTimer = setTimeout(function () {
+        if (highlightedJumpRow === card) {
+          card.classList.remove("is-jump-target");
+          highlightedJumpRow = null;
+        }
+      }, 2650);
+    }
 
     function getStickyTopClearance(includeThead) {
       var topHeader = document.querySelector(".top-header");
@@ -1694,6 +1769,7 @@
       });
     }
     function renderStream() {
+      ensureStreamCardFn = null;
       if (!streamRoot) return;
       if (streamObserver) { streamObserver.disconnect(); streamObserver = null; }
       if (streamEchartObserver) { streamEchartObserver.disconnect(); streamEchartObserver = null; }
@@ -1783,6 +1859,7 @@
 
       var itemByKey = new Map();
       state.activeList.forEach(function (it) { itemByKey.set(it.key, it); });
+      var streamCardMap = new Map();
 
       if ("IntersectionObserver" in window) {
         streamEchartObserver = new IntersectionObserver(function (entries) {
@@ -1948,6 +2025,7 @@
             '</header>' +
             '<div class="stream-card-body"></div>';
           mountStreamCardStage(card.querySelector(".stream-card-body"), it, cardTabObj, false);
+          streamCardMap.set(it.key, card);
           frag.appendChild(card);
         }
         grid.appendChild(frag);
@@ -1957,6 +2035,16 @@
           streamObserver.disconnect();
         }
       }
+
+      ensureStreamCardFn = function (targetKey) {
+        if (streamCardMap.has(targetKey)) return streamCardMap.get(targetKey);
+        var targetIdx = state.activeList.findIndex(function (it) { return it.key === targetKey; });
+        if (targetIdx === -1) return null;
+        if (targetIdx >= cursor) {
+          appendBatch((targetIdx + 1) - cursor);
+        }
+        return streamCardMap.get(targetKey) || null;
+      };
 
       grid.addEventListener("click", function (e) {
         var cardTabBtn = e.target.closest("[data-card-tab]");

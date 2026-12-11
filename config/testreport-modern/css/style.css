@@ -1849,6 +1849,39 @@ th.col-labels > button.th-sort-btn {
   text-align: start;
 }
 
+.data-table td.col-spark.has-spark-jump {
+  cursor: pointer;
+}
+
+.spark-jump-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 5px;
+  margin: -3px -5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.spark-jump-btn:hover,
+.data-table td.col-spark.has-spark-jump:hover .spark-jump-btn {
+  background: var(--brand-blue-subtle);
+  border-color: color-mix(in srgb, var(--brand-blue) 35%, transparent);
+}
+
+.spark-jump-btn:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 1px;
+}
+
+.spark-jump-btn:active {
+  transform: translateY(1px);
+}
+
 .data-table thead th:has(> button.th-sort-btn) {
   padding: 0;
 }
@@ -2334,6 +2367,34 @@ html.dark-theme .stream-sticky-header {
 .stream-card:hover {
   border-color: var(--border-medium);
   box-shadow: var(--shadow-sm);
+}
+.stream-card.is-jump-target {
+  --jump-accent: #d97706;
+  border-color: var(--jump-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jump-accent) 35%, transparent);
+}
+html.dark-theme .stream-card.is-jump-target {
+  --jump-accent: #fbbf24;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stream-card.is-jump-target {
+    animation: stream-card-jump-pulse 2.6s ease-in-out forwards;
+  }
+}
+@keyframes stream-card-jump-pulse {
+  0% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jump-accent) 45%, transparent);
+  }
+  22% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--jump-accent) 28%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jump-accent) 38%, transparent);
+  }
+  100% {
+    border-color: var(--border-subtle);
+    box-shadow: none;
+  }
 }
 .stream-card-head {
   padding: 10px 16px;
