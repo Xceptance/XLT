@@ -124,12 +124,22 @@
 								            <xsl:with-param name="format" select="'#,##0.###'"/>
 								            <xsl:with-param name="neutral" select="true()"/>
 								        </xsl:call-template>							        
-                                        <xsl:for-each select="percentiles/*">
-                                        	<xsl:call-template name="timer-cell">
-									            <xsl:with-param name="node" select="current()"/>
-									            <xsl:with-param name="format" select="'#,##0.###'"/>
-									            <xsl:with-param name="neutral" select="true()"/>
-									        </xsl:call-template>
+                                        <xsl:variable name="currentRow" select="."/>
+                                        <xsl:for-each select="/testreport/summary/requests/percentiles/*">
+                                            <xsl:variable name="pName" select="local-name()"/>
+                                            <xsl:variable name="matchingNode" select="$currentRow/percentiles/*[local-name() = $pName]"/>
+                                            <xsl:choose>
+                                                <xsl:when test="count($matchingNode) &gt; 0">
+                                                    <xsl:call-template name="timer-cell">
+                                                        <xsl:with-param name="node" select="$matchingNode"/>
+                                                        <xsl:with-param name="format" select="'#,##0.###'"/>
+                                                        <xsl:with-param name="neutral" select="true()"/>
+                                                    </xsl:call-template>
+                                                </xsl:when>
+                                                <xsl:otherwise>
+                                                    <td class="value number"/>
+                                                </xsl:otherwise>
+                                            </xsl:choose>
                                         </xsl:for-each>
                                     </tr>
                                 </xsl:for-each>

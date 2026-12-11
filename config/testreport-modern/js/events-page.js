@@ -52,7 +52,7 @@
    */
   function linkifyUrls(text) {
     var raw = String(text == null ? "" : text);
-    var urlRe = /https?:\/\/[^\s<"')]+/g;
+    var urlRe = /https?:\/\/[^\s<>"')]+/g;
     var out = "";
     var lastIdx = 0;
     var m;
@@ -312,6 +312,14 @@
       filterInput.addEventListener("input", function () {
         query = filterInput.value;
         applyFilter();
+      });
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          query = "";
+          applyFilter();
+        }
       });
     }
 

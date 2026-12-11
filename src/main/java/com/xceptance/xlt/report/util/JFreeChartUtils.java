@@ -3752,7 +3752,12 @@ public final class JFreeChartUtils
         for (int i = 0; i < itemCount; i++)
         {
             final XYIntervalDataItem dataItem = (XYIntervalDataItem) intervalSeries.getDataItem(i);
-            if (dataItem.getYLowValue() <= 0.0 || dataItem.getYValue() <= 0.0 || dataItem.getYHighValue() <= 0.0)
+            final double yLowVal = dataItem.getYLowValue();
+            final double yVal = dataItem.getYValue();
+            final double yHighVal = dataItem.getYHighValue();
+            if (!java.lang.Double.isFinite(yLowVal) || yLowVal <= 0.0
+                || !java.lang.Double.isFinite(yVal) || yVal <= 0.0
+                || !java.lang.Double.isFinite(yHighVal) || yHighVal <= 0.0)
             {
                 needsAdjustment = true;
                 break;
@@ -3779,11 +3784,11 @@ public final class JFreeChartUtils
             final double rawMid = dataItem.getYValue();
             final double rawHigh = dataItem.getYHighValue();
 
-            final double clampedLow = (rawLow <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawLow;
-            final double clampedHigh = (rawHigh <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawHigh;
+            final double clampedLow = (!java.lang.Double.isFinite(rawLow) || rawLow <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawLow;
+            final double clampedHigh = (!java.lang.Double.isFinite(rawHigh) || rawHigh <= 0.0) ? MIN_VALUE_FOR_LOGARITHMIC_AXES : rawHigh;
             final double yLow = Math.min(clampedLow, clampedHigh);
             final double yHigh = Math.max(clampedLow, clampedHigh);
-            final double y = (rawMid <= 0.0) ? yLow : Math.clamp(rawMid, yLow, yHigh);
+            final double y = (!java.lang.Double.isFinite(rawMid) || rawMid <= 0.0) ? yLow : Math.clamp(rawMid, yLow, yHigh);
 
             intervalSeries.add(x, xLow, xHigh, y, yLow, yHigh);
         }

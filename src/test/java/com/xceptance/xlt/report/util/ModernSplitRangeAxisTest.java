@@ -402,6 +402,7 @@ public class ModernSplitRangeAxisTest
         try
         {
             final var state = haloRenderer.initialise(g2, dataArea, plot, ds, null);
+            state.startSeriesPass(ds, 0, 0, 1, 0, 1);
             haloRenderer.drawItem(g2, state, dataArea, null, plot, plot.getDomainAxis(), axis, ds, 0, 0, null, 0);
             haloRenderer.drawItem(g2, state, dataArea, null, plot, plot.getDomainAxis(), axis, ds, 0, 1, null, 0);
         }
@@ -409,6 +410,31 @@ public class ModernSplitRangeAxisTest
         {
             g2.dispose();
         }
+
+        // Verify the line actually painted non-zero pixels in BOTH the upper and lower lanes (non-vacuous check)
+        int haloUpperPixels = 0;
+        int haloLowerPixels = 0;
+        final int upperCeilingY = (int) Math.floor(layout.upperUsableBottom);
+        final int lowerFloorY = (int) Math.ceil(layout.yTearBottom);
+        for (int y = 0; y < 200; y++)
+        {
+            for (int x = 0; x < 600; x++)
+            {
+                if ((canvas.getRGB(x, y) >>> 24) > 0)
+                {
+                    if (y < upperCeilingY)
+                    {
+                        haloUpperPixels++;
+                    }
+                    else if (y > lowerFloorY)
+                    {
+                        haloLowerPixels++;
+                    }
+                }
+            }
+        }
+        Assert.assertTrue("Cross-tear halo line must actually draw in upper lane", haloUpperPixels > 0);
+        Assert.assertTrue("Cross-tear halo line must actually draw in lower lane", haloLowerPixels > 0);
 
         // Midpoint of the tear band (away from upperUsableBottom and yTearBottom stroke caps) must have zero line pixels
         final int tearMidY = (int) Math.round((layout.upperUsableBottom + layout.yTearBottom) * 0.5);
@@ -418,20 +444,23 @@ public class ModernSplitRangeAxisTest
                                 0, (canvas.getRGB(x, tearMidY) >>> 24));
         }
 
-        // Density mode IQR ribbon crossing splitValue also renders cleanly without crossing the tear midpoint
+        // Density mode IQR ribbon crossing splitValue also renders cleanly in BOTH lanes without crossing the tear midpoint
+        // Include consecutive boundary points (p25=p75=250) to verify no 0-height tear-boundary hairline is painted outside excursions
         JFreeChartUtils.setModernChartStyle(true);
         JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DENSITY);
         final double[] p25 =
             {
-                150.0, 180.0, 160.0
+                150.0, 180.0, 250.0, 250.0, 160.0
             };
         final double[] p75 =
             {
-                200.0, 600.0, 210.0
+                200.0, 600.0, 250.0, 250.0, 210.0
             };
         final TimeSeries bandTs = new TimeSeries("Runtime");
         bandTs.add(new Second(new Date(10_000L)), 180.0);
-        bandTs.add(new Second(new Date(30_000L)), 400.0);
+        bandTs.add(new Second(new Date(20_000L)), 400.0);
+        bandTs.add(new Second(new Date(30_000L)), 250.0);
+        bandTs.add(new Second(new Date(40_000L)), 250.0);
         bandTs.add(new Second(new Date(50_000L)), 190.0);
         final TimeSeriesCollection bandDs = new TimeSeriesCollection(bandTs);
         final ModernDensityRenderer densityRenderer = new ModernDensityRenderer(true, false, p25, p75);
@@ -442,12 +471,34 @@ public class ModernSplitRangeAxisTest
         try
         {
             final var bState = densityRenderer.initialise(bg2, dataArea, bandPlot, bandDs, null);
+            bState.startSeriesPass(bandDs, 0, 0, 4, 0, 1);
             densityRenderer.drawItem(bg2, bState, dataArea, null, bandPlot, bandPlot.getDomainAxis(), axis, bandDs, 0, 0, null, 0);
         }
         finally
         {
             bg2.dispose();
         }
+        int bandUpperPixels = 0;
+        int bandLowerPixels = 0;
+        for (int y = 0; y < 200; y++)
+        {
+            for (int x = 0; x < 600; x++)
+            {
+                if ((bandCanvas.getRGB(x, y) >>> 24) > 0)
+                {
+                    if (y < upperCeilingY)
+                    {
+                        bandUpperPixels++;
+                    }
+                    else if (y > lowerFloorY)
+                    {
+                        bandLowerPixels++;
+                    }
+                }
+            }
+        }
+        Assert.assertTrue("Cross-tear IQR ribbon must actually draw in upper lane", bandUpperPixels > 0);
+        Assert.assertTrue("Cross-tear IQR ribbon must actually draw in lower lane", bandLowerPixels > 0);
         for (int x = 0; x < 600; x++)
         {
             Assert.assertEquals("Cross-tear IQR ribbon must not paint across tear midpoint at x=" + x,

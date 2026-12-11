@@ -137,10 +137,6 @@ public final class UpdateReportUiMain
         }
 
         commandLineProperties = cmdLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
-        for (final String propName : commandLineProperties.stringPropertyNames())
-        {
-            System.setProperty(propName, commandLineProperties.getProperty(propName));
-        }
 
         if (cmdLine.hasOption(XltConstants.COMMANDLINE_OPTION_LINK_TO_REPORTS))
         {
@@ -236,6 +232,29 @@ public final class UpdateReportUiMain
             if (new File(targetReportDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile())
             {
                 return new TrendReportGeneratorConfiguration(homeDir, configDir, commandLineProperties).isLinkToReports();
+            }
+            if (commandLineProperties != null)
+            {
+                final String diffProp = commandLineProperties.getProperty(DiffReportGeneratorConfiguration.PROP_LINK_TO_REPORTS);
+                if (diffProp != null)
+                {
+                    return ModernComparisonReportGenerator.parseLinkToReportsOptionValue(diffProp);
+                }
+                final String trendProp = commandLineProperties.getProperty(TrendReportGeneratorConfiguration.PROP_LINK_TO_REPORTS);
+                if (trendProp != null)
+                {
+                    return ModernComparisonReportGenerator.parseLinkToReportsOptionValue(trendProp);
+                }
+            }
+            final String sysDiffProp = System.getProperty(DiffReportGeneratorConfiguration.PROP_LINK_TO_REPORTS);
+            if (sysDiffProp != null)
+            {
+                return ModernComparisonReportGenerator.parseLinkToReportsOptionValue(sysDiffProp);
+            }
+            final String sysTrendProp = System.getProperty(TrendReportGeneratorConfiguration.PROP_LINK_TO_REPORTS);
+            if (sysTrendProp != null)
+            {
+                return ModernComparisonReportGenerator.parseLinkToReportsOptionValue(sysTrendProp);
             }
         }
         catch (final Exception e)

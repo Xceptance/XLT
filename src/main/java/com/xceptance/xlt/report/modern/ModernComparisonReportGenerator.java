@@ -91,7 +91,8 @@ public class ModernComparisonReportGenerator
 
     private static final List<String> MODERN_ONLY_JS_FILES = List.of(
         "report-meta.js", "theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
-        "comparison-app.js", "comparison.js");
+        "echarts-6.0.0.min.js", "comparison-nav.js", "comparison-overview.js", "comparison-pages.js",
+        "comparison-workbench.js");
 
     private final ModernReportGenerator reportHelper = new ModernReportGenerator();
 
@@ -438,6 +439,8 @@ public class ModernComparisonReportGenerator
             FileUtils.deleteQuietly(new File(cssDir, "comparison.css"));
             FileUtils.deleteQuietly(new File(cssDir, "style.css"));
         }
+
+        FileUtils.deleteQuietly(new File(outputDir, "fonts"));
 
         for (final String htmlName : MODERN_COMPARISON_HTML_FILES)
         {

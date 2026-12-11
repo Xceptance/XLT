@@ -131,9 +131,9 @@
     var failedCount = 0;
     var skippedCount = 0;
     rules.forEach(function (r) {
-      var st = String(r.result || "").toUpperCase();
-      if (st === "PASSED") passedCount++;
-      else if (st === "SKIPPED" || st === "DISABLED") skippedCount++;
+      var st = normalizeRuleStatus(r.result);
+      if (st === "passed") passedCount++;
+      else if (st === "skipped") skippedCount++;
       else failedCount++;
     });
 
@@ -192,8 +192,7 @@
 
     // 2. Breached Rules Warning Banner (default sorted by rule name ascending)
     var failedRules = rules.filter(function (r) {
-      var st = String(r.result || "").toUpperCase();
-      return st !== "PASSED" && st !== "SKIPPED" && st !== "DISABLED";
+      return normalizeRuleStatus(r.result) === "failed";
     }).sort(function (a, b) {
       return UI.collator.compare(a.name || a.id || "", b.name || b.id || "");
     });
@@ -297,8 +296,8 @@
         var seenRuleIds = Object.create(null);
         var frag = document.createDocumentFragment();
         sortedRules.forEach(function (r, idx) {
-          var st = String(r.result || "PASSED").toUpperCase();
-          var normStatus = normalizeRuleStatus(st);
+          var st = String(r.result || "FAILED").toUpperCase();
+          var normStatus = normalizeRuleStatus(r.result);
           var pCls = statusPillClass(st);
           var isRuleFail = normStatus === "failed";
           var isRuleSkipped = normStatus === "skipped";

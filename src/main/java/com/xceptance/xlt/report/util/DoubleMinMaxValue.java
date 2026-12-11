@@ -314,7 +314,7 @@ public class DoubleMinMaxValue
         }
         else
         {
-            final double[] vals = bucket.getValues();
+            final double[] vals = bucket.getDisplayValues();
             if (vals.length > 0)
             {
                 final float perValWeight = (float) bucket.valueCount / vals.length;

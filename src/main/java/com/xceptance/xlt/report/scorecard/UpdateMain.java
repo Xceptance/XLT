@@ -111,10 +111,6 @@ public final class UpdateMain
         final CommandLine cmdLine = new DefaultParser().parse(options, arguments);
 
         commandLineProperties = cmdLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
-        for (final String propName : commandLineProperties.stringPropertyNames())
-        {
-            System.setProperty(propName, commandLineProperties.getProperty(propName));
-        }
 
         final String outputDirName = cmdLine.getOptionValue(XltConstants.COMMANDLINE_OPTION_OUTPUT_DIR);
         if (outputDirName != null)

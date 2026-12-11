@@ -1516,6 +1516,20 @@ public class JFreeChartUtilsTest
             sg2.dispose();
         }
 
+        int drawnAboveTear = 0;
+        final int upperCeilingY = (int) Math.floor(layout.upperUsableBottom);
+        for (int y = 0; y < upperCeilingY; y++)
+        {
+            for (int x = 0; x < 400; x++)
+            {
+                if ((splitImg.getRGB(x, y) >>> 24) > 0)
+                {
+                    drawnAboveTear++;
+                }
+            }
+        }
+        Assert.assertTrue("Bucket with exactMin=310..14500 must actually draw dots above tear", drawnAboveTear > 0);
+
         final int forbiddenBelowTearY = (int) Math.ceil(layout.yTearBottom);
         for (int y = forbiddenBelowTearY; y < 300; y++)
         {
@@ -1525,6 +1539,15 @@ public class JFreeChartUtilsTest
                                     0, (splitImg.getRGB(x, y) >>> 24));
             }
         }
+
+        // 3) refineQuantizedExtremes must strictly anchor/clamp even when FP drift pushes approx[last] > exactMax
+        final double[] drifted = IntMinMaxValue.refineQuantizedExtremes(new double[]
+            {
+                9.5, 10.5, 12.25
+            }, 10.0, 12.0);
+        Assert.assertEquals(10.0, drifted[0], 0.0);
+        Assert.assertEquals(10.5, drifted[1], 0.0);
+        Assert.assertEquals(12.0, drifted[2], 0.0);
     }
 
     /**
@@ -1574,6 +1597,35 @@ public class JFreeChartUtilsTest
                                    constantMs > outliers.getUpperThresholds()[i]);
             }
         }
+
+        // Narrow non-constant distribution inside a single coarse bin ([496, 512)): {496, 497, 498, 499}
+        // Pre-interpolation bin clamping must keep P25 < P75 (no 0-height collapse to 499) and avoid false low outliers.
+        final IntMinMaxValueSet narrowLowSet = new IntMinMaxValueSet(64);
+        for (int i = 0; i < 30; i++)
+        {
+            final long t = 100_000L + i * 1000L;
+            for (int k = 0; k < 3; k++)
+            {
+                narrowLowSet.addOrUpdateValue(t, 496);
+                narrowLowSet.addOrUpdateValue(t, 497);
+                narrowLowSet.addOrUpdateValue(t, 498);
+                narrowLowSet.addOrUpdateValue(t, 499);
+            }
+        }
+        final TimeSeries narrowSeries = JFreeChartUtils.toMinMaxTimeSeries(narrowLowSet, "Runtime");
+        final TimeSeries narrowMa = JFreeChartUtils.createChartMovingAverageTimeSeries(narrowSeries, maConfig);
+        final XYPlot narrowPlot = JFreeChartUtils.createLinePlot(narrowSeries, narrowMa, maConfig,
+                                                                 JFreeChartUtils.createTimeAxis(100_000L, 130_000L), "Runtime [ms]", true,
+                                                                 true, ChartScale.LINEAR, -1);
+        final ModernOutliersRenderer narrowOutliers = (ModernOutliersRenderer) narrowPlot.getRenderer(3);
+        final TimeSeries narrowP95 = ((TimeSeriesCollection) narrowPlot.getDataset(1)).getSeries(0);
+        for (int i = 0; i < narrowSeries.getItemCount(); i++)
+        {
+            Assert.assertTrue("P25 for {496..499} must lie strictly below 498, was " + narrowOutliers.getLowerThresholds()[i],
+                              narrowOutliers.getLowerThresholds()[i] >= 496.0 && narrowOutliers.getLowerThresholds()[i] <= 497.5);
+            Assert.assertTrue("P95 for {496..499} must stay inside [498, 499], was " + narrowP95.getValue(i).doubleValue(),
+                              narrowP95.getValue(i).doubleValue() >= 498.0 && narrowP95.getValue(i).doubleValue() <= 499.0);
+        }
     }
 
     /**
@@ -1622,45 +1674,66 @@ public class JFreeChartUtilsTest
         Assert.assertTrue("Sub-second DateAxis must provide >= 1s span",
                           shortAxis.getMaximumDate().getTime() >= 1_700_000_001_480L);
 
-        // 4) Zero-count bins in HistogramValueSet must not paint blue outlines on empty bins
+        // 4) Zero-count bins in HistogramValueSet must not paint blue outlines on empty bins (while non-empty bins DO paint)
         JFreeChartUtils.setModernChartStyle(true);
         JFreeChartUtils.setModernChartScaleFactor(1.0);
-        final XYIntervalSeries emptyBins = new XYIntervalSeries("Histogram");
-        emptyBins.add(0.0, 0.0, 50.0, 0.0, 0.0, 0.0);
-        emptyBins.add(50.0, 50.0, 100.0, 0.0, 0.0, 0.0);
-        final XYIntervalSeriesCollection emptyHistDs = new XYIntervalSeriesCollection();
-        emptyHistDs.addSeries(emptyBins);
-        final XYPlot emptyHistPlot = JFreeChartUtils.createBarPlot(emptyHistDs, new NumberAxis("Runtime"), "Count",
+        final XYIntervalSeries mixedBins = new XYIntervalSeries("Histogram");
+        mixedBins.add(0.0, 0.0, 50.0, 0.0, 0.0, 0.0);
+        mixedBins.add(50.0, 50.0, 100.0, 5.0, 0.0, 5.0);
+        final XYIntervalSeriesCollection mixedHistDs = new XYIntervalSeriesCollection();
+        mixedHistDs.addSeries(mixedBins);
+        final XYPlot mixedHistPlot = JFreeChartUtils.createBarPlot(mixedHistDs, new NumberAxis("Runtime"), "Count",
                                                                    JFreeChartUtils.COLOR_HISTOGRAM);
-        new XltChartTheme(true).apply(JFreeChartUtils.createChart("Hist", emptyHistPlot));
-        final ModernThinBarRenderer thinBar = (ModernThinBarRenderer) emptyHistPlot.getRenderer(0);
+        new XltChartTheme(true).apply(JFreeChartUtils.createChart("Hist", mixedHistPlot));
+        final ModernThinBarRenderer thinBar = (ModernThinBarRenderer) mixedHistPlot.getRenderer(0);
         Assert.assertTrue(thinBar.isDrawBarOutline());
 
         final Rectangle2D barArea = new Rectangle2D.Double(10.0, 10.0, 200.0, 100.0);
-        emptyHistPlot.getDomainAxis().setRange(0.0, 100.0);
-        emptyHistPlot.getRangeAxis().setRange(0.0, 10.0);
+        mixedHistPlot.getDomainAxis().setRange(0.0, 100.0);
+        mixedHistPlot.getRangeAxis().setRange(0.0, 10.0);
         final BufferedImage barCanvas = new BufferedImage(220, 120, BufferedImage.TYPE_INT_ARGB);
         final Graphics2D bg2 = barCanvas.createGraphics();
         try
         {
-            final var bState = thinBar.initialise(bg2, barArea, emptyHistPlot, emptyHistDs, null);
-            thinBar.drawItem(bg2, bState, barArea, null, emptyHistPlot, emptyHistPlot.getDomainAxis(), emptyHistPlot.getRangeAxis(),
-                             emptyHistDs, 0, 0, null, 0);
-            thinBar.drawItem(bg2, bState, barArea, null, emptyHistPlot, emptyHistPlot.getDomainAxis(), emptyHistPlot.getRangeAxis(),
-                             emptyHistDs, 0, 1, null, 0);
+            final var bState = thinBar.initialise(bg2, barArea, mixedHistPlot, mixedHistDs, null);
+            thinBar.drawItem(bg2, bState, barArea, null, mixedHistPlot, mixedHistPlot.getDomainAxis(), mixedHistPlot.getRangeAxis(),
+                             mixedHistDs, 0, 0, null, 0);
+            thinBar.drawItem(bg2, bState, barArea, null, mixedHistPlot, mixedHistPlot.getDomainAxis(), mixedHistPlot.getRangeAxis(),
+                             mixedHistDs, 0, 1, null, 0);
         }
         finally
         {
             bg2.dispose();
         }
+        // Left half [10..105] corresponds to empty bin [0, 50): must have zero painted pixels
         for (int y = 0; y < 120; y++)
         {
-            for (int x = 0; x < 220; x++)
+            for (int x = 10; x < 105; x++)
             {
-                Assert.assertEquals("Empty (count == 0) histogram bin must not draw outline over baseline",
+                Assert.assertEquals("Empty (count == 0) histogram bin must not draw outline over baseline at x=" + x + ",y=" + y,
                                     0, (barCanvas.getRGB(x, y) >>> 24));
             }
         }
+        // Right half [115..205] corresponds to non-empty bin [50, 100) with count=5: must actually draw pixels
+        int filledBarPixels = 0;
+        for (int y = 0; y < 120; y++)
+        {
+            for (int x = 115; x < 205; x++)
+            {
+                if ((barCanvas.getRGB(x, y) >>> 24) > 0)
+                {
+                    filledBarPixels++;
+                }
+            }
+        }
+        Assert.assertTrue("Non-empty histogram bin must draw bar pixels in the same harness", filledBarPixels > 100);
+
+        // 4b) adjustSeriesForLogarithmicAxes(XYIntervalSeries) safely clamps synthetic NaN values without throwing
+        final XYIntervalSeries nanSeries = new XYIntervalSeries("NaNTest");
+        nanSeries.add(1.0, 0.0, 2.0, Double.NaN, Double.NaN, 10.0);
+        JFreeChartUtils.adjustSeriesForLogarithmicAxes(nanSeries);
+        Assert.assertEquals(1, nanSeries.getItemCount());
+        Assert.assertTrue(nanSeries.getYLowValue(0) > 0.0 && nanSeries.getYHighValue(0) >= nanSeries.getYLowValue(0));
 
         // 5) Error overview strip cumulative right-hand axis displays "Total" label
         final ValueSet errVs = new ValueSet();

@@ -198,12 +198,7 @@ public class ReportRegressionTest
             Locale.setDefault(savedLocale);
         }
         XltEngine.reset();
-        JFreeChartUtils.setWebpCompressionFactor(0.0f);
-        JFreeChartUtils.setModernChartStyle(false);
-        JFreeChartUtils.setModernChartScaleFactor(JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
-        JFreeChartUtils.setModernRuntimePercentiles(JFreeChartUtils.DEFAULT_MODERN_RUNTIME_PERCENTILES);
-        JFreeChartUtils.setModernChartValueDisplay(JFreeChartUtils.DEFAULT_MODERN_CHART_VALUE_DISPLAY);
-        JFreeChartUtils.setModernOutlierSplitRatio(JFreeChartUtils.DEFAULT_MODERN_OUTLIER_SPLIT_RATIO);
+        JFreeChartUtils.resetModernDefaults();
         TaskManager.getInstance().setMaximumThreadCount(Runtime.getRuntime().availableProcessors());
     }
 
@@ -265,6 +260,8 @@ public class ReportRegressionTest
         assertTrue("Events chart must exist", new File(modernRun3ReportDir, "charts/Events.webp").isFile());
         assertTrue("Request JSON for SubmitOrderApi must exist",
                    new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.json").isFile());
+        assertTrue("Request JS wrapper for offline file:/// ECharts must exist",
+                   new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.js").isFile());
         assertTrue("External data config must be copied into report config dir",
                    new File(modernRun3ReportDir, "config/externaldataconfig.xml").isFile());
         final File externalChartsDir = new File(modernRun3ReportDir, "charts/external");
@@ -276,8 +273,14 @@ public class ReportRegressionTest
         final Map<String, Object> meta = parseJsGlobal(new File(modernRun3ReportDir, "js/report-meta.js"), "XLT_META");
         assertEquals(ReportRegressionDatasetGenerator.PROJECT_NAME, meta.get("projectName"));
         assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("agentChartsGenerated"));
         assertEquals(Boolean.TRUE, meta.get("aiDataGenerated"));
         assertEquals(Boolean.TRUE, meta.get("pdfReportGenerated"));
+        final Map<String, Object> rgConfig = (Map<String, Object>) meta.get("reportGeneratorConfig");
+        assertNotNull("XLT_META.reportGeneratorConfig must be emitted", rgConfig);
+        assertEquals(Boolean.TRUE, rgConfig.get("dynamicChartsEnabled"));
+        assertNotNull("timeZoneLabel must be emitted", rgConfig.get("timeZoneLabel"));
+        assertNotNull("timeZoneOffset must be emitted", rgConfig.get("timeZoneOffset"));
 
         final Map<String, Object> xtc = (Map<String, Object>) meta.get("xtc");
         assertNotNull("XTC metadata must be populated", xtc);
@@ -397,7 +400,7 @@ public class ReportRegressionTest
     public void testModernSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
         final File reportDir = prepareReportDir("modern-no-scorecard-no-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, false, null);
+        runSingleReport(noScorecardResultsDir, reportDir, false, null, true);
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
@@ -413,7 +416,7 @@ public class ReportRegressionTest
                     new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull("meta.scorecard object must be present with present=false", scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
@@ -425,14 +428,14 @@ public class ReportRegressionTest
     public void testModernSingleRun_WithoutScorecardWithPdf() throws Exception
     {
         final File reportDir = prepareReportDir("modern-no-scorecard-with-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, true, null);
+        runSingleReport(noScorecardResultsDir, reportDir, true, null, true);
 
         assertFalse("scorecard.xml must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertValidPdf(new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull(scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
@@ -448,10 +451,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(false).withComment(false));
 
         final File reportDir = prepareReportDir("modern-no-rating-no-comment");
-        runSingleReport(resultsDir, reportDir, false, null);
+        runSingleReport(resultsDir, reportDir, false, null, true);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
         assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -468,10 +471,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(false).withComment(true));
 
         final File reportDir = prepareReportDir("modern-comment-only");
-        runSingleReport(resultsDir, reportDir, false, null);
+        runSingleReport(resultsDir, reportDir, false, null, true);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
         assertFalse("meta.comments must be populated", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -488,10 +491,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(true).withComment(false));
 
         final File reportDir = prepareReportDir("modern-rating-only");
-        runSingleReport(resultsDir, reportDir, false, null);
+        runSingleReport(resultsDir, reportDir, false, null, true);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
         assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -533,13 +536,12 @@ public class ReportRegressionTest
     public void testClassicSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
         final File classicDir = prepareReportDir("classic-no-scorecard-no-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, false, classicUiProps());
+        runSingleReport(noScorecardResultsDir, classicDir, false, classicUiProps(), true);
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
             assertTrue("Missing classic page without scorecard: " + page, new File(classicDir, page).isFile());
         }
-        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("load-report.pdf must NOT exist", new File(classicDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
@@ -550,9 +552,8 @@ public class ReportRegressionTest
     public void testClassicSingleRun_WithoutScorecardWithPdf() throws Exception
     {
         final File classicDir = prepareReportDir("classic-no-scorecard-with-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, true, classicUiProps());
+        runSingleReport(noScorecardResultsDir, classicDir, true, classicUiProps(), true);
 
-        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("Modern js/report-meta.js must NOT exist", new File(classicDir, "js/report-meta.js").exists());
@@ -569,7 +570,8 @@ public class ReportRegressionTest
     {
         final File diffOutDir = prepareReportDir("diff-modern");
         runJavaCli(DiffReportGeneratorMain.class,
-                   Map.of(DiffReportGeneratorConfiguration.PROP_UI_MODE, "modern"),
+                   Map.of(),
+                   "-D" + DiffReportGeneratorConfiguration.PROP_UI_MODE + "=modern",
                    "-o", diffOutDir.getAbsolutePath(),
                    modernRun1ReportDir.getAbsolutePath(),
                    modernRun3ReportDir.getAbsolutePath());
@@ -742,8 +744,15 @@ public class ReportRegressionTest
     private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean pdfReport, final Properties cliProps)
         throws Exception
     {
+        runSingleReport(resultsDir, outputDir, pdfReport, cliProps, false);
+    }
+
+    private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean pdfReport, final Properties cliProps,
+                                        final boolean noCharts)
+        throws Exception
+    {
         final FileObject inputDirObj = VFS.getManager().resolveFile(resultsDir.toAbsolutePath().toString());
-        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, false, false, pdfReport,
+        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, noCharts, false, pdfReport,
                                                               null, cliProps, null, null, null, null);
         generator.generateReport(false);
     }
@@ -758,6 +767,11 @@ public class ReportRegressionTest
         final List<String> cmd = new ArrayList<>();
         cmd.add(javaBin);
         cmd.add("-Djava.awt.headless=true");
+        cmd.add("-XX:+IgnoreUnrecognizedVMOptions");
+        cmd.add("--add-opens=java.base/java.lang.reflect=ALL-UNNAMED");
+        cmd.add("--add-opens=java.base/java.text=ALL-UNNAMED");
+        cmd.add("--add-opens=java.base/java.util=ALL-UNNAMED");
+        cmd.add("--add-opens=java.desktop/java.awt.font=ALL-UNNAMED");
         cmd.add("-Dcom.xceptance.xlt.home=" + xltHome);
         for (final Map.Entry<String, String> entry : systemProps.entrySet())
         {

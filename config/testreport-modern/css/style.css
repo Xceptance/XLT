@@ -1831,8 +1831,8 @@ html.dark-theme .label-chip {
   display: none;
   flex-wrap: wrap;
   gap: 4px;
-  min-inline-size: max-content;
-  max-inline-size: 280px;
+  inline-size: max-content;
+  max-inline-size: min(280px, calc(100vw - 16px));
 }
 
 .label-chip-popover:popover-open,

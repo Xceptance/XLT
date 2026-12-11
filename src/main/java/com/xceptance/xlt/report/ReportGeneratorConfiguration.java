@@ -648,9 +648,12 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
         if (uiMode == UiMode.MODERN)
         {
-            chartsHeight = getIntProperty(PROP_CHARTS_MODERN_HEIGHT, getIntProperty(PROP_CHARTS_HEIGHT, 400));
-            chartsCompressionFactor = (float) getDoubleProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR,
-                                                                getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5));
+            chartsHeight = getStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
+                           ? getIntProperty(PROP_CHARTS_MODERN_HEIGHT, 400)
+                           : getIntProperty(PROP_CHARTS_HEIGHT, 400);
+            chartsCompressionFactor = (float) (getStringProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR, null) != null
+                                               ? getDoubleProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR, 0.5)
+                                               : getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5));
         }
         else
         {

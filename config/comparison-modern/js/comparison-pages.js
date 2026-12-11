@@ -42,7 +42,7 @@
     var q = String(query == null ? "" : query).trim();
     if (!q) return true;
     if (typeof UI.matchesFilter === "function") {
-      return UI.matchesFilter(text, q, metrics || {});
+      return UI.matchesFilter(text, q, metrics !== undefined ? metrics : null);
     }
     return String(text == null ? "" : text).toLowerCase().indexOf(q.toLowerCase()) !== -1;
   }
@@ -79,7 +79,7 @@
 
     return (
       "<strong>No " + esc(nounPlural) + " in selected comparison (Run #" + (st.baseIdx + 1) + " vs Run #" + (st.targetIdx + 1) + ").</strong>" +
-      "<p>" + esc(capNoun) + " were recorded in: " + esc(summaryList) + " — select it as Target to inspect:</p>" +
+      "<p>" + esc(capNoun) + " were recorded in: " + esc(summaryList) + " — " + (otherRuns.length === 1 ? "select it" : "select a run") + " as Target to inspect:</p>" +
       '<div class="cmp-run-jump-list">' + buttonsHtml + "</div>"
     );
   }
@@ -120,6 +120,8 @@
       var basisBtn = e.target.closest("[data-sort-basis]");
       if (basisBtn) {
         var nextBasis = basisBtn.getAttribute("data-sort-basis") === "target" ? "target" : "abs";
+        var curBasis = CMP.getState().sortBasis;
+        if (nextBasis === "abs" && curBasis !== "target") return;
         CMP.setState({ sortBasis: nextBasis });
         syncPressed();
       }
@@ -181,6 +183,13 @@
       });
 
       if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " of " + fmtInt(items.length) + " shown";
+
+      if (!visible.length) {
+        tbody.innerHTML = '<tr><td colspan="' + (2 + metrics.length) + '" class="cmp-empty-panel">' +
+          esc(hasQuery ? "No actions match the active filter." : "No Web Vitals recorded for the selected runs.") +
+          "</td></tr>";
+        return;
+      }
 
       tbody.innerHTML = visible.map(function (it, idx) {
         var rA = (it.runs && it.runs[st.baseIdx]) || {};
@@ -1433,6 +1442,25 @@
       return Number.isFinite(n) ? fmtInt(n) : s;
     }
 
+    function hasPhaseDuration(val) {
+      if (val === null || val === undefined || val === "") return false;
+      var s = String(val).trim();
+      if (!s || s === "-" || s === "–" || s === "—" || s === "0" || s === "00:00:00") return false;
+      var n = Number(s);
+      return Number.isFinite(n) ? n > 0 : true;
+    }
+
+    function lpEntriesEqual(a, b) {
+      var fields = ["users", "arrivalRate", "initialDelay", "warmUp", "rampUp", "measurement", "shutdown", "thinkTime", "thinkTimeDev"];
+      for (var i = 0; i < fields.length; i++) {
+        var k = fields[i];
+        if (String(a[k] == null ? "" : a[k]) !== String(b[k] == null ? "" : b[k])) return false;
+      }
+      var iA = readLpIterations(a);
+      var iB = readLpIterations(b);
+      return String(iA == null ? "" : iA) === String(iB == null ? "" : iB);
+    }
+
     function draw() {
       clearTableSortState("cfg-lp-table");
       clearTableSortState("cfg-props-table");
@@ -1440,15 +1468,22 @@
       var hasQuery = Boolean(q.trim());
 
       // Load Profile table
+      var lpHeadRow = document.querySelector("#cfg-lp-table thead tr");
       var lpBody = document.querySelector("#cfg-lp-table tbody");
       var profiles = cfg.loadProfiles || [];
       if (lpBody) {
+        var showInitialDelay = false;
+        var showWarmUp = false;
+        var showShutdown = false;
         var presentProfiles = [];
         profiles.forEach(function (lp) {
           var a = lp.runs && lp.runs[st.baseIdx];
           var b = lp.runs && lp.runs[st.targetIdx];
           if (!a && !b) return;
-          var lpStatus = !a ? "added" : (!b ? "removed" : (JSON.stringify(a) !== JSON.stringify(b) ? "changed" : "same"));
+          if (hasPhaseDuration(a && a.initialDelay) || hasPhaseDuration(b && b.initialDelay)) showInitialDelay = true;
+          if (hasPhaseDuration(a && a.warmUp) || hasPhaseDuration(b && b.warmUp)) showWarmUp = true;
+          if (hasPhaseDuration(a && a.shutdown) || hasPhaseDuration(b && b.shutdown)) showShutdown = true;
+          var lpStatus = !a ? "added" : (!b ? "removed" : (!lpEntriesEqual(a, b) ? "changed" : "same"));
           var iterA = readLpIterations(a);
           var iterB = readLpIterations(b);
           if (hasQuery) {
@@ -1469,10 +1504,26 @@
           presentProfiles.push({ lp: lp, a: a, b: b, iterA: iterA, iterB: iterB, status: lpStatus });
         });
 
+        var lpColCount = 8 + (showInitialDelay ? 1 : 0) + (showWarmUp ? 1 : 0) + (showShutdown ? 1 : 0);
+        if (lpHeadRow) {
+          lpHeadRow.innerHTML =
+            '<th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Scenario</span><span class="sort-icon" aria-hidden="true"></span></button></th>' +
+            '<th scope="col" class="col-num">Users</th>' +
+            '<th scope="col" class="col-num">Iterations</th>' +
+            '<th scope="col" class="col-num">Arrival Rate</th>' +
+            (showInitialDelay ? '<th scope="col" class="col-num">Initial Delay</th>' : "") +
+            (showWarmUp ? '<th scope="col" class="col-num">Warm-Up</th>' : "") +
+            '<th scope="col" class="col-num">Ramp-Up</th>' +
+            '<th scope="col" class="col-num">Measurement</th>' +
+            (showShutdown ? '<th scope="col" class="col-num">Shutdown</th>' : "") +
+            '<th scope="col" class="col-num">Think Time</th>' +
+            '<th scope="col" class="col-cat col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Status</span><span class="sort-icon" aria-hidden="true"></span></button></th>';
+        }
+
         if (!profiles.length) {
-          lpBody.innerHTML = '<tr><td colspan="8" class="cell-muted" style="text-align:center">No load profile recorded</td></tr>';
+          lpBody.innerHTML = '<tr><td colspan="' + lpColCount + '" class="cell-muted" style="text-align:center">No load profile recorded</td></tr>';
         } else if (!presentProfiles.length) {
-          lpBody.innerHTML = '<tr><td colspan="8" class="cmp-empty-panel">' +
+          lpBody.innerHTML = '<tr><td colspan="' + lpColCount + '" class="cmp-empty-panel">' +
             esc(hasQuery ? "No load profile scenarios match the active filter." : "No load profile recorded for the selected runs.") +
             "</td></tr>";
         } else {
@@ -1489,8 +1540,11 @@
                 '<td class="col-num">' + fmtValPair(fmtOptionalCount(a && a.users), fmtOptionalCount(b && b.users)) + "</td>" +
                 '<td class="col-num">' + fmtValPair(fmtOptionalCount(row.iterA), fmtOptionalCount(row.iterB)) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a && a.arrivalRate, b && b.arrivalRate) + "</td>" +
+                (showInitialDelay ? '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.initialDelay) : null, b ? fmtDurationHms(b.initialDelay) : null) + "</td>" : "") +
+                (showWarmUp ? '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.warmUp) : null, b ? fmtDurationHms(b.warmUp) : null) + "</td>" : "") +
                 '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.rampUp) : null, b ? fmtDurationHms(b.rampUp) : null) + "</td>" +
                 '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.measurement) : null, b ? fmtDurationHms(b.measurement) : null) + "</td>" +
+                (showShutdown ? '<td class="col-num">' + fmtValPair(a ? fmtDurationHms(a.shutdown) : null, b ? fmtDurationHms(b.shutdown) : null) + "</td>" : "") +
                 '<td class="col-num">' + fmtValPair(a ? fmtThinkTime(a.thinkTime, a.thinkTimeDev) : null, b ? fmtThinkTime(b.thinkTime, b.thinkTimeDev) : null) + "</td>" +
                 '<td class="col-cat">' + tag + "</td>" +
               "</tr>"
@@ -1516,7 +1570,7 @@
         if (status !== "same") diffTotal++;
         if (diffOnly && status === "same") return;
         if (hasQuery) {
-          if (!matchesQuery([p.key, vA || "", vB || "", status].join(" "), q, {})) return;
+          if (!matchesQuery([p.key, vA || "", vB || "", status].join(" "), q, null)) return;
         }
         filtered.push({ key: p.key, vA: vA, vB: vB, status: status });
       });

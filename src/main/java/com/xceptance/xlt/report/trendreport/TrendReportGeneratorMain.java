@@ -605,6 +605,7 @@ public class TrendReportGeneratorMain
         if (generateClassicCharts)
         {
             JFreeChartUtils.setModernChartStyle(false);
+            JFreeChartUtils.setWebpCompressionFactor(0.0f);
             FileUtils.forceMkdir(chartsDir);
             JFreeChartUtils.createPlaceholderChart(chartsDir, config.getChartWidth(), config.getChartHeight());
         }
@@ -892,10 +893,6 @@ public class TrendReportGeneratorMain
             final CommandLine commandLine = new DefaultParser().parse(options, args);
 
             final Properties commandLineProperties = commandLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
-            for (final String propName : commandLineProperties.stringPropertyNames())
-            {
-                System.setProperty(propName, commandLineProperties.getProperty(propName));
-            }
 
             config = new TrendReportGeneratorConfiguration(
                 XltExecutionContext.getCurrent().getXltHomeDir(),
@@ -985,10 +982,11 @@ public class TrendReportGeneratorMain
                 }
             }
 
-            if (documents.size() < 2)
+            if (documents.size() < 2 || initialTrendValues.size() < 2)
             {
-                final String errMsg = "At least 2 valid, non-duplicate test report directories are required to create a trend report (found "
-                                      + documents.size() + ").";
+                final int validRunCount = Math.min(documents.size(), initialTrendValues.size());
+                final String errMsg = "At least 2 valid, non-duplicate test report directories with a valid start time are required to create a trend report (found "
+                                      + validRunCount + ").";
                 System.err.println(errMsg);
                 log.error(errMsg);
                 System.exit(ProcessExitCodes.PARAMETER_ERROR);
@@ -1019,6 +1017,14 @@ public class TrendReportGeneratorMain
                     {
                         orderedInputs.add(ri);
                     }
+                }
+                if (orderedInputs.size() < 2)
+                {
+                    final String errMsg = "At least 2 valid, non-duplicate test report directories are required to create a modern trend report (found "
+                                          + orderedInputs.size() + ").";
+                    System.err.println(errMsg);
+                    log.error(errMsg);
+                    System.exit(ProcessExitCodes.PARAMETER_ERROR);
                 }
                 new ModernComparisonReportGenerator().generateFromTestReports(
                     "trend", projectName, orderedInputs, config.getConfigDirectory(), outputDir, linkToReports);

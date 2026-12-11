@@ -87,10 +87,6 @@ public class DiffReportGeneratorMain
             final CommandLine commandLine = new DefaultParser().parse(options, args);
 
             final Properties commandLineProperties = commandLine.getOptionProperties(OPTION_PROPERTY_DEFINITION);
-            for (final String propName : commandLineProperties.stringPropertyNames())
-            {
-                System.setProperty(propName, commandLineProperties.getProperty(propName));
-            }
 
             final DiffReportGeneratorConfiguration config = new DiffReportGeneratorConfiguration(
                 XltExecutionContext.getCurrent().getXltHomeDir(),

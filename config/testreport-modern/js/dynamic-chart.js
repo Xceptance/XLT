@@ -41,6 +41,8 @@
   var instances = new WeakMap();
   /** Maps DOM stage containers to their ResizeObserver so resizing never leaks window listeners. */
   var observers = new WeakMap();
+  /** Monotonic per-container render sequence tokens to drop stale async responses on container reuse. */
+  var renderTokens = new WeakMap();
   /** Tracks mounted stage containers so live theme toggles can re-theme all open dynamic charts. */
   var activeContainers = new Set();
   /** In-memory JSON response cache keyed by normalized series key so switching tabs/items avoids duplicate fetches. */
@@ -215,6 +217,7 @@
    */
   function disposeDynamicChart(container) {
     if (!container) return;
+    renderTokens.set(container, (renderTokens.get(container) || 0) + 1);
     activeContainers.delete(container);
     var ro = observers.get(container);
     if (ro) {
@@ -357,7 +360,7 @@
           Number(m[5]),
           Number(m[6])
         );
-        tzOffset = utcFromWallClock - startMs;
+        tzOffset = Math.round((utcFromWallClock - startMs) / 60000) * 60000;
       }
     }
 
@@ -377,6 +380,8 @@
    */
   function renderDynamicChart(container, jsonUrl, title, opts) {
     if (!window.echarts || !container) return;
+    var token = (renderTokens.get(container) || 0) + 1;
+    renderTokens.set(container, token);
     var chart = instances.get(container);
     if (!chart) {
       chart = window.echarts.init(container);
@@ -427,7 +432,7 @@
     var tzOffset = tzInfo.tzOffset;
 
     fetchSeries(jsonUrl).then(function (rows) {
-      if (instances.get(container) !== chart || (typeof chart.isDisposed === "function" && chart.isDisposed())) {
+      if (renderTokens.get(container) !== token || instances.get(container) !== chart || (typeof chart.isDisposed === "function" && chart.isDisposed())) {
         return;
       }
       chart.hideLoading();
@@ -641,7 +646,7 @@
         dataZoomSelectActive: true
       });
     }).catch(function (err) {
-      if (instances.get(container) !== chart || (typeof chart.isDisposed === "function" && chart.isDisposed())) {
+      if (renderTokens.get(container) !== token || instances.get(container) !== chart || (typeof chart.isDisposed === "function" && chart.isDisposed())) {
         return;
       }
       disposeDynamicChart(container);

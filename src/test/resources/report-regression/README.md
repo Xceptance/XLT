@@ -35,14 +35,14 @@ By default, `ReportRegressionTest` writes all generated results and rendered rep
 - `target/report-regression/results/` — `run-1-baseline`, `run-2-improved`, `run-3-regression`, `run-1-baseline-no-scorecard`, plus rating/comment variants
 - `target/report-regression/reports/modern-run-{1-baseline,2-improved,3-regression}/index.html` — Modern single-run reports with full charts (`run-3` includes Scorecard `FAILED` + `load-report.pdf`)
 - `target/report-regression/reports/classic-run-{1-baseline,2-improved,3-regression}/index.html` — Classic single-run reports with full charts (`run-3` includes Scorecard `FAILED` + `load-report.pdf`)
-- `target/report-regression/reports/{modern,classic}-no-scorecard-{no,with}-pdf/index.html` — Scorecard/PDF matrix variants with full charts
-- `target/report-regression/reports/modern-{no-rating-no-comment,comment-only,rating-only}/index.html` — Modern overview header/rating/comment matrix variants with full charts
+- `target/report-regression/reports/{modern,classic}-no-scorecard-{no,with}-pdf/index.html` — Scorecard/PDF matrix variants (generated with `-noCharts` for fast matrix coverage)
+- `target/report-regression/reports/modern-{no-rating-no-comment,comment-only,rating-only}/index.html` — Modern overview header/rating/comment matrix variants (generated with `-noCharts` for fast matrix coverage)
 - `target/report-regression/reports/diff-modern/index.html` & `diff-classic/index.html` — Baseline vs. Regression Diff reports
 - `target/report-regression/reports/trend-modern/index.html` & `trend-classic/index.html` — 3-run Trend reports
 
 ## Materializing the Dataset Manually (for CLI Scripts)
 
-Compile tests and run the generator CLI to materialize all 3 result directories into a target folder (e.g., `results/regression`, which is gitignored):
+Compile tests (and ensure runtime JARs exist in `lib/`, e.g. via `ant copy-deps` or `mvn dependency:copy-dependencies -DoutputDirectory=lib` on a fresh Maven checkout) and run the generator CLI to materialize all 3 result directories into a target folder (e.g., `results/regression`, which is gitignored):
 
 ```bash
 mvn test-compile

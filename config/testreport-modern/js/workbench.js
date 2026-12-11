@@ -117,8 +117,6 @@
     return encodeURIComponent(seg).replace(/%24/gi, "$");
   }
 
-  var labelPopoverSeq = 0;
-
   function normalizeLabels(raw) {
     if (Array.isArray(raw)) {
       return raw.map(function (s) { return String(s == null ? "" : s).trim(); }).filter(Boolean);
@@ -130,174 +128,13 @@
   }
 
   function renderLabelPills(labels) {
+    if (typeof UI.renderLabelPills === "function") {
+      return UI.renderLabelPills(labels);
+    }
     if (!labels || !labels.length) return "";
-    var visible = labels.slice(0, 2).map(function (lbl) {
+    return '<div class="labels-cell-wrap">' + labels.slice(0, 2).map(function (lbl) {
       return '<span class="label-chip">' + escHtml(lbl) + '</span>';
-    }).join("");
-    var more = "";
-    if (labels.length >= 3) {
-      var rest = labels.slice(2);
-      var popId = "lbl-pop-" + (++labelPopoverSeq);
-      more =
-        '<span class="label-more-wrap">' +
-          '<button type="button" class="label-chip-more" aria-describedby="' + popId + '" aria-expanded="false">+' + rest.length + '</button>' +
-          '<span role="tooltip" id="' + popId + '" class="label-chip-popover" popover="manual">' +
-            rest.map(function (l) { return '<span class="label-chip">' + escHtml(l) + '</span>'; }).join("") +
-          '</span>' +
-        '</span>';
-    }
-    return '<div class="labels-cell-wrap">' + visible + more + '</div>';
-  }
-
-  // Top-layer + viewport-clamped positioning & WCAG 1.4.13 hover/focus/Escape controller for +(N-2) label popovers
-  var activeLabelWrap = null;
-  var labelCloseTimer = null;
-
-  function clearLabelCloseTimer() {
-    if (labelCloseTimer) {
-      clearTimeout(labelCloseTimer);
-      labelCloseTimer = null;
-    }
-  }
-
-  function positionLabelPopover(wrap) {
-    if (!wrap || !wrap.isConnected) return;
-    var btn = wrap.querySelector(".label-chip-more");
-    var pop = wrap.querySelector(".label-chip-popover");
-    if (!btn || !pop) return;
-    var r = btn.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) {
-      closeLabelPopover(wrap);
-      return;
-    }
-    pop.style.top = "0px";
-    pop.style.left = "0px";
-    var pr = pop.getBoundingClientRect();
-    var pw = pr.width || 180;
-    var ph = pr.height || 34;
-    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
-    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
-    var gap = 5;
-    var pad = 8;
-    var top = r.bottom + gap;
-    if (top + ph > vh - pad && r.top - gap - ph >= pad) {
-      top = r.top - gap - ph;
-    } else if (top + ph > vh - pad) {
-      top = Math.max(pad, vh - pad - ph);
-    }
-    var left = Math.max(pad, Math.min(r.left, vw - pw - pad));
-    pop.style.top = Math.round(top) + "px";
-    pop.style.left = Math.round(left) + "px";
-  }
-
-  function closeLabelPopover(wrap) {
-    clearLabelCloseTimer();
-    if (!wrap) return;
-    wrap.classList.remove("is-open");
-    var btn = wrap.querySelector ? wrap.querySelector(".label-chip-more") : null;
-    var pop = wrap.querySelector ? wrap.querySelector(".label-chip-popover") : null;
-    if (btn) btn.setAttribute("aria-expanded", "false");
-    if (pop && typeof pop.hidePopover === "function") {
-      try { pop.hidePopover(); } catch (_) {}
-    }
-    if (activeLabelWrap === wrap) {
-      activeLabelWrap = null;
-    }
-  }
-
-  function openLabelPopover(wrap) {
-    clearLabelCloseTimer();
-    if (!wrap || wrap.classList.contains("is-dismissed")) return;
-    if (activeLabelWrap && activeLabelWrap !== wrap) {
-      closeLabelPopover(activeLabelWrap);
-    }
-    activeLabelWrap = wrap;
-    wrap.classList.add("is-open");
-    var btn = wrap.querySelector(".label-chip-more");
-    var pop = wrap.querySelector(".label-chip-popover");
-    if (btn) btn.setAttribute("aria-expanded", "true");
-    if (pop && typeof pop.showPopover === "function") {
-      try { pop.showPopover(); } catch (_) {}
-    }
-    positionLabelPopover(wrap);
-  }
-
-  document.addEventListener("pointerover", function (e) {
-    if (e.pointerType === "touch") return;
-    var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
-    if (wrap) {
-      openLabelPopover(wrap);
-    }
-  });
-
-  document.addEventListener("pointerout", function (e) {
-    if (e.pointerType === "touch") return;
-    var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
-    if (wrap && (!e.relatedTarget || !wrap.contains(e.relatedTarget))) {
-      wrap.classList.remove("is-dismissed");
-      clearLabelCloseTimer();
-      labelCloseTimer = setTimeout(function () {
-        labelCloseTimer = null;
-        if (activeLabelWrap === wrap && !wrap.contains(document.activeElement)) {
-          closeLabelPopover(wrap);
-        }
-      }, 130);
-    }
-  });
-
-  document.addEventListener("focusin", function (e) {
-    var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
-    if (wrap) {
-      openLabelPopover(wrap);
-    }
-  });
-
-  document.addEventListener("focusout", function (e) {
-    var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
-    if (wrap && (!e.relatedTarget || !wrap.contains(e.relatedTarget))) {
-      wrap.classList.remove("is-dismissed");
-      closeLabelPopover(wrap);
-    }
-  });
-
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
-    if (activeLabelWrap && activeLabelWrap.isConnected) {
-      e.stopPropagation();
-      activeLabelWrap.classList.add("is-dismissed");
-      closeLabelPopover(activeLabelWrap);
-    }
-  }, true);
-
-  document.addEventListener("click", function (e) {
-    var moreBtn = e.target && e.target.closest ? e.target.closest(".label-chip-more") : null;
-    if (moreBtn) {
-      e.stopPropagation();
-      var wrap = moreBtn.closest(".label-more-wrap");
-      if (wrap) {
-        wrap.classList.remove("is-dismissed");
-        openLabelPopover(wrap);
-      }
-      moreBtn.focus();
-      return;
-    }
-    if (activeLabelWrap && (!e.target || !activeLabelWrap.contains(e.target))) {
-      closeLabelPopover(activeLabelWrap);
-    }
-  });
-
-  if (typeof window !== "undefined") {
-    var syncActiveLabelPos = function () {
-      if (activeLabelWrap) {
-        if (!activeLabelWrap.isConnected) {
-          activeLabelWrap = null;
-        } else {
-          positionLabelPopover(activeLabelWrap);
-        }
-      }
-    };
-    window.addEventListener("scroll", syncActiveLabelPos, { capture: true, passive: true });
-    window.addEventListener("resize", syncActiveLabelPos, { passive: true });
+    }).join("") + '</div>';
   }
 
   function formatMeanPill(val, entityLabel) {
@@ -1505,8 +1342,26 @@
       clearTimeout(jumpRowTimer);
 
       var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      var targetY = Math.max(0, window.scrollY + el.getBoundingClientRect().top - getStickyTopClearance(includeThead));
-      await scrollToYAsync(targetY, reduceMotion ? "auto" : "smooth");
+      var behavior = reduceMotion ? "auto" : "smooth";
+      var tableScroll = el.closest ? el.closest(".table-scroll") : null;
+      if (tableScroll && tableScroll.scrollHeight > tableScroll.clientHeight) {
+        var scrollTargetY = Math.max(0, window.scrollY + tableScroll.getBoundingClientRect().top - getStickyTopClearance(false));
+        var scrollRect = tableScroll.getBoundingClientRect();
+        var elRect = el.getBoundingClientRect();
+        var theadH = (includeThead && table && table.tHead) ? table.tHead.getBoundingClientRect().height : 0;
+        var desiredScrollTop = tableScroll.scrollTop + (elRect.top - scrollRect.top) - theadH - 12;
+        var maxScrollTop = Math.max(0, tableScroll.scrollHeight - tableScroll.clientHeight);
+        desiredScrollTop = Math.max(0, Math.min(maxScrollTop, desiredScrollTop));
+        if (typeof tableScroll.scrollTo === "function") {
+          tableScroll.scrollTo({ top: desiredScrollTop, behavior: behavior });
+        } else {
+          tableScroll.scrollTop = desiredScrollTop;
+        }
+        await scrollToYAsync(scrollTargetY, behavior);
+      } else {
+        var targetY = Math.max(0, window.scrollY + el.getBoundingClientRect().top - getStickyTopClearance(includeThead));
+        await scrollToYAsync(targetY, behavior);
+      }
       if (scrollId !== currentRowScrollId) return;
       if (shouldPulse) {
         void el.offsetWidth;
@@ -2388,6 +2243,7 @@
 
     function hasOpenMenuOrPopover() {
       if (document.querySelector(".nav-submenu:not([hidden])")) return true;
+      if (typeof UI.hasOpenLabelPopover === "function" && UI.hasOpenLabelPopover()) return true;
       var pops = document.querySelectorAll("[popover]");
       for (var i = 0; i < pops.length; i++) {
         try {

@@ -1,0 +1,581 @@
+/*
+ * Copyright (c) 2005-2026 Xceptance Software Technologies GmbH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "../../..");
+
+function readScript(relPath) {
+  return fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
+}
+
+function createClassList(initial = "") {
+  const set = new Set(String(initial).split(/\s+/).filter(Boolean));
+  return {
+    add(...cls) { cls.forEach((c) => set.add(c)); },
+    remove(...cls) { cls.forEach((c) => set.delete(c)); },
+    contains(c) { return set.has(c); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) { set.add(c); return true; }
+      set.delete(c); return false;
+    },
+    toString() { return Array.from(set).join(" "); }
+  };
+}
+
+function createMockElement(tagName, opts = {}) {
+  const attrs = new Map(Object.entries(opts.attrs || {}));
+  const listeners = new Map();
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id: opts.id || "",
+    className: opts.className || "",
+    classList: createClassList(opts.className || ""),
+    textContent: opts.textContent || "",
+    innerHTML: opts.innerHTML || "",
+    hidden: Boolean(opts.hidden),
+    style: opts.style ? { ...opts.style } : {},
+    children: opts.children ? [...opts.children] : [],
+    parentNode: null,
+    isConnected: true,
+    clientWidth: opts.clientWidth || 860,
+    get rows() { return this.children.filter((c) => c.tagName === "TR"); },
+    get cells() { return this.children.filter((c) => c.tagName === "TD" || c.tagName === "TH"); },
+    get cellIndex() {
+      if (!this.parentNode) return 0;
+      return this.parentNode.cells.indexOf(this);
+    },
+    hasAttribute(k) { return attrs.has(k); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    removeAttribute(k) { attrs.delete(k); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(evt) {
+      const fns = listeners.get(evt.type) || [];
+      fns.forEach((fn) => fn(evt));
+    },
+    appendChild(child) {
+      if (child && child._isFragment) {
+        child.children.forEach((c) => el.appendChild(c));
+        child.children = [];
+        return child;
+      }
+      if (child.parentNode && child.parentNode.children) {
+        const idx = child.parentNode.children.indexOf(child);
+        if (idx >= 0) child.parentNode.children.splice(idx, 1);
+      }
+      child.parentNode = el;
+      el.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    remove() {
+      if (this.parentNode && this.parentNode.children) {
+        this.parentNode.removeChild(this);
+      }
+    },
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some((c) => c.contains && c.contains(target));
+    },
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (matchesSimpleSelector(cur, selector)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelector(selector) {
+      const all = this.querySelectorAll(selector);
+      return all.length ? all[0] : null;
+    },
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (node) => {
+        for (const ch of node.children || []) {
+          if (matchesSimpleSelector(ch, selector)) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    cloneNode(deep) {
+      const clone = createMockElement(this.tagName, {
+        id: this.id,
+        className: this.classList.toString(),
+        textContent: this.children.length ? undefined : this.textContent,
+        children: this.children.length ? [] : undefined,
+        hidden: this.hidden,
+        attrs: Object.fromEntries(attrs.entries())
+      });
+      if (deep) {
+        for (const ch of this.children) {
+          clone.appendChild(ch.cloneNode(true));
+        }
+      }
+      return clone;
+    },
+    getBoundingClientRect() {
+      return opts.rect || { top: 100, bottom: 120, left: 50, right: 90, width: 40, height: 20 };
+    },
+    focus() {}
+  };
+  if (opts.textContent === undefined && opts.children) {
+    Object.defineProperty(el, "textContent", {
+      get() {
+        return this.children.map((c) => c.textContent || "").join("");
+      },
+      set(v) {
+        this.children = [];
+        this._rawText = String(v);
+      }
+    });
+  }
+  el.children.forEach((c) => { c.parentNode = el; });
+  return el;
+}
+
+function matchesSimpleSelector(el, selector) {
+  return selector.split(",").some((part) => {
+    const s = part.trim();
+    if (s === "[hidden]") return el.hidden || el.hasAttribute("hidden");
+    if (s === "[data-copy-table], [data-table]") return el.hasAttribute("data-copy-table") || el.hasAttribute("data-table");
+    if (s.startsWith("#")) return el.id === s.slice(1);
+    if (s.startsWith(".")) return el.classList.contains(s.slice(1));
+    if (s.startsWith("[") && s.endsWith("]")) {
+      const eq = s.indexOf("=");
+      if (eq === -1) return el.hasAttribute(s.slice(1, -1));
+      const k = s.slice(1, eq);
+      const v = s.slice(eq + 1, -1).replace(/^["']|["']$/g, "");
+      return el.getAttribute(k) === v;
+    }
+    if (s === "table.js-static-sortable thead button.th-sort-btn") {
+      return el.tagName === "BUTTON" && el.classList.contains("th-sort-btn");
+    }
+    if (s === "table.js-static-sortable") {
+      return el.tagName === "TABLE" && el.classList.contains("js-static-sortable");
+    }
+    return el.tagName.toLowerCase() === s.toLowerCase();
+  });
+}
+
+function createSandbox(overrides = {}) {
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const byId = new Map(Object.entries(overrides.elementsById || {}));
+  const queryMap = overrides.queryMap || {};
+  const head = createMockElement("head");
+
+  const document = {
+    documentElement: { clientWidth: 1280, clientHeight: 800, classList: createClassList() },
+    head,
+    body: createMockElement("body"),
+    activeElement: null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(evt) {
+      (docListeners.get(evt.type) || []).forEach((fn) => fn(evt));
+    },
+    getElementById(id) { return byId.get(id) || null; },
+    querySelector(sel) {
+      const list = this.querySelectorAll(sel);
+      return list.length ? list[0] : null;
+    },
+    querySelectorAll(sel) {
+      if (Object.prototype.hasOwnProperty.call(queryMap, sel)) {
+        return queryMap[sel];
+      }
+      return [];
+    },
+    createElement(tag) { return createMockElement(tag); },
+    createDocumentFragment() { return { _isFragment: true, children: [], appendChild(c) { this.children.push(c); return c; } }; }
+  };
+
+  const windowObj = {
+    document,
+    innerWidth: 1280,
+    innerHeight: 800,
+    location: overrides.location || { protocol: "https:", search: "", pathname: "/index.html", hash: "" },
+    history: { replaceState() {} },
+    sessionStorage: { getItem() { return null; }, setItem() {} },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    navigator: {},
+    URLSearchParams,
+    CustomEvent: class CustomEvent {
+      constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    dispatchEvent(evt) {
+      (winListeners.get(evt.type) || []).forEach((fn) => fn(evt));
+    },
+    XLT_META: overrides.XLT_META || {},
+    fetch: overrides.fetch
+  };
+
+  const context = vm.createContext({
+    window: windowObj,
+    document,
+    Intl,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    WeakMap,
+    Promise,
+    Date,
+    RegExp,
+    Error,
+    URLSearchParams,
+    CustomEvent: windowObj.CustomEvent,
+    navigator: windowObj.navigator,
+    sessionStorage: windowObj.sessionStorage,
+    localStorage: windowObj.localStorage,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame(fn) { fn(); return 1; },
+    cancelAnimationFrame() {},
+    decodeURIComponent,
+    encodeURIComponent,
+    fetch: overrides.fetch,
+    console
+  });
+  windowObj.window = windowObj;
+  return { context, window: windowObj, document };
+}
+
+test("report-utils.js: UI.matchesFilter handles DSL fields, +Infinity dmean, Web Vitals, and null-metrics properties", () => {
+  const { context, window } = createSandbox();
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  const UI = window.XLT_UI;
+
+  // Comparison metric filter with +Infinity dmean (0 -> 500 regression) and sentTotal/sentMean
+  const cmpMetrics = {
+    dmean: Infinity,
+    mean: 500,
+    busy: 320,
+    ttlb: 490,
+    sentTotal: 150000,
+    sentMean: 850,
+    recvTotal: 2500000,
+    value: 750
+  };
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "dmean > 10", cmpMetrics), true);
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "dmean > 10%", cmpMetrics), true);
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "busy > 0.3s", cmpMetrics), true);
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "sentTotal > 100000", cmpMetrics), true);
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "sentMean > 500", cmpMetrics), true);
+  assert.equal(UI.matchesFilter("SubmitOrderApi checkout", "value > 500", cmpMetrics), true);
+
+  // Web Vitals metrics (object { score } and flat numeric values)
+  const wvMetrics = { lcp: { score: 2600 }, cls: { score: 0.15 }, inp: 180, fcp: 1100 };
+  assert.equal(UI.matchesFilter("OpenHomePage", "lcp > 2.5s cls >= 0.1", wvMetrics), true);
+  assert.equal(UI.matchesFilter("OpenHomePage", "lcp > 3s | inp >= 150", wvMetrics), true);
+  assert.equal(UI.matchesFilter("OpenHomePage", "cls > 0.25", wvMetrics), false);
+
+  // Configuration property search with null metrics must treat max=10 / status=200 as substring search
+  assert.equal(UI.matchesFilter("xlt.pool.max=10 changed", "max=10", null), true);
+  assert.equal(UI.matchesFilter("http.status=200 same", "status=200", null), true);
+  assert.equal(UI.matchesFilter("xlt.retry.count=5 added", "count=5", null), true);
+});
+
+test("report-utils.js: UI.safeHref allows safe schemes/relative URLs and blocks dangerous or protocol-relative URLs", () => {
+  const { context, window } = createSandbox();
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  const { safeHref } = window.XLT_UI;
+
+  assert.equal(safeHref("https://example.com/path?a=1#b"), "https://example.com/path?a=1#b");
+  assert.equal(safeHref("http://localhost:8080/index.html"), "http://localhost:8080/index.html");
+  assert.equal(safeHref("resultBrowsers/dir/index.html"), "resultBrowsers/dir/index.html");
+  assert.equal(safeHref("../run-1/index.html"), "../run-1/index.html");
+  assert.equal(safeHref("/reports/index.html"), "/reports/index.html");
+
+  assert.equal(safeHref("javascript:alert(1)", "#"), "#");
+  assert.equal(safeHref("java\tscript:alert(1)", "#"), "#");
+  assert.equal(safeHref("data:text/html,<script>alert(1)</script>", "#"), "#");
+  assert.equal(safeHref("file:///etc/passwd", "#"), "#");
+  assert.equal(safeHref("//evil.example/x", "#"), "#");
+  assert.equal(safeHref("/\\evil.example/x", "#"), "#");
+  assert.equal(safeHref("\\\\evil.example\\share", "#"), "#");
+});
+
+test("report-utils.js: UI.renderLabelPills emits popover='manual' markup and escapes HTML", () => {
+  const { context, window } = createSandbox();
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  const html = window.XLT_UI.renderLabelPills(["checkout", "api", "<script>x</script>", "tier1"]);
+  assert.match(html, /popover="manual"/);
+  assert.match(html, /\+2<\/button>/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
+  assert.equal(window.XLT_UI.hasOpenLabelPopover(), false);
+});
+
+test("report-utils.js: renderLoadProfileTable avoids 100.00% on 0 totals, formats iterations, and shows phase columns", () => {
+  const thead = createMockElement("thead");
+  const tbody = createMockElement("tbody");
+  const tfoot = createMockElement("tfoot");
+  const table = createMockElement("table", { children: [thead, tbody, tfoot] });
+  table.tHead = thead;
+  table.tBodies = [tbody];
+  table.tFoot = tfoot;
+  const { context, window } = createSandbox();
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+
+  window.XLT_UI.renderLoadProfileTable({
+    table,
+    items: [{
+      name: "TOrder",
+      className: "com.acme.TOrder",
+      users: 0,
+      iterations: 10000,
+      arrivalRate: 0,
+      initialDelay: 10,
+      initialDelayDisplay: "00:00:10",
+      warmUp: 0,
+      rampUp: 30,
+      rampUpDisplay: "00:00:30",
+      measurement: 300,
+      measurementDisplay: "00:05:00",
+      shutdown: 15,
+      shutdownDisplay: "00:00:15",
+      thinkTime: 1000
+    }],
+    totals: { totalUsers: 0, totalArrivalRate: 0, totalIterations: 10000, initialDelayDisplay: "00:00:10", shutdownDisplay: "00:00:15" }
+  });
+
+  assert.match(thead.innerHTML, /Initial Delay/);
+  assert.match(thead.innerHTML, /Shutdown/);
+  assert.doesNotMatch(thead.innerHTML, /Warm-Up/);
+  assert.match(tbody.innerHTML, /10,000/);
+  assert.doesNotMatch(tfoot.innerHTML, /100\.00%/);
+});
+
+test("comparison-nav.js: calcDelta, polarityClass, and Target Run B nav status badges", () => {
+  const errPill = createMockElement("span", { id: "nav-errors-pill" });
+  const errLink = createMockElement("a", { children: [errPill] });
+  const evtPill = createMockElement("span", { attrs: { "data-nav-count": "events" } });
+  const evtLink = createMockElement("a", { children: [evtPill] });
+
+  const meta = {
+    reportKind: "trend",
+    defaultBaselineIdx: 0,
+    defaultTargetIdx: 1,
+    counts: { errors: 3, events: 2 },
+    capabilities: { hasErrors: true, hasEvents: true },
+    runs: [
+      { idx: 0, name: "Run1", summary: { transactions: { errors: 5, events: 4 }, requests: { errors: 5 } } },
+      { idx: 1, name: "Run2", summary: { transactions: { errors: 0, events: 0 }, requests: { errors: 0 } } }
+    ]
+  };
+
+  const { context, window, document } = createSandbox({
+    XLT_META: meta,
+    elementsById: { "nav-errors-pill": errPill },
+    queryMap: {
+      "[data-nav-count]": [evtPill],
+      '[data-nav-count="events"]': [evtPill]
+    }
+  });
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+
+  const CMP = window.XLT_CMP;
+  // 0 -> 500 regression produces +Infinity and delta-bad
+  const dInf = CMP.calcDelta(0, 500);
+  assert.equal(dInf.isInf, true);
+  assert.equal(dInf.rel, Infinity);
+  assert.equal(CMP.polarityClass(dInf, "lower"), "delta-bad");
+
+  // Added metrics: latency & 0 errors stay neutral-blue (delta-added); added >0 errors turn red (delta-bad)
+  assert.equal(CMP.polarityClass(CMP.calcDelta(null, 250), "lower"), "delta-added");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(null, 0), "error"), "delta-added");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(null, 3), "error"), "delta-bad");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(null, 0), "warn"), "delta-added");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(null, 2), "warn"), "delta-warn");
+
+  // Trigger DOMContentLoaded: default target is Run2 (0 errors, 0 events) -> pills must be neutral badge-tag with tooltip
+  document.dispatchEvent({ type: "DOMContentLoaded" });
+  assert.equal(errPill.className, "badge-tag");
+  assert.match(errPill.title, /0 errors in selected target run/);
+  assert.equal(evtPill.className, "badge-tag");
+  assert.match(evtPill.title, /0 events in selected target run/);
+
+  // Switch Target Run to Run1 (5 errors, 4 events) -> pills turn red fail / orange warn
+  CMP.setState({ targetIdx: 0 });
+  assert.equal(errPill.className, "nav-pill-count fail");
+  assert.equal(evtPill.className, "nav-pill-count warn");
+  assert.equal(errLink.classList.contains("is-empty"), false);
+  assert.equal(evtLink.classList.contains("is-empty"), false);
+});
+
+test("table-copy-markdown.js: honors data-copy='', skips hidden descendants & data-no-copy, preserves colspan, and sorts NaN-free", () => {
+  const thName = createMockElement("th", { className: "col-text", textContent: "Name" });
+  const thSpark = createMockElement("th", { className: "col-text", attrs: { "data-no-copy": "" }, textContent: "Spark" });
+  const thMean = createMockElement("th", {
+    className: "col-num",
+    attrs: { "data-type": "number" },
+    children: [createMockElement("button", { className: "th-sort-btn", textContent: "Mean" })]
+  });
+  const headRow = createMockElement("tr", { children: [thName, thSpark, thMean] });
+  const thead = createMockElement("thead", { children: [headRow] });
+
+  const hiddenXpath = createMockElement("div", { hidden: true, textContent: "/hidden/xpath" });
+  const row1 = createMockElement("tr", {
+    children: [
+      createMockElement("td", { children: [createMockElement("span", { textContent: "▸ Alpha" }), hiddenXpath] }),
+      createMockElement("td", { attrs: { "data-copy": "" }, textContent: "Moving avg (5%): 120ms" }),
+      createMockElement("td", { attrs: { "data-val": "1234.5" }, textContent: "1,234.5" })
+    ]
+  });
+  const row2 = createMockElement("tr", {
+    children: [
+      createMockElement("td", { textContent: "Beta" }),
+      createMockElement("td", { attrs: { "data-copy": "" }, textContent: "Spark text" }),
+      createMockElement("td", { attrs: { "data-val": "" }, textContent: "—" })
+    ]
+  });
+  const row3 = createMockElement("tr", {
+    children: [
+      createMockElement("td", { textContent: "Gamma" }),
+      createMockElement("td", { attrs: { "data-copy": "" }, textContent: "Spark text" }),
+      createMockElement("td", { attrs: { "data-val": "250" }, textContent: "250" })
+    ]
+  });
+  const tbody = createMockElement("tbody", { children: [row1, row2, row3] });
+  const table = createMockElement("table", { id: "t1", className: "js-static-sortable", children: [thead, tbody] });
+  table.tHead = thead;
+  table.tBodies = [tbody];
+
+  let copiedMd = "";
+  const { context, window, document } = createSandbox({ elementsById: { t1: table } });
+  context.navigator.clipboard = { writeText(md) { copiedMd = md; return Promise.resolve(); } };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/table-copy-markdown.js"), context);
+
+  window.copyTableAsMarkdown("t1", null);
+  assert.match(copiedMd, /\| Name \| Mean \|/);
+  assert.match(copiedMd, /\| Alpha \| 1,234\.5 \|/);
+  assert.doesNotMatch(copiedMd, /\/hidden\/xpath/);
+  assert.doesNotMatch(copiedMd, /Moving avg/);
+  assert.doesNotMatch(copiedMd, /▸/);
+
+  // Sort ascending on Mean: 250 -> 1,234.5 -> missing ("—") at bottom
+  const meanBtn = thMean.children[0];
+  document.dispatchEvent({ type: "click", target: meanBtn });
+  assert.deepEqual(tbody.rows.map((r) => r.cells[2].textContent), ["250", "1,234.5", "—"]);
+
+  // Sort descending on Mean: 1,234.5 -> 250 -> missing ("—") still at bottom
+  document.dispatchEvent({ type: "click", target: meanBtn });
+  assert.deepEqual(tbody.rows.map((r) => r.cells[2].textContent), ["1,234.5", "250", "—"]);
+});
+
+test("dynamic-chart.js: normalizes series keys, rounds TZ fallback, escapes errors, and cancels stale container reuse races", async () => {
+  const resolvers = new Map();
+  const renderedTitles = [];
+  const mockChart = {
+    on() {},
+    showLoading() {},
+    hideLoading() {},
+    setOption(opt) { if (opt && opt.title && opt.title.text) renderedTitles.push(opt.title.text); },
+    dispatchAction() {},
+    resize() {},
+    dispose() { this._disposed = true; },
+    isDisposed() { return Boolean(this._disposed); }
+  };
+
+  const { context, window } = createSandbox({
+    location: { protocol: "https:", search: "", pathname: "/requests.html", hash: "" },
+    XLT_META: {
+      // 500 ms sub-second difference in startTimeMs must round cleanly to +02:00 (+7,200,000 ms), not +7,199,500 ms
+      startTime: "2026-06-01 12:00:00 CEST",
+      startTimeMs: Date.UTC(2026, 5, 1, 10, 0, 0, 500)
+    },
+    fetch(url) {
+      return new Promise((resolve, reject) => {
+        resolvers.set(url, { resolve, reject });
+      });
+    }
+  });
+  window.echarts = { init() { return mockChart; } };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/dynamic-chart.js"), context);
+
+  // Overlapping renders on the SAME reused container: first resolves late, second resolves first
+  const stage = createMockElement("div");
+  window.XltDynamicChart.render(stage, "charts/requests/Slow%20Api.json", "Slow Api");
+  window.XltDynamicChart.render(stage, "charts/requests/Fast%20Api.json", "Fast Api");
+
+  resolvers.get("charts/requests/Fast%20Api.json").resolve({
+    ok: true,
+    json: async () => [[Date.UTC(2026, 5, 1, 10, 0, 0), 100, 80, 120, 5]]
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(renderedTitles, ["Fast Api"]);
+
+  // Now resolve the stale first request AND ensure it does NOT overwrite "Fast Api"
+  resolvers.get("charts/requests/Slow%20Api.json").resolve({
+    ok: true,
+    json: async () => [[Date.UTC(2026, 5, 1, 10, 0, 0), 900, 800, 1000, 1]]
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(renderedTitles, ["Fast Api"]);
+
+  // Error path escapes HTML in jsonUrl and error message
+  const errStage = createMockElement("div");
+  window.XltDynamicChart.render(errStage, "charts/requests/<img src=x>.json", "Bad");
+  resolvers.get("charts/requests/<img src=x>.json").reject(new Error("<script>boom</script>"));
+  await new Promise((r) => setImmediate(r));
+  // Fallback script injection also fails on non-file protocol if no script runner executes onload -> trigger onerror
+  const injectedScript = window.document.head.children.find((c) => c.tagName === "SCRIPT");
+  if (injectedScript && typeof injectedScript.onerror === "function") {
+    injectedScript.onerror();
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.doesNotMatch(errStage.innerHTML, /<img/);
+  assert.doesNotMatch(errStage.innerHTML, /<script>/);
+  assert.match(errStage.innerHTML, /&lt;img src=x&gt;/);
+});

@@ -289,7 +289,7 @@ final class ModernSplitRangeAxis extends NumberAxis
         final List<ValueTick> ticks = new ArrayList<>();
         final SplitLayout layout = computeLayout(dataArea);
         final NumberFormat nf = NumberFormat.getIntegerInstance(Locale.US);
-        final DecimalFormat fracFormat = new DecimalFormat("0.##", DecimalFormatSymbols.getInstance(Locale.US));
+        final DecimalFormat fracFormat = new DecimalFormat("#,##0.##", DecimalFormatSymbols.getInstance(Locale.US));
         final TextAnchor anchor = (edge == RectangleEdge.LEFT) ? TextAnchor.CENTER_RIGHT : TextAnchor.CENTER_LEFT;
 
         // 1) Lower linear zone ticks: evenly spaced from 0 up to splitValue inclusive

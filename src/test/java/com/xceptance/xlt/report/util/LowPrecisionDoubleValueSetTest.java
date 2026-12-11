@@ -370,6 +370,29 @@ public class LowPrecisionDoubleValueSetTest
         Assert.assertEquals(-5.0, shiftVals[2], 0.25);
     }
 
+    @Test
+    public void getValues_shiftUlpOvershootAndNonFiniteValuesDoNotCorruptOrHang()
+    {
+        // Adversarial IEEE-754 1-ULP overshoot case where Math.ceil((min - value) / bucketWidth) == numberOfBuckets
+        final DoubleLowPrecisionValueSet ulpSet = new DoubleLowPrecisionValueSet(4);
+        final double ulp = Math.ulp(1.0);
+        final double v1 = 1.0 - 3.0 * ulp;
+        final double v2 = 0.25 - 4.0 * ulp;
+        ulpSet.addValue(v1);
+        ulpSet.addValue(v2);
+
+        final double[] vals = ulpSet.getValues();
+        Assert.assertEquals("Both values must remain present without being shifted off the end", 2, vals.length);
+        Assert.assertEquals(v2, vals[0], 0.5);
+        Assert.assertEquals(v1, vals[1], 0.5);
+
+        // Non-finite inputs must be safely ignored without infinite scaling loops
+        ulpSet.addValue(Double.NaN);
+        ulpSet.addValue(Double.POSITIVE_INFINITY);
+        ulpSet.addValue(Double.NEGATIVE_INFINITY);
+        Assert.assertEquals(2, ulpSet.getValues().length);
+    }
+
     // --- helper methods ---
 
     private void addValues(final double[] values, final DoubleLowPrecisionValueSet valueSet)

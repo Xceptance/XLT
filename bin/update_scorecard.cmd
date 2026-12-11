@@ -16,6 +16,7 @@ set CLASSPATH=%XLT_HOME%\target\classes;%XLT_HOME%\lib\*
 set JAVA_OPTIONS=
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Xmx4g
 set JAVA_OPTIONS=%JAVA_OPTIONS% -XX:+UseStringDeduplication
+set JAVA_OPTIONS=%JAVA_OPTIONS% -Djava.awt.headless=true
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Dcom.xceptance.xlt.home="%XLT_HOME%"
 set JAVA_OPTIONS=%JAVA_OPTIONS% -Dlogback.configurationFile="%XLT_CONFIG_DIR%\reportgenerator-logback.xml"
 rem set JAVA_OPTIONS=%JAVA_OPTIONS% -agentlib:jdwp=transport=dt_socket,address=localhost:6666,server=y,suspend=n

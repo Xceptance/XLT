@@ -1014,6 +1014,13 @@
 
     if (filterInput && cards.length) {
       filterInput.addEventListener("input", applyDetailsFilter);
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          applyDetailsFilter();
+        }
+      });
     }
 
     if (toggleAllBtn && cards.length) {

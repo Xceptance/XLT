@@ -114,7 +114,7 @@ final class ModernSplitXYPlot extends XYPlot
         }
 
         final ModernSplitRangeAxis.SplitLayout layout = splitAxis.computeLayout(area);
-        final double upperH = Math.max(0.0, (layout.yTearTop + 1.5) - area.getMinY());
+        final double upperH = Math.max(0.0, Math.min(layout.yTearBottom, layout.yTearTop + 2.5) - area.getMinY());
         if (upperH > 0.0)
         {
             final Shape prevClip = g2.getClip();

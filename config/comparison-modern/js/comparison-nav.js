@@ -139,6 +139,7 @@
     persistState();
     syncSelectorControls();
     syncNavQueryLinks();
+    syncNavStatusBadges();
     if (!silent) {
       window.dispatchEvent(new CustomEvent("xlt-cmp-change", { detail: getState() }));
     }
@@ -264,6 +265,81 @@
     else link.classList.remove("is-empty");
   }
 
+  function getRunErrorCount(run) {
+    var s = run && run.summary;
+    if (!s) return null;
+    var tiers = ["transactions", "actions", "requests", "customTimers", "pageLoadTimings"];
+    var found = false;
+    var maxErr = 0;
+    for (var i = 0; i < tiers.length; i++) {
+      var t = s[tiers[i]];
+      if (t && t.errors != null && Number.isFinite(Number(t.errors))) {
+        found = true;
+        var n = Number(t.errors);
+        if (n > maxErr) maxErr = n;
+      }
+    }
+    return found ? maxErr : null;
+  }
+
+  function getRunEventCount(run) {
+    var s = run && run.summary;
+    if (!s || !s.transactions || s.transactions.events == null) return null;
+    var n = Number(s.transactions.events);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function syncNavStatusBadges() {
+    var meta = window.XLT_META || {};
+    var c = meta.counts || {};
+    var caps = meta.capabilities || {};
+    var targetRun = getTargetRun();
+    var targetErrors = getRunErrorCount(targetRun);
+    var targetEvents = getRunEventCount(targetRun);
+
+    var errPill = document.getElementById("nav-errors-pill");
+    if (errPill) {
+      if (caps.hasErrors === false) {
+        errPill.hidden = true;
+        errPill.removeAttribute("title");
+        setLinkEmptyState(errPill, true);
+      } else {
+        var sigs = Number(c.errors) || 0;
+        var targetHasErrors = targetErrors === null ? sigs > 0 : targetErrors > 0;
+        errPill.textContent = fmtCompact(sigs);
+        errPill.className = (sigs > 0 && targetHasErrors) ? "nav-pill-count fail" : "badge-tag";
+        if (sigs > 0 && !targetHasErrors) {
+          errPill.title = "0 errors in selected target run (" + fmtInt(sigs) + " error signature" + (sigs === 1 ? "" : "s") + " in other runs)";
+        } else {
+          errPill.removeAttribute("title");
+        }
+        errPill.hidden = false;
+        setLinkEmptyState(errPill, sigs === 0);
+      }
+    }
+
+    var evtNodes = document.querySelectorAll('[data-nav-count="events"]');
+    Array.prototype.forEach.call(evtNodes, function (node) {
+      if (caps.hasEvents === false) {
+        node.hidden = true;
+        node.removeAttribute("title");
+        setLinkEmptyState(node, true);
+      } else {
+        var val = Number(c.events) || 0;
+        var targetHasEvents = targetEvents === null ? val > 0 : targetEvents > 0;
+        node.textContent = fmtCompact(val);
+        node.className = (val > 0 && targetHasEvents) ? "nav-pill-count warn" : "badge-tag";
+        if (val > 0 && !targetHasEvents) {
+          node.title = "0 events in selected target run (" + fmtInt(val) + " event group" + (val === 1 ? "" : "s") + " in other runs)";
+        } else {
+          node.removeAttribute("title");
+        }
+        node.hidden = false;
+        setLinkEmptyState(node, val === 0);
+      }
+    });
+  }
+
   function populateHeaderMetadata() {
     var meta = window.XLT_META || {};
     var runs = getRuns();
@@ -305,36 +381,15 @@
     var c = meta.counts || {};
     var caps = meta.capabilities || {};
 
-    // Top nav pills
-    var errPill = document.getElementById("nav-errors-pill");
-    if (errPill) {
-      if (caps.hasErrors === false) {
-        errPill.hidden = true;
-        setLinkEmptyState(errPill, true);
-      } else {
-        var sigs = Number(c.errors) || 0;
-        errPill.textContent = fmtCompact(sigs);
-        errPill.className = sigs > 0 ? "nav-pill-count fail" : "badge-tag";
-        errPill.hidden = false;
-        setLinkEmptyState(errPill, sigs === 0);
-      }
-    }
+    // Top nav status pills (synchronized with active Target Run B)
+    syncNavStatusBadges();
 
     var badgeNodes = document.querySelectorAll("[data-nav-count]");
     Array.prototype.forEach.call(badgeNodes, function (node) {
       var key = node.getAttribute("data-nav-count");
       var val = Number(c[key]) || 0;
       if (key === "events") {
-        if (caps.hasEvents === false) {
-          node.hidden = true;
-          setLinkEmptyState(node, true);
-        } else {
-          node.textContent = fmtCompact(val);
-          // True orange warning pill for non-zero events
-          node.className = val > 0 ? "nav-pill-count warn" : "badge-tag";
-          node.hidden = false;
-          setLinkEmptyState(node, val === 0);
-        }
+        return;
       } else if (key === "hosts" || key === "responseCodes") {
         if (caps.hasNetwork === false) {
           node.hidden = true;

@@ -334,9 +334,10 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
         final double[] yTops = new double[m];
         final double[] yBots = new double[m];
 
-        // 1) Lower linear zone runs (where lo <= splitVal)
+        // 1) Lower linear zone runs (where lo <= splitVal and at least one vertex is strictly below splitVal)
         final Rectangle2D lowerClip = new Rectangle2D.Double(dataArea.getMinX(), layout.yTearBottom, dataArea.getWidth(),
                                                              Math.max(0.0, dataArea.getMaxY() - layout.yTearBottom));
+        final double lowerSplitY = splitAxis.valueToJava2D(splitVal, dataArea, rangeEdge);
         int idx = 0;
         while (idx < m)
         {
@@ -345,9 +346,14 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
                 idx++;
             }
             int runLen = 0;
+            boolean anyBelow = false;
             while (idx < m && pts.get(idx)[1] <= splitVal + 1.0e-6)
             {
                 final double[] p = pts.get(idx);
+                if (p[1] < splitVal - 1.0e-6)
+                {
+                    anyBelow = true;
+                }
                 final double loClamped = Math.min(p[1], splitVal);
                 final double hiClamped = Math.min(p[2], splitVal);
                 xs[runLen] = p[0];
@@ -356,9 +362,19 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
                 runLen++;
                 idx++;
             }
-            if (runLen >= 2)
+            if (runLen >= 2 && anyBelow)
             {
-                renderRibbonRun(g2, lowerClip, xs, yTops, yBots, 0, runLen);
+                int s = 0;
+                int e = runLen - 1;
+                while (s + 1 < e && yBots[s] <= lowerSplitY + 0.01 && yBots[s + 1] <= lowerSplitY + 0.01)
+                {
+                    s++;
+                }
+                while (e - 1 > s && yBots[e] <= lowerSplitY + 0.01 && yBots[e - 1] <= lowerSplitY + 0.01)
+                {
+                    e--;
+                }
+                renderRibbonRun(g2, lowerClip, xs, yTops, yBots, s, e - s + 1);
             }
         }
 
@@ -391,7 +407,17 @@ final class ModernDensityRenderer extends AbstractXYItemRenderer
             }
             if (runLen >= 2 && anyAbove)
             {
-                renderRibbonRun(g2, upperClip, xs, yTops, yBots, 0, runLen);
+                int s = 0;
+                int e = runLen - 1;
+                while (s + 1 < e && yTops[s] >= layout.upperUsableBottom - 0.01 && yTops[s + 1] >= layout.upperUsableBottom - 0.01)
+                {
+                    s++;
+                }
+                while (e - 1 > s && yTops[e] >= layout.upperUsableBottom - 0.01 && yTops[e - 1] >= layout.upperUsableBottom - 0.01)
+                {
+                    e--;
+                }
+                renderRibbonRun(g2, upperClip, xs, yTops, yBots, s, e - s + 1);
             }
         }
     }

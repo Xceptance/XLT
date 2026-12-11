@@ -29,14 +29,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
+import org.apache.commons.vfs2.VFS;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.xceptance.xlt.common.XltConstants;
+import com.xceptance.xlt.report.ReportGenerator;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
+import com.xceptance.xlt.report.pdf.PdfReportGenerator;
 
 public class ModernReportGeneratorTest
 {
@@ -1030,6 +1034,126 @@ public class ModernReportGeneratorTest
         assertEquals(300, classicCfg.getChartHeight());
         assertEquals(0.0f, classicCfg.getChartCompressionFactor(), 0.0001f);
         assertFalse(classicCfg.isGenerateErrorLinks());
+
+        // User charts.height override must take effect in modern mode (not shadowed by config/reportgenerator.properties)
+        final Properties baseHeightOverride = new Properties();
+        baseHeightOverride.setProperty("com.xceptance.xlt.reportgenerator.charts.height", "500");
+        baseHeightOverride.setProperty("com.xceptance.xlt.reportgenerator.charts.compressionFactor", "0.75");
+        final ReportGeneratorConfiguration modernBaseOverride = new ReportGeneratorConfiguration(
+            new Properties(), null, baseHeightOverride);
+        assertEquals(500, modernBaseOverride.getChartHeight());
+        assertEquals(0.75f, modernBaseOverride.getChartCompressionFactor(), 0.0001f);
+
+        // Explicit charts.modern.height takes precedence in modern mode without eagerly parsing invalid classic value
+        final Properties modernSpecific = new Properties();
+        modernSpecific.setProperty("com.xceptance.xlt.reportgenerator.charts.height", "not-an-int");
+        modernSpecific.setProperty("com.xceptance.xlt.reportgenerator.charts.modern.height", "450");
+        modernSpecific.setProperty("com.xceptance.xlt.reportgenerator.charts.compressionFactor", "not-a-double");
+        modernSpecific.setProperty("com.xceptance.xlt.reportgenerator.charts.modern.compressionFactor", "0.65");
+        final ReportGeneratorConfiguration modernSpecificCfg = new ReportGeneratorConfiguration(
+            new Properties(), null, modernSpecific);
+        assertEquals(450, modernSpecificCfg.getChartHeight());
+        assertEquals(0.65f, modernSpecificCfg.getChartCompressionFactor(), 0.0001f);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateScorecardAutoDetectsUiModeAndPreservesPdfLinks() throws Exception
+    {
+        final String minimalTestReportXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration><projectName>ScoreShop</projectName></configuration>
+              <general>
+                <startTime>2026-06-01 12:00:00 UTC</startTime>
+                <endTime>2026-06-01 12:05:00 UTC</endTime>
+                <duration>300</duration>
+              </general>
+              <summary>
+                <transactions>
+                  <name>Totals</name><count>100</count><errors>0</errors><errorPercentage>0</errorPercentage>
+                  <mean>200</mean><min>100</min><max>500</max><median>190</median>
+                </transactions>
+              </summary>
+            </testreport>
+            """;
+        final String scorecardConfigJson = """
+            {
+              "version": 2,
+              "selectors": [
+                { "id": "txMean", "expression": "/testreport/summary/transactions/mean" }
+              ],
+              "rules": [
+                {
+                  "id": "r1",
+                  "name": "Tx Mean OK",
+                  "enabled": true,
+                  "failsTest": true,
+                  "checks": [ { "selectorId": "txMean", "condition": "< 500" } ],
+                  "points": 100
+                }
+              ],
+              "groups": [
+                { "id": "g1", "name": "Latency", "description": "SLA checks", "enabled": true, "failsTest": false, "mode": "allPassed", "rules": ["r1"] }
+              ],
+              "ratings": [
+                { "id": "pass", "name": "Pass", "enabled": true, "value": 100.0, "failsTest": false }
+              ]
+            }
+            """;
+
+        // 1) Classic report dir (css/default.css present, no js/report-meta.js) + load-report.pdf under default ui=modern
+        final File classicDir = tempFolder.newFolder("classic-scorecard-update");
+        assertTrue(new File(classicDir, "css").mkdirs());
+        assertTrue(new File(classicDir, "config").mkdirs());
+        Files.writeString(new File(classicDir, "css/default.css").toPath(), "body {}", StandardCharsets.UTF_8);
+        Files.writeString(new File(classicDir, XltConstants.LOAD_REPORT_XML_FILENAME).toPath(), minimalTestReportXml,
+                          StandardCharsets.UTF_8);
+        Files.writeString(new File(classicDir, "config/scorecard-config.json").toPath(), scorecardConfigJson,
+                          StandardCharsets.UTF_8);
+        Files.writeString(new File(classicDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).toPath(), "%PDF-1.4\n",
+                          StandardCharsets.UTF_8);
+
+        final Properties scProps = new Properties();
+        scProps.setProperty("com.xceptance.xlt.scorecard.config", "scorecard-config.json");
+        final ReportGenerator classicRg = new ReportGenerator(
+            VFS.getManager().resolveFile(classicDir.toURI()), classicDir, true, false, null, scProps, null, null, null, null);
+        classicRg.updateScorecard();
+
+        assertFalse("Classic report must NOT be overwritten with modern js/report-meta.js",
+                    new File(classicDir, "js/report-meta.js").exists());
+        assertTrue("Classic scorecard.html must exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).isFile());
+        final String classicScHtml = Files.readString(new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).toPath(),
+                                                      StandardCharsets.UTF_8);
+        assertTrue("Classic scorecard.html must preserve load-report.pdf nav link",
+                   classicScHtml.contains(PdfReportGenerator.DEFAULT_PDF_FILENAME));
+
+        // 2) Modern report dir (js/report-meta.js present) + load-report.pdf under explicit ui=classic
+        final File modernDir = tempFolder.newFolder("modern-scorecard-update");
+        assertTrue(new File(modernDir, "config").mkdirs());
+        Files.writeString(new File(modernDir, XltConstants.LOAD_REPORT_XML_FILENAME).toPath(), minimalTestReportXml,
+                          StandardCharsets.UTF_8);
+        Files.writeString(new File(modernDir, "config/scorecard-config.json").toPath(), scorecardConfigJson,
+                          StandardCharsets.UTF_8);
+        Files.writeString(new File(modernDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).toPath(), "%PDF-1.4\n",
+                          StandardCharsets.UTF_8);
+        new ModernReportGenerator().generateReportBundles(modernDir);
+        assertTrue(new File(modernDir, "js/report-meta.js").isFile());
+
+        final Properties forceClassicUi = new Properties();
+        forceClassicUi.setProperty(ReportGeneratorConfiguration.PROP_UI_MODE, "classic");
+        forceClassicUi.setProperty("com.xceptance.xlt.scorecard.config", "scorecard-config.json");
+        final ReportGenerator modernRg = new ReportGenerator(
+            VFS.getManager().resolveFile(modernDir.toURI()), modernDir, true, false, null, forceClassicUi, null, null, null, null);
+        modernRg.updateScorecard();
+
+        assertTrue("Modern scorecard data bundle must be emitted even when global ui=classic",
+                   new File(modernDir, "js/scorecard-data.js").isFile());
+        final Map<String, Object> modernMeta = readJsBundle(new File(modernDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.TRUE, modernMeta.get("pdfReportGenerated"));
+        final Map<String, Object> scSummary = (Map<String, Object>) modernMeta.get("scorecard");
+        assertEquals(Boolean.TRUE, scSummary.get("present"));
+        assertEquals("PASSED", scSummary.get("result"));
     }
 
     private static String escapeXmlText(final String raw)

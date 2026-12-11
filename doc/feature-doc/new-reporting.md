@@ -49,7 +49,7 @@ When `com.xceptance.xlt.diffreportgenerator.ui` or `com.xceptance.xlt.trendrepor
 - **Detail Views & Theme Support**:
   - Dedicated comparison pages for `transactions.html`, `actions.html`, `requests.html`, `network.html`, `errors.html`, `events.html`, `configuration.html`, `custom-timers.html`, `custom-values.html`, `page-load-timings.html`, and `web-vitals.html`, with synchronized Light/Dark theme support and baseline-vs-target delta badges.
 - **Source Report Links (`linkToReports`)**:
-  - Relative links from the comparison UI back to individual single-run load reports are **disabled by default** (`false`) so archived or separately hosted comparison reports contain no broken links; enable via properties or `-linkToReports yes`.
+  - Relative `reportHref` metadata back to individual single-run load reports is **disabled by default** (`false`) so archived or separately hosted comparison reports contain no broken references; enable via properties or `-linkToReports yes` (rendered in classic XSLT; modern comparison UI link rendering is currently deferred).
 
 ### Packaging & Regeneration
 To avoid `file:///` CORS blocks and avoid monolithic script parsing, comparison data is emitted into split per-page bundles: `js/report-meta.js` (`window.XLT_META`), `js/overview-data.js`, `js/transactions-data.js`, `js/actions-data.js`, `js/requests-data.js`, `js/custom-timers-data.js`, `js/custom-values-data.js`, `js/page-load-timings-data.js`, `js/web-vitals-data.js`, `js/errors-data.js`, `js/events-data.js`, `js/network-data.js`, and `js/config-data.js`.
@@ -80,9 +80,9 @@ The 7 workbench pages (`transactions.html`, `actions.html`, `requests.html`, `pa
    - Headline KPI strip, URL-synced state (`?item=...&tab=...&tview=...&q=...&sort=...&view=...`), and high-resolution chart lightbox.
 2. **High-Density Directory Table (`#directory-section`)**:
    - Dedicated `Method` (on `requests.html`) and `Labels` (hidden when unused) columns keep timer names aligned cleanly.
-   - **24-Bucket `Trend` Sparkline**: [`ModernReportGenerator.SPARKLINE_BUCKETS`](../../src/main/java/com/xceptance/xlt/report/modern/ModernReportGenerator.java#L74) downsamples each item's time-series JSON into 24 equal time slices across the test run.
+   - **24-Bucket `Trend` Sparkline**: [`ModernReportGenerator.SPARKLINE_BUCKETS`](../../src/main/java/com/xceptance/xlt/report/modern/ModernReportGenerator.java#L77) downsamples each item's time-series JSON into 24 equal time slices across the test run.
    - Zero-scroll keyboard/button chart paging (`◀ Prev` / `Next ▶` / `←` / `→`), table row navigation (`↑` / `↓`), inline expandable diagnostic drawers (`Enter` or `▸`), and Copy-as-Markdown export ([`table-copy-markdown.js`](../../config/testreport-modern/js/table-copy-markdown.js)).
-   - Rigid 3-column workbench header Grid keeps the center pager stationary across items (`grid-template-columns: minmax(220px, 1fr) 244px minmax(360px, 1.5fr); gap: 14px;` in [`style.css`](../../config/testreport-modern/css/style.css#L1066-L1074)).
+   - Rigid 3-column workbench header Grid keeps the center pager stationary across items (`grid-template-columns: minmax(220px, 1fr) 244px minmax(360px, 1.5fr); gap: 14px;` in [`style.css`](../../config/testreport-modern/css/style.css#L1095)).
 3. **Below-Table Continuous Chart Stream (`#stream-section`)**:
    - Single-column stream ordered by the active table sort and filter, progressively rendered in batches of 24 cards via `IntersectionObserver` (`rootMargin: "800px"`) with `Load Next 24` / `Load All Remaining` controls and CSS `content-visibility: auto`.
    - Sticky stream bar provides global **`Switch Charts:`** tab controls (`data-stream-tab`) and an icon-only back-to-table jump button.
@@ -148,7 +148,7 @@ The 7 workbench pages (`transactions.html`, `actions.html`, `requests.html`, `pa
 - **`external.html` & `configuration.html` & `scorecard.html`**: External metrics (`external-page.js`), suite configuration/load profile/properties/`jvmargs.cfg`/environment (`config-page.js`), and Scorecard rule evaluation (`scorecard-page.js`).
 
 ### D. Cross-Page UX & Accessibility
-- **Unified Filter Engine (`UI.matchesFilter`)**: Standard XLT text DSL (`Space` = AND, `|` = OR, `-term` = exclude, case-insensitive, ignoring empty `|` branches) on all filter boxes; metric-backed views (`workbench.js`, `errors-page.js`, `events-page.js`, `slowest-requests-page.js`) additionally support boolean (`has errors`, `no errors`, `has events`) and numeric predicates (`count > 100`, `< 500 ms`, `p95 > 10,000`).
+- **Unified Filter Engine (`UI.matchesFilter`)**: Standard XLT text DSL (`Space` = AND, `|` = OR, `-term` = exclude, case-insensitive, ignoring empty `|` branches) on all filter boxes; metric-backed views (`workbench.js`, `errors-page.js`, `events-page.js`, `slowest-requests-page.js`, `web-vitals-page.js`, `scorecard-page.js`, `comparison-workbench.js`, `comparison-pages.js`) additionally support boolean (`has errors`, `no errors`, `has events`) and numeric predicates (`count > 100`, `< 500 ms`, `p95 > 10,000`).
 - **Accessible `(i)` Toggletips**: Consistent `popover="hint"` + `interestfor` info popovers via `UI.renderInfoTip` / `UI.initInfoTips`.
 - **Light & Dark Themes**: Toggleable via `theme.js`, including dark-mode-aware ECharts and trace highlights, plus optional `com.xceptance.xtc.*` run metadata in the header.
 
@@ -157,7 +157,7 @@ When generating charts in `modern` UI mode, XLT renders higher-clarity WebP char
 - **900×400 default dimensions in modern mode** (`charts.width = 900`, `charts.modern.height = 400`; classic keeps `charts.height = 300`) rendered at **2.0× HiDPI** (`charts.scaleFactor = 2.0`, generating crisp `1800×800` images) and WebP compression `0.5` (`charts.modern.compressionFactor = 0.5`; classic keeps `charts.compressionFactor = 0.0`).
 - **Moving Multi-Percentile Curves**: Renders `P95` and `P99` curves by default (`charts.runtimePercentile = 95, 99`), with the highest configured percentile anchoring auto-split scaling.
 - **Crowding-Adaptive Scatter Dots vs. 2D Density**: Supports `charts.valueDisplay = dots` (default, crisp antialiased scatter dots with adaptive alpha/outline contrast for outliers via [`ModernDotsRenderer`](../../src/main/java/com/xceptance/xlt/report/util/ModernDotsRenderer.java)) or `density` (2D quantile heatmap / P25–P75 IQR band + highlighted outlier dots).
-- **Automatic Linear/Log Outlier Split Axis**: [`charts.autoSplitOutliers`](../../config/reportgenerator.properties#L174) (`true` / ratio `2.5` by default) keeps the core runtime distribution linear while compressing extreme outliers into an upper logarithmic lane separated by a soft paper tear when the max-to-percentile ratio exceeds the threshold (ignored in classic mode, logarithmic scale, or when capping is active).
+- **Automatic Linear/Log Outlier Split Axis**: [`charts.autoSplitOutliers`](../../config/reportgenerator.properties#L185) (`true` / ratio `2.5` by default) keeps the core runtime distribution linear while compressing extreme outliers into an upper logarithmic lane separated by a soft paper tear when the max-to-percentile ratio exceeds the threshold (ignored in classic mode, logarithmic scale, or when capping is active).
 - **Error Total Overlays**: Both overview (`TransactionErrors.webp`) and detailed timer/error charts include a cumulative `Total Errors` step overlay on the error axis.
 
 ---
@@ -190,7 +190,7 @@ Classic XSLT templates in [`config/testreport/`](../../config/testreport), [`con
      2. Calls `generateReportBundles(outputDir)` to write `js/report-meta.js` and all `js/*-data.js` bundles (passing `pdfReportEnabled` so `pdfReportGenerated` is set even before `createPdfReport` writes `load-report.pdf`).
      3. Preserves non-HTML auxiliary transformations (notably `ai-data.md`).
      4. PDF export (`-pdf` / `load-report.pdf`) stays UI-independent: [`PdfReportGenerator`](../../src/main/java/com/xceptance/xlt/report/pdf/PdfReportGenerator.java) resolves `config/testreport/css/pdf.css` directly from the XLT configuration directory without copying CSS into `outputDir`, and `nav.js` surfaces a `PDF Report ↗` link under `More ▾` when `pdfReportGenerated` is `true`.
-   - [`ReportGenerator.updateScorecard()`](../../src/main/java/com/xceptance/xlt/report/ReportGenerator.java#L864) delegates to `ModernReportGenerator.updateScorecardBundles(...)` when `ui == modern` or `js/report-meta.js` is already present.
+   - [`ReportGenerator.updateScorecard()`](../../src/main/java/com/xceptance/xlt/report/ReportGenerator.java#L868) auto-detects the existing report UI in `outputDir` (`js/report-meta.js` → modern via `ModernReportGenerator.updateScorecardBundles(...)`, `css/default.css` → classic XSLT, otherwise falls back to `config.isModernUi()`) and preserves existing `load-report.pdf` links in both modes.
 
 ### B. Standalone UI Regeneration (`bin/update_report_ui.sh` / `.cmd`)
 [`UpdateReportUiMain`](../../src/main/java/com/xceptance/xlt/report/UpdateReportUiMain.java) updates templates and regenerates all `js/*.js` bundles in ~1 second from an existing report directory without re-reading raw `timers.csv` logs:
@@ -344,14 +344,14 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 | Property Key (`com.xceptance.xlt.reportgenerator.*`) | Default | Valid Values / Format | Description |
 | :--- | :--- | :--- | :--- |
 | `ui` | `modern` | `modern` \| `classic` | Selects dynamic JS/HTML modern UI (`config/testreport-modern/`) or legacy XSLT 1.0 HTML UI (`config/testreport/`). Also configurable via `-Dcom.xceptance.xlt.reportgenerator.ui=classic`. |
-| `linkToResultBrowsers` | `false` | `true` \| `false` | Controls whether error entries link to Result Browser dumps (`results/<dir>/`). |
+| `linkToResultBrowsers` | `false` | `true` \| `false` | Controls whether error entries link to Result Browser dumps (`resultBrowsers/<dir>/index.html`). |
 | `pdf.enabled` | `false` | `true` \| `false` | Generates `load-report.pdf` alongside the HTML report (also enabled via `-pdf` CLI option) and exposes `PDF Report ↗` under `More ▾`. |
 | `dynamicCharts.enabled` | `true` | `true` \| `false` | Enables interactive ECharts `Dynamic Overview` tabs and emits `charts/*/*.json` + `charts/*/*.js` time-series files. |
 | `runtimePercentiles` | `50, 95, 99` *(updated from `50, 95, 99, 99.9`)* | Comma-separated doubles in `(0, 100]` | Quantiles computed into `testreport.xml` and rendered as dynamic percentile columns (empty disables percentiles). |
 | `errors.stackTraces.highlight.include` | *(empty — all frames are candidates)* | Comma-, semicolon-, or whitespace-separated Java package/class prefixes (optional trailing `*`) | **Step 1 filter** for stack trace highlighting on `errors.html`. When non-empty, only matching frames are candidates before exclusions apply. |
 | `errors.stackTraces.highlight.exclude` | `org.junit, java, javax, jdk, sun, com.sun, org.htmlunit, com.xceptance.xlt.api.actions.Abstract*, com.xceptance.xlt.engine` | Comma-, semicolon-, or whitespace-separated Java package/class prefixes (optional trailing `*`) | **Step 2 filter** subtracted from Step 1. Trailing `*` matches stem prefix; trailing `.` matches package prefix; plain names match `.`, `$`, or exact boundary. Leave empty (`=`) to exclude nothing. |
-| `charts.width` / `charts.height` | `900` / `300` | Positive integers (px) | Logical pixel dimensions of generated telemetry charts in `classic` mode (`width` is shared with `modern` mode). |
-| `charts.modern.height` | `400` *(ignored in classic mode)* | Positive integer (px) | Logical pixel height of generated telemetry charts when `ui = modern`. |
+| `charts.width` / `charts.height` | `900` / `300` | Positive integers (px) | Logical pixel dimensions of generated telemetry charts (`height` defaults to `300` in classic mode and `400` in modern mode; an explicit `charts.height` override applies in both modes unless `charts.modern.height` is also set). |
+| `charts.modern.height` | `400` *(ignored in classic mode)* | Positive integer (px) | Optional modern-only logical pixel height override when `ui = modern` (takes precedence over `charts.height`). |
 | `charts.scaleFactor` | `2.0` *(ignored in classic mode)* | Double `>= 1.0` | HiDPI pixel multiplier for WebP charts in `modern` UI mode (classic always renders at `1.0x`; output dimensions capped at WebP's `16,383 px` limit). Set `1` to disable HiDPI scaling. |
 | `charts.runtimePercentile` | `95, 99` *(ignored in classic mode)* | Comma-/whitespace-separated percentiles in `(0, 100)`, optional `p`/`P` prefix, or `0`/`off`/`none`/`false` | Moving percentile curve(s) drawn on runtime charts; highest configured percentile anchors automatic outlier axis splitting. |
 | `charts.valueDisplay` | `dots` *(ignored in classic mode)* | `dots` \| `density` | `dots` renders crowding-adaptive antialiased scatter dots; `density` renders a 2D quantile density heatmap / P25–P75 band with highlighted outlier dots. |
@@ -364,9 +364,9 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 | File | Property Key | Default | Valid Values | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.ui` | `modern` | `modern` \| `classic` | Selects modern JS comparison UI (`config/comparison-modern/`) or classic XSLT diff UI. |
-| `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.linkToReports` | `false` | `true` \| `false` | Enables/disables relative links from the modern diff report back to individual single-run reports. |
+| `diffreportgenerator.properties` | `com.xceptance.xlt.diffreportgenerator.linkToReports` | `false` | `true` \| `false` | Emits/strips relative `reportHref` metadata back to individual single-run reports (rendered by classic XSLT; modern comparison UI link rendering is currently deferred). |
 | `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.ui` | `modern` | `modern` \| `classic` | Selects modern JS trend UI (`config/comparison-modern/`) or classic XSLT trend UI. |
-| `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.linkToReports` | `false` | `true` \| `false` | Enables/disables relative links from the modern trend report back to individual single-run reports. |
+| `trendreportgenerator.properties` | `com.xceptance.xlt.trendreportgenerator.linkToReports` | `false` | `true` \| `false` | Emits/strips relative `reportHref` metadata back to individual single-run reports (rendered by classic XSLT; modern comparison UI link rendering is currently deferred). |
 
 ### C. CLI Commands & Overrides
 - **Single-Run Report**: `bin/create_report.sh <options> <resultsDir>` (override any property via `-Dcom.xceptance.xlt.reportgenerator.<key>=<value>`, e.g. `-Dcom.xceptance.xlt.reportgenerator.ui=classic`).

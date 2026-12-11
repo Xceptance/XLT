@@ -165,25 +165,14 @@ public class IntMinMaxValue
                 };
         }
 
+        final double lo = Math.min(exactMin, exactMax);
+        final double hi = Math.max(exactMin, exactMax);
         final double[] refined = approx.clone();
-        if (refined[0] < exactMin)
-        {
-            refined[0] = exactMin;
-        }
-        if (refined[refined.length - 1] <= exactMax)
-        {
-            refined[refined.length - 1] = exactMax;
-        }
+        refined[0] = lo;
+        refined[refined.length - 1] = hi;
         for (int i = 1; i < refined.length - 1; i++)
         {
-            if (refined[i] < exactMin)
-            {
-                refined[i] = exactMin;
-            }
-            else if (refined[i] > exactMax)
-            {
-                refined[i] = exactMax;
-            }
+            refined[i] = Math.clamp(refined[i], lo, hi);
         }
         return refined;
     }

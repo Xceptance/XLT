@@ -22,7 +22,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
@@ -31,9 +36,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.stream.StreamResult;
+import javax.xml.transform.stream.StreamSource;
 
+import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.DefaultParser;
+import org.apache.commons.cli.Options;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -44,8 +58,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
+import com.xceptance.xlt.report.UpdateReportUiMain;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorConfiguration;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorMain;
+import com.xceptance.xlt.report.scorecard.UpdateMain;
 import com.xceptance.xlt.report.trendreport.TrendReportGeneratorConfiguration;
 import com.xceptance.xlt.report.trendreport.TrendReportGeneratorMain;
 
@@ -764,12 +780,25 @@ public class ModernComparisonReportGeneratorTest
         assertEquals("../dir%23a%3Fb%25c/index.html",
                      ModernComparisonReportGenerator.encodeRelativeReportHref("../dir#a?b%c/index.html"));
 
-        // 4. Switching modern -> classic cleans stale modern snapshot, bundles, CSS, and modern-only HTML shells
+        // 4. Switching modern -> classic cleans stale modern snapshot, all modern JS bundles, fonts/, CSS, and modern-only HTML shells
+        assertTrue("Expected modern fonts directory to exist before cleanup", new File(outDir, "fonts").isDirectory());
+        assertTrue(new File(outDir, "js/echarts-6.0.0.min.js").isFile());
+        assertTrue(new File(outDir, "js/comparison-nav.js").isFile());
+        assertTrue(new File(outDir, "js/comparison-overview.js").isFile());
+        assertTrue(new File(outDir, "js/comparison-pages.js").isFile());
+        assertTrue(new File(outDir, "js/comparison-workbench.js").isFile());
+
         ModernComparisonReportGenerator.cleanStaleModernArtifacts(
             outDir, List.of("index.html", "transactions.html", "actions.html", "requests.html", "custom-timers.html"));
         assertFalse(new File(outDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
         assertFalse(new File(outDir, "js/report-meta.js").exists());
         assertFalse(new File(outDir, "js/transactions-data.js").exists());
+        assertFalse(new File(outDir, "js/echarts-6.0.0.min.js").exists());
+        assertFalse(new File(outDir, "js/comparison-nav.js").exists());
+        assertFalse(new File(outDir, "js/comparison-overview.js").exists());
+        assertFalse(new File(outDir, "js/comparison-pages.js").exists());
+        assertFalse(new File(outDir, "js/comparison-workbench.js").exists());
+        assertFalse(new File(outDir, "fonts").exists());
         assertFalse(new File(outDir, "css/comparison.css").exists());
         assertFalse(new File(outDir, "css/style.css").exists());
         assertFalse(new File(outDir, "network.html").exists());
@@ -812,12 +841,19 @@ public class ModernComparisonReportGeneratorTest
                    ModernReportGenerator.firstChildElement(diffP99, "oldValue"));
         assertEquals("350", ModernReportGenerator.childText(diffP99, "newValue", null));
 
-        // Empty <percentiles/> in Run A vs populated <percentiles> in Run B
+        // Empty <percentiles/> in Run A vs populated <percentiles> in Run B, and reverse (populated old vs empty new)
         final Element emptyOldPct = srcDoc.createElement("percentiles");
         final Element diffFromEmptyOld = (Element) diffMethod.invoke(diffMain, emptyOldPct, newPct, outDoc);
         final Element addedP50 = ModernReportGenerator.firstChildElement(diffFromEmptyOld, "p50");
         assertNotNull("Empty old <percentiles/> must still compare against populated new <percentiles>", addedP50);
         assertEquals("120", ModernReportGenerator.childText(addedP50, "newValue", null));
+
+        final Element emptyNewPct = srcDoc.createElement("percentiles");
+        final Element diffToEmptyNew = (Element) diffMethod.invoke(diffMain, newPct, emptyNewPct, outDoc);
+        final Element removedP99 = ModernReportGenerator.firstChildElement(diffToEmptyNew, "p99");
+        assertNotNull("Populated old <percentiles> vs empty new <percentiles/> must emit removed <oldValue>", removedP99);
+        assertEquals("350", ModernReportGenerator.childText(removedP99, "oldValue", null));
+        assertNull(ModernReportGenerator.firstChildElement(removedP99, "newValue"));
 
         // 2. TrendReportGeneratorMain.parseCommentFromFileContent & computeNewKey with '%'
         final TrendReportGeneratorMain trendMain = new TrendReportGeneratorMain();
@@ -832,6 +868,153 @@ public class ModernComparisonReportGeneratorTest
         computeNewKey.setAccessible(true);
         assertEquals("load-50%(2)", computeNewKey.invoke(null, Set.of("load-50%"), "load-50%"));
         assertEquals("load-50%(3)", computeNewKey.invoke(null, Set.of("load-50%", "load-50%(2)"), "load-50%"));
+    }
+
+    @Test
+    public void testClassicDiffXslAlignsDifferingPercentilesAndCliDParsing() throws Exception
+    {
+        // 1) Classic diffreport XSLT: 4-percentile summary header vs 3-percentile added custom value + transaction row
+        final String diffXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <summary>
+                <transactions>
+                  <name>Totals</name><count><oldValue>10</oldValue><newValue>10</newValue></count>
+                  <countPerSecond><oldValue>1</oldValue><newValue>1</newValue></countPerSecond>
+                  <countPerHour><oldValue>3600</oldValue><newValue>3600</newValue></countPerHour>
+                  <errors><oldValue>0</oldValue><newValue>0</newValue></errors>
+                  <errorPercentage><oldValue>0</oldValue><newValue>0</newValue></errorPercentage>
+                  <mean><oldValue>100</oldValue><newValue>100</newValue></mean>
+                  <min><oldValue>50</oldValue><newValue>50</newValue></min>
+                  <max><oldValue>200</max><newValue>200</newValue></max>
+                  <median><oldValue>90</oldValue><newValue>90</newValue></median>
+                  <deviation><oldValue>10</oldValue><newValue>10</newValue></deviation>
+                  <percentiles>
+                    <p50><oldValue>90</oldValue><newValue>90</newValue></p50>
+                    <p95><oldValue>150</oldValue><newValue>150</newValue></p95>
+                    <p99><oldValue>180</oldValue><newValue>180</newValue></p99>
+                    <p99.9><oldValue>199</oldValue></p99.9>
+                  </percentiles>
+                </transactions>
+                <requests>
+                  <percentiles>
+                    <p50><oldValue>90</oldValue><newValue>90</newValue></p50>
+                    <p95><oldValue>150</oldValue><newValue>150</newValue></p95>
+                    <p99><oldValue>180</oldValue><newValue>180</newValue></p99>
+                    <p99.9><oldValue>199</oldValue></p99.9>
+                  </percentiles>
+                </requests>
+              </summary>
+              <transactions>
+                <transaction>
+                  <name>TAddedThreePct</name>
+                  <count><newValue>5</newValue></count>
+                  <countPerSecond><newValue>0.5</newValue></countPerSecond>
+                  <countPerHour><newValue>1800</newValue></countPerHour>
+                  <errors><newValue>0</newValue></errors>
+                  <errorPercentage><newValue>0</newValue></errorPercentage>
+                  <mean><newValue>110</newValue></mean>
+                  <min><newValue>60</newValue></min>
+                  <max><newValue>210</newValue></max>
+                  <median><newValue>100</newValue></median>
+                  <deviation><newValue>12</newValue></deviation>
+                  <percentiles>
+                    <p50><newValue>100</newValue></p50>
+                    <p95><newValue>160</newValue></p95>
+                    <p99><newValue>200</newValue></p99>
+                  </percentiles>
+                </transaction>
+              </transactions>
+              <customValues>
+                <customValue>
+                  <name>CvAddedThreePct</name>
+                  <count><newValue>12</newValue></count>
+                  <countPerSecond><newValue>0.2</newValue></countPerSecond>
+                  <countPerHour><newValue>720</newValue></countPerHour>
+                  <countPerDay><newValue>17280</newValue></countPerDay>
+                  <mean><newValue>20</newValue></mean>
+                  <min><newValue>10</newValue></min>
+                  <max><newValue>30</newValue></max>
+                  <standardDeviation><newValue>3</newValue></standardDeviation>
+                  <percentiles>
+                    <p50><newValue>19</newValue></p50>
+                    <p95><newValue>28</newValue></p95>
+                    <p99><newValue>29</newValue></p99>
+                  </percentiles>
+                </customValue>
+              </customValues>
+            </testreport>
+            """.replace("<max><oldValue>200</max><newValue>200</newValue></max>",
+                        "<max><oldValue>200</oldValue><newValue>200</newValue></max>");
+
+        final TransformerFactory tf = TransformerFactory.newInstance();
+        final Transformer cvTx = tf.newTransformer(new StreamSource(new File("config/xsl/diffreport/custom-values.xsl")));
+        final StringWriter cvOut = new StringWriter();
+        cvTx.transform(new StreamSource(new StringReader(diffXml)), new StreamResult(cvOut));
+        final String cvHtml = cvOut.toString();
+        assertTrue("Custom values table must contain CvAddedThreePct", cvHtml.contains("CvAddedThreePct"));
+        final Matcher cvRowM = Pattern.compile("<tbody>\\s*<tr>(.*?)</tr>\\s*</tbody>", Pattern.DOTALL).matcher(cvHtml);
+        assertTrue("Expected customValues tbody row", cvRowM.find());
+        final int cvTdCount = countOccurrences(cvRowM.group(1), "<td");
+        // 1 name + 4 counts + 4 stats (mean, min, max, dev) + 4 aligned percentiles (p50, p95, p99, empty p99.9) = 13 cells
+        assertEquals("Added 3-percentile customValue row must emit 13 <td> cells matching 4-percentile header", 13, cvTdCount);
+
+        // 2) Commons CLI -D parsing across Diff, Trend, UpdateReportUi, and UpdateMain without mutating System properties
+        final String testPropKey = "com.xceptance.xlt.test.cli.prop.isolation";
+        assertNull(System.getProperty(testPropKey));
+
+        for (final Class<?> mainCls : List.of(DiffReportGeneratorMain.class, TrendReportGeneratorMain.class,
+                                              UpdateReportUiMain.class, UpdateMain.class))
+        {
+            final Method optMethod = mainCls.getDeclaredMethod("createCommandLineOptions");
+            optMethod.setAccessible(true);
+            final Object receiver;
+            if (Modifier.isStatic(optMethod.getModifiers()))
+            {
+                receiver = null;
+            }
+            else
+            {
+                final Constructor<?> ctor = mainCls.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                receiver = ctor.newInstance();
+            }
+            final Options opts = (Options) optMethod.invoke(receiver);
+            final CommandLine parsed = new DefaultParser().parse(opts, new String[]
+                {
+                    "-D" + testPropKey + "=isolatedVal"
+                });
+            final Properties props = parsed.getOptionProperties("D");
+            assertEquals(mainCls.getSimpleName() + " must parse -D key=value", "isolatedVal", props.getProperty(testPropKey));
+        }
+
+        // 3) UpdateReportUiMain.resolveLinkToReports honors -D...linkToReports for snapshot-only directories
+        final File snapOnlyDir = tempFolder.newFolder("snapshot-only-ui");
+        final Constructor<UpdateReportUiMain> uiCtor = UpdateReportUiMain.class.getDeclaredConstructor();
+        uiCtor.setAccessible(true);
+        final UpdateReportUiMain uiMain = uiCtor.newInstance();
+        final Field cliPropsField = UpdateReportUiMain.class.getDeclaredField("commandLineProperties");
+        cliPropsField.setAccessible(true);
+        final Properties linkProps = new Properties();
+        linkProps.setProperty(DiffReportGeneratorConfiguration.PROP_LINK_TO_REPORTS, "true");
+        cliPropsField.set(uiMain, linkProps);
+
+        final Method resolveLink = UpdateReportUiMain.class.getDeclaredMethod("resolveLinkToReports", File.class, File.class);
+        resolveLink.setAccessible(true);
+        assertEquals(Boolean.TRUE, resolveLink.invoke(uiMain, new File("config"), snapOnlyDir));
+        assertNull("CLI -D properties must not leak into System properties", System.getProperty(testPropKey));
+    }
+
+    private static int countOccurrences(final String text, final String token)
+    {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(token, idx)) != -1)
+        {
+            count++;
+            idx += token.length();
+        }
+        return count;
     }
 
     private static String buildSampleTestReportXml(

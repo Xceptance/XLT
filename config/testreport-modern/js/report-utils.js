@@ -303,7 +303,7 @@
     return { headKey: list[0], tailKeys: [list[n - 3], list[n - 2]], subKey: list[n - 1] };
   }
 
-  var KNOWN_METRIC_FIELD_OP_RE = /(^|\s)(-?(?:bytesreceived|bytessent|senttotal|sentrate|sentmean|sentmin|sentmax|recvtotal|recvrate|recvmean|recvmin|recvmax|minorgccount|minorgctime|minorgccpu|fullgccount|fullgctime|fullgccpu|totalcpumean|totalcpumax|agentcpumean|agentcpumax|actualvalue|actual|maxpoints|points|basemean|basepct|totaltx|dmean|busy|ttlb|fcp|lcp|cls|fid|inp|count|cnt|n|hits|runs|errors?|err|failures?|fail|err%|errpct|error%|fail%|events?|evt|mean|avg|runtime|time|duration|min|max|dev|stddev|median|med|rate|rps|1\/s|cps|cph|1\/h|cpm|1\/min|cpd|1\/d|apdex|ttfb|conn|connect|recv|receive|send|dns|status|code|p\d+(?:\.\d+)?))\s+(<=|>=|!=|==|=|<|>)/g;
+  var KNOWN_METRIC_FIELD_OP_RE = /(^|\s)(-?(?:bytesreceived|bytessent|senttotal|sentrate|sentmean|sentmin|sentmax|recvtotal|recvrate|recvmean|recvmin|recvmax|minorgccount|minorgctime|minorgccpu|fullgccount|fullgctime|fullgccpu|totalcpumean|totalcpumax|agentcpumean|agentcpumax|actualvalue|actual|value|maxpoints|points|basemean|basepct|totaltx|dmean|busy|ttlb|fcp|lcp|cls|fid|inp|count|cnt|n|hits|runs|errors?|err|failures?|fail|err%|errpct|error%|fail%|events?|evt|mean|avg|runtime|time|duration|min|max|dev|stddev|median|med|rate|rps|1\/s|cps|cph|1\/h|cpm|1\/min|cpd|1\/d|apdex|ttfb|conn|connect|recv|receive|send|dns|status|code|p\d+(?:\.\d+)?))\s+(<=|>=|!=|==|=|<|>)/g;
   var OP_VALUE_SPACE_RE = /(<=|>=|!=|==|=|<|>)\s*(-?\d[\d,._]*)\s*(ms|s|%|k|m)?(?=\s|$)/g;
   var PREDICATE_TOKEN_RE = /^([a-z0-9_.%/]+)?(<=|>=|!=|==|=|<|>)(-?\d[\d,._]*)(ms|s|%|k|m)?$/;
 
@@ -415,7 +415,7 @@
       case "apdex":
         return { val: (item.apdex && typeof item.apdex === "object") ? item.apdex.value : item.apdex, isDurationMs: false };
       case "dmean":
-        return { val: item.dMean !== undefined ? item.dMean : item.dmean, isDurationMs: true };
+        return { val: item.dMean !== undefined ? item.dMean : item.dmean, isDurationMs: false };
       case "ttfb":
         return { val: (item.ttfb && typeof item.ttfb === "object") ? item.ttfb.score : item.ttfb, isDurationMs: true };
       case "ttlb":
@@ -599,7 +599,7 @@
     if (/^(?:javascript|data|vbscript|file):/i.test(compact)) {
       return fb;
     }
-    if (/^(?:\.\.?\/|\/(?!\/)|#|\?)/.test(trimmed)) {
+    if (/^(?:\.\.?\/|\/(?![\/\\])|#|\?)/.test(trimmed)) {
       return trimmed;
     }
     var firstDelim = compact.search(/[/?#]/);
@@ -610,7 +610,7 @@
       }
       return fb;
     }
-    if (/^\/\//.test(compact)) {
+    if (/^(?:\/\/|\/\\|\\)/.test(compact)) {
       return fb;
     }
     return trimmed;
@@ -1294,7 +1294,205 @@
     });
   }
 
+  // Shared top-layer + viewport-clamped controller for +(N-2) label overflow popovers
+  var labelPopoverSeq = 0;
+  var activeLabelWrap = null;
+  var labelCloseTimer = null;
+  var labelPopoversInitialized = false;
+
+  function renderLabelPills(labels) {
+    if (!labels || !labels.length) return "";
+    var visible = labels.slice(0, 2).map(function (lbl) {
+      return '<span class="label-chip">' + esc(lbl) + "</span>";
+    }).join("");
+    var more = "";
+    if (labels.length >= 3) {
+      var rest = labels.slice(2);
+      var popId = "lbl-pop-" + (++labelPopoverSeq);
+      more =
+        '<span class="label-more-wrap">' +
+          '<button type="button" class="label-chip-more" aria-label="' + labels.length + ' labels" aria-describedby="' + popId + '" aria-expanded="false">+' + rest.length + "</button>" +
+          '<span role="tooltip" id="' + popId + '" class="label-chip-popover" popover="manual">' +
+            rest.map(function (l) { return '<span class="label-chip">' + esc(l) + "</span>"; }).join("") +
+          "</span>" +
+        "</span>";
+    }
+    return '<div class="labels-cell-wrap">' + visible + more + "</div>";
+  }
+
+  function clearLabelCloseTimer() {
+    if (labelCloseTimer) {
+      clearTimeout(labelCloseTimer);
+      labelCloseTimer = null;
+    }
+  }
+
+  function closeLabelPopover(wrap) {
+    clearLabelCloseTimer();
+    if (!wrap) return;
+    wrap.classList.remove("is-open");
+    var btn = wrap.querySelector ? wrap.querySelector(".label-chip-more") : null;
+    var pop = wrap.querySelector ? wrap.querySelector(".label-chip-popover") : null;
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    if (pop && typeof pop.hidePopover === "function") {
+      try { pop.hidePopover(); } catch (_) {}
+    }
+    if (activeLabelWrap === wrap) {
+      activeLabelWrap = null;
+    }
+  }
+
+  function positionLabelPopover(wrap) {
+    if (!wrap || !wrap.isConnected) return;
+    var btn = wrap.querySelector(".label-chip-more");
+    var pop = wrap.querySelector(".label-chip-popover");
+    if (!btn || !pop) return;
+    var r = btn.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) {
+      closeLabelPopover(wrap);
+      return;
+    }
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) {
+      closeLabelPopover(wrap);
+      return;
+    }
+    var scrollClip = btn.closest ? btn.closest(".table-scroll") : null;
+    if (scrollClip) {
+      var cr = scrollClip.getBoundingClientRect();
+      if (r.bottom <= cr.top || r.top >= cr.bottom || r.right <= cr.left || r.left >= cr.right) {
+        closeLabelPopover(wrap);
+        return;
+      }
+    }
+    pop.style.top = "0px";
+    pop.style.left = "0px";
+    var pr = pop.getBoundingClientRect();
+    var pw = pr.width || 180;
+    var ph = pr.height || 34;
+    var gap = 5;
+    var pad = 8;
+    var top = r.bottom + gap;
+    if (top + ph > vh - pad && r.top - gap - ph >= pad) {
+      top = r.top - gap - ph;
+    } else if (top + ph > vh - pad) {
+      top = Math.max(pad, vh - pad - ph);
+    }
+    var left = Math.max(pad, Math.min(r.left, vw - pw - pad));
+    pop.style.top = Math.round(top) + "px";
+    pop.style.left = Math.round(left) + "px";
+  }
+
+  function openLabelPopover(wrap) {
+    clearLabelCloseTimer();
+    if (!wrap || wrap.classList.contains("is-dismissed")) return;
+    if (activeLabelWrap === wrap && wrap.classList.contains("is-open")) {
+      return;
+    }
+    if (activeLabelWrap && activeLabelWrap !== wrap) {
+      closeLabelPopover(activeLabelWrap);
+    }
+    activeLabelWrap = wrap;
+    wrap.classList.add("is-open");
+    var btn = wrap.querySelector(".label-chip-more");
+    var pop = wrap.querySelector(".label-chip-popover");
+    if (btn) btn.setAttribute("aria-expanded", "true");
+    if (pop && typeof pop.showPopover === "function") {
+      try { pop.showPopover(); } catch (_) {}
+    }
+    positionLabelPopover(wrap);
+  }
+
+  function hasOpenLabelPopover() {
+    return Boolean(activeLabelWrap && activeLabelWrap.isConnected && activeLabelWrap.classList.contains("is-open"));
+  }
+
+  function initLabelPopovers() {
+    if (labelPopoversInitialized || typeof document === "undefined") return;
+    labelPopoversInitialized = true;
+
+    document.addEventListener("pointerover", function (e) {
+      if (e.pointerType === "touch") return;
+      var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
+      if (wrap) {
+        openLabelPopover(wrap);
+      }
+    });
+
+    document.addEventListener("pointerout", function (e) {
+      if (e.pointerType === "touch") return;
+      var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
+      if (wrap && (!e.relatedTarget || !wrap.contains(e.relatedTarget))) {
+        wrap.classList.remove("is-dismissed");
+        clearLabelCloseTimer();
+        labelCloseTimer = setTimeout(function () {
+          labelCloseTimer = null;
+          if (activeLabelWrap === wrap && !wrap.contains(document.activeElement)) {
+            closeLabelPopover(wrap);
+          }
+        }, 180);
+      }
+    });
+
+    document.addEventListener("focusin", function (e) {
+      var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
+      if (wrap) {
+        openLabelPopover(wrap);
+      }
+    });
+
+    document.addEventListener("focusout", function (e) {
+      var wrap = e.target && e.target.closest ? e.target.closest(".label-more-wrap") : null;
+      if (wrap && (!e.relatedTarget || !wrap.contains(e.relatedTarget))) {
+        wrap.classList.remove("is-dismissed");
+        closeLabelPopover(wrap);
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      if (activeLabelWrap && activeLabelWrap.isConnected) {
+        e.stopPropagation();
+        activeLabelWrap.classList.add("is-dismissed");
+        closeLabelPopover(activeLabelWrap);
+      }
+    }, true);
+
+    document.addEventListener("click", function (e) {
+      var moreBtn = e.target && e.target.closest ? e.target.closest(".label-chip-more") : null;
+      if (moreBtn) {
+        e.stopPropagation();
+        var wrap = moreBtn.closest(".label-more-wrap");
+        if (wrap) {
+          wrap.classList.remove("is-dismissed");
+          openLabelPopover(wrap);
+        }
+        moreBtn.focus();
+        return;
+      }
+      if (activeLabelWrap && (!e.target || !activeLabelWrap.contains(e.target))) {
+        closeLabelPopover(activeLabelWrap);
+      }
+    });
+
+    if (typeof window !== "undefined") {
+      var syncActiveLabelPos = function () {
+        if (activeLabelWrap) {
+          if (!activeLabelWrap.isConnected) {
+            activeLabelWrap = null;
+          } else {
+            positionLabelPopover(activeLabelWrap);
+          }
+        }
+      };
+      window.addEventListener("scroll", syncActiveLabelPos, { capture: true, passive: true });
+      window.addEventListener("resize", syncActiveLabelPos, { passive: true });
+    }
+  }
+
   if (typeof document !== "undefined") {
+    initLabelPopovers();
     document.addEventListener("DOMContentLoaded", function () {
       initInfoTips(document);
     });
@@ -1319,6 +1517,9 @@
     matchesFilter: matchesFilter,
     safeHref: safeHref,
     renderLoadProfileTable: renderLoadProfileTable,
+    renderLabelPills: renderLabelPills,
+    initLabelPopovers: initLabelPopovers,
+    hasOpenLabelPopover: hasOpenLabelPopover,
     INFO_ICON_SVG: INFO_ICON_SVG,
     renderInfoTip: renderInfoTip,
     initInfoTips: initInfoTips

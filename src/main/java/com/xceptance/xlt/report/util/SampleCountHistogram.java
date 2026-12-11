@@ -260,9 +260,17 @@ final class SampleCountHistogram
             if (acc + c >= target)
             {
                 final double frac = Math.clamp((target - acc) / (double) c, 0.0, 1.0);
-                final double binLo = BIN_LOW[b];
-                final double binHi = Math.max(binLo, BIN_HIGH[b] - 1.0);
-                raw = binLo + frac * (binHi - binLo);
+                double binLo = BIN_LOW[b];
+                double binHi = Math.max(binLo, BIN_HIGH[b] - 1.0);
+                if (Double.isFinite(minBound))
+                {
+                    binLo = Math.max(binLo, minBound);
+                }
+                if (Double.isFinite(maxBound))
+                {
+                    binHi = Math.min(binHi, maxBound);
+                }
+                raw = (binHi <= binLo) ? binLo : (binLo + frac * (binHi - binLo));
                 break;
             }
             acc += c;

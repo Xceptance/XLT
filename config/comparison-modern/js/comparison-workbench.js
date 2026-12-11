@@ -434,26 +434,12 @@
 
     function renderLabelsCell(labels) {
       if (!labels || !labels.length) return '<span class="cell-muted">—</span>';
-      if (labels.length <= 2) {
-        return '<div class="labels-cell-wrap">' + labels.map(function (l) {
-          return '<span class="label-chip">' + esc(l) + "</span>";
-        }).join("") + "</div>";
+      if (typeof UI.renderLabelPills === "function") {
+        return UI.renderLabelPills(labels);
       }
-      var firstTwo = labels.slice(0, 2).map(function (l) {
+      return '<div class="labels-cell-wrap">' + labels.slice(0, 2).map(function (l) {
         return '<span class="label-chip">' + esc(l) + "</span>";
-      }).join("");
-      var pop = labels.slice(2).map(function (l) {
-        return '<span class="label-chip">' + esc(l) + "</span>";
-      }).join("");
-      return (
-        '<div class="labels-cell-wrap">' +
-          firstTwo +
-          '<span class="label-more-wrap">' +
-            '<button type="button" class="label-chip-more" aria-label="' + labels.length + ' labels">+' + (labels.length - 2) + "</button>" +
-            '<span class="label-chip-popover" role="tooltip">' + pop + "</span>" +
-          "</span>" +
-        "</div>"
-      );
+      }).join("") + "</div>";
     }
 
     function buildRowTr(item, isAgg) {
@@ -588,7 +574,7 @@
             ? (Number(rB.count) > 0 ? (Number(rB.errors) * 100) / Number(rB.count) : (Number(rB.errors) > 0 ? 100 : 0))
             : null));
       var metricsObj = {
-        dmean: (dMean.status === "both" && Number.isFinite(dMean.rel)) ? dMean.rel : null,
+        dmean: dMean.status === "both" ? dMean.rel : null,
         mean: rB.mean,
         min: rB.min,
         max: rB.max,
@@ -612,8 +598,14 @@
         recv: rB.recv,
         ttfb: rB.ttfb,
         ttlb: rB.ttlb,
-        bytesSent: rB.bytesSent != null ? rB.bytesSent : (rB.sentMean != null ? rB.sentMean : null),
-        bytesReceived: rB.bytesReceived != null ? rB.bytesReceived : (rB.recvMean != null ? rB.recvMean : null),
+        sentTotal: rB.sentTotal,
+        sentMean: rB.sentMean,
+        sentRate: rB.sentRate,
+        recvTotal: rB.recvTotal,
+        recvMean: rB.recvMean,
+        recvRate: rB.recvRate,
+        bytesSent: rB.bytesSent != null ? rB.bytesSent : (rB.sentTotal != null ? rB.sentTotal : (rB.sentMean != null ? rB.sentMean : null)),
+        bytesReceived: rB.bytesReceived != null ? rB.bytesReceived : (rB.recvTotal != null ? rB.recvTotal : (rB.recvMean != null ? rB.recvMean : null)),
         percentiles: rB.percentiles
       };
       var textParts = [item.name || "", item.description || "", item.method || ""]
@@ -1200,26 +1192,47 @@
         });
       }
 
+      function hasOpenMenuOrPopover() {
+        if (document.querySelector(".nav-submenu:not([hidden])")) return true;
+        if (typeof UI.hasOpenLabelPopover === "function" && UI.hasOpenLabelPopover()) return true;
+        var pops = document.querySelectorAll("[popover]");
+        for (var i = 0; i < pops.length; i++) {
+          try {
+            if (pops[i].matches(":popover-open")) return true;
+          } catch (_) {}
+          if (pops[i].classList.contains(":popover-open")) return true;
+        }
+        return false;
+      }
+
       document.addEventListener("keydown", function (e) {
         if (e.defaultPrevented) return;
+        if (document.querySelector("dialog[open]")) return;
         var tag = e.target && e.target.tagName;
         if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.target && e.target.closest && e.target.closest('[role="toolbar"], [role="tablist"]')) return;
-        var inTable = Boolean(dirSection && e.target && dirSection.contains(e.target));
+        var inDirSection = Boolean(dirSection && e.target && dirSection.contains(e.target));
+        var inTable = Boolean(dirTable && e.target && dirTable.contains(e.target));
+        var inWorkbench = Boolean(wbSection && e.target && wbSection.contains(e.target));
+        var isRootTarget = !e.target || e.target === document.body || e.target === document.documentElement;
+        var inOverlayTrigger = Boolean(e.target && e.target.closest && e.target.closest("[popover], .nav-submenu, .top-header, .report-context-bar"));
         if (e.key === "ArrowLeft") {
-          if (inTable || !isWorkbenchInView()) return;
+          if (inDirSection || inOverlayTrigger || hasOpenMenuOrPopover() || !isWorkbenchInView()) return;
           e.preventDefault();
           stepItem(-1);
         } else if (e.key === "ArrowRight") {
-          if (inTable || !isWorkbenchInView()) return;
+          if (inDirSection || inOverlayTrigger || hasOpenMenuOrPopover() || !isWorkbenchInView()) return;
           e.preventDefault();
           stepItem(1);
         } else if (e.key === "ArrowDown") {
+          if (isRootTarget || inOverlayTrigger || (!inTable && !inWorkbench) || hasOpenMenuOrPopover()) return;
           e.preventDefault();
           var list = uiState.activeList;
           var idx = list.findIndex(function (x) { return (x.key || x.name) === uiState.selectedKey; });
           if (idx + 1 < list.length) selectItem(list[idx + 1].key || list[idx + 1].name, true);
         } else if (e.key === "ArrowUp") {
+          if (isRootTarget || inOverlayTrigger || (!inTable && !inWorkbench) || hasOpenMenuOrPopover()) return;
           e.preventDefault();
           var listU = uiState.activeList;
           var idxU = listU.findIndex(function (x) { return (x.key || x.name) === uiState.selectedKey; });

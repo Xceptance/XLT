@@ -102,6 +102,11 @@ public abstract class AbstractFixedSizeDoubleValueSet
      */
     public void addValue(final double value)
     {
+        if (!Double.isFinite(value))
+        {
+            return;
+        }
+
         // check if it is the first value added
         if (Double.isNaN(min))
         {
@@ -139,26 +144,43 @@ public abstract class AbstractFixedSizeDoubleValueSet
         while (value >= min + bucketWidth * numberOfBuckets // value is larger than the current range
                || value < max - bucketWidth * numberOfBuckets) // cannot get value into range by shifting
         {
-            final long occupiedBuckets = Math.clamp(Math.round((max - min) / bucketWidth), 1L, (long) numberOfBuckets);
-
-            // double the range
-            bucketWidth = bucketWidth * 2;
-            max = min + ((occupiedBuckets + 1L) / 2L) * bucketWidth;
-
-            scale();
+            scaleUp();
         }
 
         // now shift the value range if needed
         if (value < min)
         {
             // ensure the difference is never negative (should not happen, however, calculating with doubles is PITA)
-            final double diff = Math.max(0.0, min - value);
+            double diff = Math.max(0.0, min - value);
+            int buckets = (int) Math.ceil(diff / bucketWidth);
 
-            final int buckets = (int) Math.ceil(diff / bucketWidth);
-            min = min - bucketWidth * buckets;
+            // Guard against IEEE-754 1-ULP overshoot where Math.ceil pushes occupied buckets past numberOfBuckets
+            long occupiedBuckets = Math.clamp(Math.round((max - min) / bucketWidth), 1L, (long) numberOfBuckets);
+            while (occupiedBuckets + buckets > numberOfBuckets)
+            {
+                scaleUp();
+                occupiedBuckets = Math.clamp(Math.round((max - min) / bucketWidth), 1L, (long) numberOfBuckets);
+                diff = Math.max(0.0, min - value);
+                buckets = (int) Math.ceil(diff / bucketWidth);
+            }
 
-            shift(buckets);
+            if (buckets > 0)
+            {
+                min = min - bucketWidth * buckets;
+                shift(buckets);
+            }
         }
+    }
+
+    private void scaleUp()
+    {
+        final long occupiedBuckets = Math.clamp(Math.round((max - min) / bucketWidth), 1L, (long) numberOfBuckets);
+
+        // double the range
+        bucketWidth = bucketWidth * 2;
+        max = min + ((occupiedBuckets + 1L) / 2L) * bucketWidth;
+
+        scale();
     }
 
     /**
