@@ -54,7 +54,7 @@ When `com.xceptance.xlt.diffreportgenerator.ui` or `com.xceptance.xlt.trendrepor
 ### Packaging & Regeneration
 To avoid `file:///` CORS blocks and avoid monolithic script parsing, comparison data is emitted into split per-page bundles: `js/report-meta.js` (`window.XLT_META`), `js/overview-data.js`, `js/transactions-data.js`, `js/actions-data.js`, `js/requests-data.js`, `js/custom-timers-data.js`, `js/custom-values-data.js`, `js/page-load-timings-data.js`, `js/web-vitals-data.js`, `js/errors-data.js`, `js/events-data.js`, `js/network-data.js`, and `js/config-data.js`.
 
-Both `bin/create_diff_report.sh` (`.cmd`) and `bin/create_trend_report.sh` (`.cmd`) keep full CLI compatibility (including `-Dkey=value` property overrides), and `bin/update_report_ui.sh` (`.cmd`) refreshes existing `diffreport.xml`, `trendreport.xml`, or `comparison-runs.json.gz` directories in place.
+Both `bin/create_diff_report.sh` (`.cmd`) and `bin/create_trend_report.sh` (`.cmd`) keep full CLI compatibility (including `-Dkey=value` property overrides).
 
 ---
 
@@ -191,12 +191,6 @@ Classic XSLT templates in [`config/testreport/`](../../config/testreport), [`con
      3. Preserves non-HTML auxiliary transformations (notably `ai-data.md`).
      4. PDF export (`-pdf` / `load-report.pdf`) stays UI-independent: [`PdfReportGenerator`](../../src/main/java/com/xceptance/xlt/report/pdf/PdfReportGenerator.java) resolves `config/testreport/css/pdf.css` directly from the XLT configuration directory without copying CSS into `outputDir`, and `nav.js` surfaces a `PDF Report ↗` link under `More ▾` when `pdfReportGenerated` is `true`.
    - [`ReportGenerator.updateScorecard()`](../../src/main/java/com/xceptance/xlt/report/ReportGenerator.java#L868) auto-detects the existing report UI in `outputDir` (`js/report-meta.js` → modern via `ModernReportGenerator.updateScorecardBundles(...)`, `css/default.css` → classic XSLT, otherwise falls back to `config.isModernUi()`) and preserves existing `load-report.pdf` links in both modes.
-
-### B. Standalone UI Regeneration (`bin/update_report_ui.sh` / `.cmd`)
-[`UpdateReportUiMain`](../../src/main/java/com/xceptance/xlt/report/UpdateReportUiMain.java) updates templates and regenerates all `js/*.js` bundles in ~1 second from an existing report directory without re-reading raw `timers.csv` logs:
-
-- Detects `testreport.xml` (single-run), `diffreport.xml`, `trendreport.xml`, or `comparison-runs.json.gz` (and generates any missing `charts/*/*.js` wrappers for offline `file:///` dynamic charts).
-- Supports `-linkToReports yes|no` and `-Dproperty=value` overrides.
 
 ---
 
@@ -371,7 +365,6 @@ All classic XLT features from `config/xsl/loadreport/*.xsl` and [`config/reportg
 ### C. CLI Commands & Overrides
 - **Single-Run Report**: `bin/create_report.sh <options> <resultsDir>` (override any property via `-Dcom.xceptance.xlt.reportgenerator.<key>=<value>`, e.g. `-Dcom.xceptance.xlt.reportgenerator.ui=classic`).
 - **Diff & Trend Reports**: `bin/create_diff_report.sh [-Dkey=value] [-linkToReports yes|no] <run1> <run2>` and `bin/create_trend_report.sh [-Dkey=value] [-linkToReports yes|no] <run1> <run2> <run3> ...`.
-- **Fast Modern UI Updater**: `bin/update_report_ui.sh [-Dkey=value] [-linkToReports yes|no] <reportDir>` (and `.cmd` on Windows) refreshes templates and regenerates all `js/*.js` bundles from existing XML/JSON artifacts in place.
 
 ---
 

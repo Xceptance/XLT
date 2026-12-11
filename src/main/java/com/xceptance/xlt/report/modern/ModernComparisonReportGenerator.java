@@ -15,12 +15,8 @@
  */
 package com.xceptance.xlt.report.modern;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,8 +34,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.filefilter.FileFilterUtils;
@@ -50,7 +44,6 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.xlt.common.XltConstants;
@@ -58,10 +51,8 @@ import com.xceptance.xlt.common.XltConstants;
 /**
  * Unified generator for modern client-rendered comparison (2-run diff) and trend (N-run progression) HTML/JS reports.
  * <p>
- * Supports building bundles directly from N source {@code testreport.xml} documents (preserving full details such as
- * labels, configured percentiles, errors, events, network breakdowns, and configurations via a lossless
- * {@code comparison-runs.json.gz} snapshot), as well as reconstructing modern UI bundles from legacy
- * {@code diffreport.xml} or {@code trendreport.xml} files via {@code bin/update_report_ui.sh}.
+ * Builds report bundles directly from N source {@code testreport.xml} documents, preserving full details such as
+ * labels, configured percentiles, errors, events, network breakdowns, and configurations.
  */
 public class ModernComparisonReportGenerator
 {
@@ -173,9 +164,8 @@ public class ModernComparisonReportGenerator
 
     /**
      * Generates a complete modern comparison or trend report from N parsed single-run {@code testreport.xml} documents,
-     * writes a lossless {@code comparison-runs.json.gz} snapshot for future {@code update_report_ui} runs, copies static
-     * templates, and emits all {@code js/*.js} bundles. Relative links to source single-run reports are disabled by
-     * default.
+     * copies static templates, and emits all {@code js/*.js} bundles. Relative links to source single-run reports are
+     * disabled by default.
      *
      * @param reportKind
      *            {@code "diff"} or {@code "trend"}
@@ -199,8 +189,7 @@ public class ModernComparisonReportGenerator
 
     /**
      * Generates a complete modern comparison or trend report from N parsed single-run {@code testreport.xml} documents,
-     * writes a lossless {@code comparison-runs.json.gz} snapshot for future {@code update_report_ui} runs, copies static
-     * templates, and emits all {@code js/*.js} bundles.
+     * copies static templates, and emits all {@code js/*.js} bundles.
      *
      * @param reportKind
      *            {@code "diff"} or {@code "trend"}
@@ -223,110 +212,8 @@ public class ModernComparisonReportGenerator
     {
         final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir);
         FileUtils.forceMkdir(outputDir);
-        writeSnapshot(model, new File(outputDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME));
         copyTemplateResources(configDir, outputDir);
         writeBundlesFromModel(model, outputDir, linkToReports);
-    }
-
-    /**
-     * Reconstructs and writes a modern diff report directly from a legacy {@code diffreport.xml} document.
-     *
-     * @param diffDoc
-     *            parsed {@code diffreport.xml} document
-     * @param configDir
-     *            XLT {@code config/} directory
-     * @param outputDir
-     *            target report directory
-     * @throws IOException
-     *             if template copy or bundle writing fails
-     */
-    public void generateFromDiffReportXml(final Document diffDoc, final File configDir, final File outputDir) throws IOException
-    {
-        final ComparisonModel model = buildModelFromDiffXml(diffDoc);
-        FileUtils.forceMkdir(outputDir);
-        copyTemplateResources(configDir, outputDir);
-        writeBundlesFromModel(model, outputDir, false);
-    }
-
-    /**
-     * Reconstructs and writes a modern trend report directly from a legacy {@code trendreport.xml} document.
-     *
-     * @param trendDoc
-     *            parsed {@code trendreport.xml} document
-     * @param configDir
-     *            XLT {@code config/} directory
-     * @param outputDir
-     *            target report directory
-     * @throws IOException
-     *             if template copy or bundle writing fails
-     */
-    public void generateFromTrendReportXml(final Document trendDoc, final File configDir, final File outputDir) throws IOException
-    {
-        final ComparisonModel model = buildModelFromTrendXml(trendDoc);
-        FileUtils.forceMkdir(outputDir);
-        copyTemplateResources(configDir, outputDir);
-        writeBundlesFromModel(model, outputDir, false);
-    }
-
-    /**
-     * Updates templates and regenerates {@code js/*.js} bundles in an existing comparison or trend report directory
-     * using {@code comparison-runs.json.gz} (preferred when present), {@code diffreport.xml}, or {@code trendreport.xml}.
-     * Relative links to source single-run reports are omitted by default.
-     *
-     * @param configDir
-     *            XLT {@code config/} directory
-     * @param reportDir
-     *            existing comparison or trend report directory
-     * @throws Exception
-     *             if no supported comparison/trend data file exists or parsing/writing fails
-     */
-    public void updateExistingReportDir(final File configDir, final File reportDir) throws Exception
-    {
-        updateExistingReportDir(configDir, reportDir, false);
-    }
-
-    /**
-     * Updates templates and regenerates {@code js/*.js} bundles in an existing comparison or trend report directory
-     * using {@code comparison-runs.json.gz} (preferred when present), {@code diffreport.xml}, or {@code trendreport.xml}.
-     *
-     * @param configDir
-     *            XLT {@code config/} directory
-     * @param reportDir
-     *            existing comparison or trend report directory
-     * @param linkToReports
-     *            whether to preserve any relative {@code reportHref} links stored in the snapshot when emitting
-     *            {@code js/report-meta.js}; when {@code false}, source report links are stripped from the bundle
-     * @throws Exception
-     *             if no supported comparison/trend data file exists or parsing/writing fails
-     */
-    public void updateExistingReportDir(final File configDir, final File reportDir, final boolean linkToReports) throws Exception
-    {
-        final File snapshotFile = new File(reportDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME);
-        final File diffXml = new File(reportDir, XltConstants.DIFF_REPORT_XML_FILENAME);
-        final File trendXml = new File(reportDir, XltConstants.TREND_REPORT_XML_FILENAME);
-
-        final ComparisonModel model;
-        if (snapshotFile.isFile())
-        {
-            model = readSnapshot(snapshotFile);
-        }
-        else if (diffXml.isFile())
-        {
-            model = buildModelFromDiffXml(ModernReportGenerator.parseXmlDocument(diffXml));
-        }
-        else if (trendXml.isFile())
-        {
-            model = buildModelFromTrendXml(ModernReportGenerator.parseXmlDocument(trendXml));
-        }
-        else
-        {
-            throw new FileNotFoundException(
-                "Could not find '" + XltConstants.COMPARISON_SNAPSHOT_FILENAME + "', '" + XltConstants.DIFF_REPORT_XML_FILENAME
-                    + "', or '" + XltConstants.TREND_REPORT_XML_FILENAME + "' in '" + reportDir.getAbsolutePath() + "'");
-        }
-
-        copyTemplateResources(configDir, reportDir);
-        writeBundlesFromModel(model, reportDir, linkToReports);
     }
 
     /**
@@ -414,7 +301,7 @@ public class ModernComparisonReportGenerator
             return;
         }
 
-        FileUtils.deleteQuietly(new File(outputDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME));
+        FileUtils.deleteQuietly(new File(outputDir, "comparison-runs.json.gz"));
 
         final File jsDir = new File(outputDir, "js");
         if (jsDir.isDirectory())
@@ -697,199 +584,6 @@ public class ModernComparisonReportGenerator
             loadProfileMap, propertiesMap);
     }
 
-    private ComparisonModel buildModelFromDiffXml(final Document diffDoc)
-    {
-        final Element root = diffDoc.getDocumentElement();
-        final ProductInformation prodInfo = ProductInformation.getProductInformation();
-
-        final Element tr1El = ModernReportGenerator.firstChildElement(root, "testReport1");
-        final Element tr2El = ModernReportGenerator.firstChildElement(root, "testReport2");
-        final Element summaryEl = ModernReportGenerator.firstChildElement(root, "summary");
-
-        final String p1 = ModernReportGenerator.childText(tr1El, "projectName", "").trim();
-        final String p2 = ModernReportGenerator.childText(tr2El, "projectName", "").trim();
-        final String projectName = ModernReportGenerator.nonBlankOrDefault(p2, p1);
-
-        final Set<String> percentileSet = new LinkedHashSet<>();
-
-        final Map<String, ItemAccumulator> txMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> actMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> reqMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> ctMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> cvMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> pltMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> wvMap = new LinkedHashMap<>();
-
-        final Map<String, LoadProfileAccumulator> loadProfileMap = new LinkedHashMap<>();
-        final Map<String, PropertyAccumulator> propertiesMap = new LinkedHashMap<>();
-
-        final List<Map<String, Object>> runsMeta = new ArrayList<>(2);
-        final Element[] trEls = { tr1El, tr2El };
-
-        for (int runIdx = 0; runIdx < 2; runIdx++)
-        {
-            final Element trEl = trEls[runIdx];
-            final Element generalEl = ModernReportGenerator.firstChildElement(trEl, "general");
-            final String rawName = ModernReportGenerator.childText(trEl, "name", "Run " + (runIdx + 1)).trim();
-            final String startTimeStr = ModernReportGenerator.childText(generalEl, "startTime", "").trim();
-            final String endTimeStr = ModernReportGenerator.childText(generalEl, "endTime", "").trim();
-            final long durationSec = ModernReportGenerator.childLong(generalEl, "duration", 0L);
-            final long startTimeMs = parseFlexibleTimestampMs(startTimeStr);
-            final long endTimeMs = parseFlexibleTimestampMs(endTimeStr);
-            final long effDurationSec = durationSec > 0 ? durationSec : Math.max(0L, (endTimeMs - startTimeMs) / 1000L);
-            final List<String> comments = ModernReportGenerator.readStringList(
-                ModernReportGenerator.firstChildElement(trEl, "comments"), "string");
-
-            final Element lpEl = ModernReportGenerator.firstChildElement(trEl, "loadProfile");
-            final Long configuredUsers = collectLoadProfile(lpEl, loadProfileMap, runIdx, 2);
-
-            String xtcLoadTestName = "";
-            final Element propsEl = ModernReportGenerator.firstChildElement(trEl, "properties");
-            if (propsEl != null)
-            {
-                for (final Element propEl : ModernReportGenerator.childElements(propsEl, "property"))
-                {
-                    final String pName = propEl.getAttribute("name");
-                    final String pVal = propEl.getAttribute("value");
-                    if (StringUtils.isNotEmpty(pName))
-                    {
-                        propertiesMap.computeIfAbsent(pName, k -> new PropertyAccumulator(pName, 2)).values.set(runIdx, pVal);
-                        if ("com.xceptance.xtc.loadtest.name".equals(pName) && StringUtils.isNotBlank(pVal))
-                        {
-                            xtcLoadTestName = pVal.trim();
-                        }
-                    }
-                }
-            }
-
-            final Map<String, Map<String, Object>> summaryMap = new LinkedHashMap<>();
-            collectDiffSummaryTier(summaryEl, "transactions", "All Transactions", false, false, txMap, summaryMap, runIdx, percentileSet);
-            collectDiffSummaryTier(summaryEl, "actions", "All Actions", true, false, actMap, summaryMap, runIdx, percentileSet);
-            collectDiffSummaryTier(summaryEl, "requests", "All Requests", false, true, reqMap, summaryMap, runIdx, percentileSet);
-            collectDiffSummaryTier(summaryEl, "customTimers", "All Custom Timers", false, false, ctMap, summaryMap, runIdx, percentileSet);
-            collectDiffSummaryTier(summaryEl, "pageLoadTimings", "All Page Load Timings", false, false, pltMap, summaryMap, runIdx, percentileSet);
-
-            final Map<String, Object> runMeta = buildRunMeta(
-                runIdx, rawName, xtcLoadTestName,
-                startTimeStr, endTimeStr, startTimeMs, effDurationSec,
-                generalEl != null ? Long.valueOf(ModernReportGenerator.childLong(generalEl, "bytesSent", 0L)) : null,
-                generalEl != null ? Long.valueOf(ModernReportGenerator.childLong(generalEl, "bytesReceived", 0L)) : null,
-                generalEl != null ? Long.valueOf(ModernReportGenerator.childLong(generalEl, "hits", 0L)) : null,
-                comments,
-                null,
-                ModernReportGenerator.createAbsentScorecardSummary(),
-                configuredUsers,
-                summaryMap);
-            runsMeta.add(runMeta);
-        }
-
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "transactions"), "transaction", false, false, txMap, percentileSet);
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "actions"), "action", true, false, actMap, percentileSet);
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "requests"), "request", false, true, reqMap, percentileSet);
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "customTimers"), "customTimer", false, false, ctMap, percentileSet);
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "customValues"), "customValue", false, false, cvMap, percentileSet);
-        collectDiffTimerSection(ModernReportGenerator.firstChildElement(root, "pageLoadTimings"), "pageLoadTiming", false, false, pltMap, percentileSet);
-        collectDiffWebVitals(ModernReportGenerator.firstChildElement(root, "webVitalsList"), wvMap);
-
-        final List<String> orderedPercentiles = sortPercentilesNumerically(percentileSet);
-
-        final Map<String, Boolean> capabilities = new LinkedHashMap<>();
-        capabilities.put("hasErrors", Boolean.FALSE);
-        capabilities.put("hasEvents", Boolean.FALSE);
-        capabilities.put("hasNetwork", Boolean.FALSE);
-        capabilities.put("hasConfiguration", Boolean.valueOf(!loadProfileMap.isEmpty() || !propertiesMap.isEmpty()));
-        capabilities.put("hasCounts", Boolean.TRUE);
-        capabilities.put("hasPercentiles", Boolean.valueOf(!orderedPercentiles.isEmpty()));
-        capabilities.put("hasNetworkDetails", Boolean.TRUE);
-
-        return assembleComparisonModel(
-            "diff", prodInfo.getProductName(), prodInfo.getVersion(),
-            prodInfo.getProductURL() != null ? prodInfo.getProductURL().toString() : "",
-            projectName,
-            runsMeta, orderedPercentiles, capabilities,
-            txMap, actMap, reqMap, ctMap, cvMap, pltMap, wvMap,
-            Collections.emptyMap(), Collections.emptyMap(),
-            Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
-            loadProfileMap, propertiesMap);
-    }
-
-    private ComparisonModel buildModelFromTrendXml(final Document trendDoc)
-    {
-        final Element root = trendDoc.getDocumentElement();
-        final Element summaryEl = ModernReportGenerator.firstChildElement(root, "summary");
-        final ProductInformation prodInfo = ProductInformation.getProductInformation();
-
-        // Discover run count and run metadata from the first populated <trendValues> list
-        final List<Element> templateTrendValues = findFirstTrendValues(root, summaryEl);
-        final int runCount = templateTrendValues.size();
-
-        final List<Map<String, Object>> runsMeta = new ArrayList<>(runCount);
-        final Map<String, Integer> runIndexByName = new LinkedHashMap<>();
-        final List<Map<String, Map<String, Object>>> runSummaries = new ArrayList<>(runCount);
-
-        for (int i = 0; i < runCount; i++)
-        {
-            final Element tv = templateTrendValues.get(i);
-            final String rName = ModernReportGenerator.childText(tv, "reportName", "Run " + (i + 1)).trim();
-            final String rDate = ModernReportGenerator.childText(tv, "reportDate", "").trim();
-            final String rawComment = ModernReportGenerator.childText(tv, "reportComments", "").trim();
-            final List<String> comments = (rawComment.isEmpty() || "null".equalsIgnoreCase(rawComment))
-                ? Collections.emptyList()
-                : List.of(rawComment);
-            final long startMs = parseFlexibleTimestampMs(rDate);
-            final Map<String, Map<String, Object>> sMap = new LinkedHashMap<>();
-            runSummaries.add(sMap);
-            runIndexByName.put(rName, Integer.valueOf(i));
-
-            runsMeta.add(buildRunMeta(
-                i, rName, "",
-                rDate, "", startMs, 0L,
-                null, null, null,
-                comments,
-                null,
-                ModernReportGenerator.createAbsentScorecardSummary(),
-                null,
-                sMap));
-        }
-
-        final Map<String, ItemAccumulator> txMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> actMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> reqMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> ctMap = new LinkedHashMap<>();
-        final Map<String, ItemAccumulator> pltMap = new LinkedHashMap<>();
-
-        collectTrendSummary(summaryEl, "transactions", txMap, runSummaries, runIndexByName, runCount);
-        collectTrendSummary(summaryEl, "actions", actMap, runSummaries, runIndexByName, runCount);
-        collectTrendSummary(summaryEl, "requests", reqMap, runSummaries, runIndexByName, runCount);
-        collectTrendSummary(summaryEl, "customTimers", ctMap, runSummaries, runIndexByName, runCount);
-        collectTrendSummary(summaryEl, "pageLoadTimings", pltMap, runSummaries, runIndexByName, runCount);
-
-        collectTrendSection(ModernReportGenerator.firstChildElement(root, "transactions"), "transaction", false, txMap, runIndexByName, runCount);
-        collectTrendSection(ModernReportGenerator.firstChildElement(root, "actions"), "action", false, actMap, runIndexByName, runCount);
-        collectTrendSection(ModernReportGenerator.firstChildElement(root, "requests"), "request", true, reqMap, runIndexByName, runCount);
-        collectTrendSection(ModernReportGenerator.firstChildElement(root, "customTimers"), "customTimer", false, ctMap, runIndexByName, runCount);
-        collectTrendSection(ModernReportGenerator.firstChildElement(root, "pageLoadTimings"), "pageLoadTiming", false, pltMap, runIndexByName, runCount);
-
-        final Map<String, Boolean> capabilities = new LinkedHashMap<>();
-        capabilities.put("hasErrors", Boolean.FALSE);
-        capabilities.put("hasEvents", Boolean.FALSE);
-        capabilities.put("hasNetwork", Boolean.FALSE);
-        capabilities.put("hasConfiguration", Boolean.FALSE);
-        capabilities.put("hasCounts", Boolean.FALSE);
-        capabilities.put("hasPercentiles", Boolean.FALSE);
-        capabilities.put("hasNetworkDetails", Boolean.FALSE);
-
-        return assembleComparisonModel(
-            "trend", prodInfo.getProductName(), prodInfo.getVersion(),
-            prodInfo.getProductURL() != null ? prodInfo.getProductURL().toString() : "",
-            "",
-            runsMeta, Collections.emptyList(), capabilities,
-            txMap, actMap, reqMap, ctMap, Collections.emptyMap(), pltMap, Collections.emptyMap(),
-            Collections.emptyMap(), Collections.emptyMap(),
-            Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
-            Collections.emptyMap(), Collections.emptyMap());
-    }
-
     // =========================================================================
     // TestReport Section Collectors
     // =========================================================================
@@ -1113,404 +807,6 @@ public class ModernComparisonReportGenerator
         if (el != null)
         {
             target.put(key, Double.valueOf(ModernReportGenerator.childDouble(el, "mean", 0.0)));
-        }
-    }
-
-    // =========================================================================
-    // Diff XML Collectors
-    // =========================================================================
-
-    private void collectDiffSummaryTier(
-        final Element summaryEl, final String tierTag, final String fallbackAggName,
-        final boolean includeApdex, final boolean isRequests,
-        final Map<String, ItemAccumulator> itemMap, final Map<String, Map<String, Object>> summaryMap,
-        final int runIdx, final Set<String> percentileSet)
-    {
-        final Element tierEl = ModernReportGenerator.firstChildElement(summaryEl, tierTag);
-        if (tierEl == null)
-        {
-            summaryMap.put(tierTag, Collections.emptyMap());
-            return;
-        }
-        final Map<String, Object> runMetrics = parseDiffTimerMetrics(tierEl, runIdx, includeApdex, isRequests, null);
-        if (runMetrics == null)
-        {
-            summaryMap.put(tierTag, Collections.emptyMap());
-            return;
-        }
-        collectPercentileKeys(runMetrics.get("percentiles"), percentileSet);
-        summaryMap.put(tierTag, runMetrics);
-
-        final String name = ModernReportGenerator.nonBlankOrDefault(
-            ModernReportGenerator.childText(tierEl, "name", fallbackAggName), fallbackAggName);
-        final ItemAccumulator acc = itemMap.computeIfAbsent(name, k -> new ItemAccumulator(name, true, 2));
-        acc.runs.set(runIdx, runMetrics);
-    }
-
-    private void collectDiffTimerSection(
-        final Element sectionEl, final String itemTag,
-        final boolean includeApdex, final boolean isRequests,
-        final Map<String, ItemAccumulator> itemMap, final Set<String> percentileSet)
-    {
-        if (sectionEl == null)
-        {
-            return;
-        }
-        for (final Element el : ModernReportGenerator.childElements(sectionEl, itemTag))
-        {
-            final String name = ModernReportGenerator.childText(el, "name", "").trim();
-            if (name.isEmpty())
-            {
-                continue;
-            }
-            final ItemAccumulator acc = itemMap.computeIfAbsent(name, k -> new ItemAccumulator(name, false, 2));
-            acc.labels.addAll(ModernReportGenerator.splitLabels(ModernReportGenerator.childText(el, "labels", null)));
-            if ("customValue".equals(itemTag))
-            {
-                final String desc = ModernReportGenerator.childText(el, "description", "").trim();
-                if (acc.description.isEmpty() && !desc.isEmpty())
-                {
-                    acc.description = desc;
-                }
-            }
-            if (isRequests && acc.method.isEmpty())
-            {
-                acc.method = extractHttpMethodFromName(name);
-            }
-
-            for (int runIdx = 0; runIdx < 2; runIdx++)
-            {
-                final Map<String, Object> m = parseDiffTimerMetrics(el, runIdx, includeApdex, isRequests, acc.sampleUrls);
-                if (m != null)
-                {
-                    collectPercentileKeys(m.get("percentiles"), percentileSet);
-                    acc.runs.set(runIdx, m);
-                }
-            }
-        }
-    }
-
-    private void collectDiffWebVitals(final Element wvRootEl, final Map<String, ItemAccumulator> wvMap)
-    {
-        if (wvRootEl == null)
-        {
-            return;
-        }
-        for (final Element wvEl : ModernReportGenerator.childElements(wvRootEl, "webVitals"))
-        {
-            final String name = ModernReportGenerator.childText(wvEl, "name", "").trim();
-            if (name.isEmpty())
-            {
-                continue;
-            }
-            final ItemAccumulator acc = wvMap.computeIfAbsent(name, k -> new ItemAccumulator(name, false, 2));
-            for (int runIdx = 0; runIdx < 2; runIdx++)
-            {
-                final Map<String, Object> entry = new LinkedHashMap<>();
-                for (final String metric : WEB_VITAL_METRICS)
-                {
-                    final Element mEl = ModernReportGenerator.firstChildElement(wvEl, metric);
-                    final Double val = readDiffLeaf(mEl, "score", runIdx);
-                    if (val != null)
-                    {
-                        entry.put(metric, val);
-                    }
-                }
-                if (!entry.isEmpty())
-                {
-                    acc.runs.set(runIdx, entry);
-                }
-            }
-        }
-    }
-
-    private Map<String, Object> parseDiffTimerMetrics(
-        final Element el, final int runIdx, final boolean includeApdex, final boolean isRequests, final Set<String> sampleUrlsOut)
-    {
-        final Double countVal = readDiffLeaf(el, "count", runIdx);
-        if (countVal == null)
-        {
-            return null;
-        }
-
-        final Map<String, Object> m = new LinkedHashMap<>();
-        m.put("count", Long.valueOf(Math.round(countVal.doubleValue())));
-        putIfNonNull(m, "rate", readDiffLeaf(el, "countPerSecond", runIdx));
-        putIfNonNull(m, "cpm", readDiffLeaf(el, "countPerMinute", runIdx));
-        putIfNonNull(m, "cph", readDiffLeaf(el, "countPerHour", runIdx));
-        putIfNonNull(m, "cpd", readDiffLeaf(el, "countPerDay", runIdx));
-
-        final Double errorsVal = readDiffLeaf(el, "errors", runIdx);
-        if (errorsVal != null)
-        {
-            m.put("errors", Long.valueOf(Math.round(errorsVal.doubleValue())));
-        }
-        putIfNonNull(m, "errPct", readDiffLeaf(el, "errorPercentage", runIdx));
-
-        final Double eventsVal = readDiffLeaf(el, "events", runIdx);
-        if (eventsVal != null)
-        {
-            m.put("events", Long.valueOf(Math.round(eventsVal.doubleValue())));
-        }
-
-        putIfNonNull(m, "mean", readDiffLeaf(el, "mean", runIdx));
-        putIfNonNull(m, "min", readDiffLeaf(el, "min", runIdx));
-        putIfNonNull(m, "max", readDiffLeaf(el, "max", runIdx));
-        putIfNonNull(m, "median", readDiffLeaf(el, "median", runIdx));
-
-        final Double devVal = readDiffLeaf(el, "standardDeviation", runIdx);
-        putIfNonNull(m, "dev", devVal != null ? devVal : readDiffLeaf(el, "deviation", runIdx));
-
-        // Percentiles
-        final Element pctsEl = ModernReportGenerator.firstChildElement(el, "percentiles");
-        if (pctsEl != null)
-        {
-            final Map<String, Double> pcts = new LinkedHashMap<>();
-            for (final Element pEl : ModernReportGenerator.childElements(pctsEl))
-            {
-                final Double v = readDiffLeafValue(pEl, runIdx);
-                if (v != null && pEl.getTagName() != null)
-                {
-                    pcts.put(pEl.getTagName(), v);
-                }
-            }
-            if (!pcts.isEmpty())
-            {
-                m.put("percentiles", pcts);
-            }
-        }
-
-        if (includeApdex)
-        {
-            final Double apdex = readDiffLeaf(ModernReportGenerator.firstChildElement(el, "apdex"), "value", runIdx);
-            if (apdex != null)
-            {
-                m.put("apdex", apdex);
-            }
-        }
-
-        if (isRequests)
-        {
-            final Element urlsEl = ModernReportGenerator.firstChildElement(el, "urls");
-            if (urlsEl != null)
-            {
-                final Double distUrls = readDiffLeaf(urlsEl, "total", runIdx);
-                if (distUrls != null)
-                {
-                    m.put("distinctUrls", Long.valueOf(Math.round(distUrls.doubleValue())));
-                }
-                if (sampleUrlsOut != null)
-                {
-                    for (final String url : ModernReportGenerator.readStringList(
-                        ModernReportGenerator.firstChildElement(urlsEl, "list"), "string"))
-                    {
-                        if (StringUtils.isNotBlank(url) && sampleUrlsOut.size() < 3)
-                        {
-                            sampleUrlsOut.add(url.trim());
-                        }
-                    }
-                }
-            }
-            putDiffByteStats(m, ModernReportGenerator.firstChildElement(el, "bytesSent"), "sent", runIdx);
-            putDiffByteStats(m, ModernReportGenerator.firstChildElement(el, "bytesReceived"), "recv", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "dnsTime"), "dns", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "connectTime"), "conn", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "sendTime"), "send", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "serverBusyTime"), "busy", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "receiveTime"), "recv", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "timeToFirstBytes"), "ttfb", runIdx);
-            putDiffSubMean(m, ModernReportGenerator.firstChildElement(el, "timeToLastBytes"), "ttlb", runIdx);
-        }
-
-        return m;
-    }
-
-    private static void putDiffByteStats(final Map<String, Object> target, final Element el, final String prefix, final int runIdx)
-    {
-        if (el == null)
-        {
-            return;
-        }
-        putIfNonNull(target, prefix + "Mean", readDiffLeaf(el, "mean", runIdx));
-        putIfNonNull(target, prefix + "Rate", readDiffLeaf(el, "countPerSecond", runIdx));
-        final Double tot = readDiffLeaf(el, "totalCount", runIdx);
-        if (tot != null)
-        {
-            target.put(prefix + "Total", Long.valueOf(Math.round(tot.doubleValue())));
-        }
-    }
-
-    private static void putDiffSubMean(final Map<String, Object> target, final Element el, final String key, final int runIdx)
-    {
-        if (el != null)
-        {
-            putIfNonNull(target, key, readDiffLeaf(el, "mean", runIdx));
-        }
-    }
-
-    private static Double readDiffLeaf(final Element parent, final String tagName, final int runIdx)
-    {
-        if (parent == null)
-        {
-            return null;
-        }
-        return readDiffLeafValue(ModernReportGenerator.firstChildElement(parent, tagName), runIdx);
-    }
-
-    private static Double readDiffLeafValue(final Element leafEl, final int runIdx)
-    {
-        if (leafEl == null)
-        {
-            return null;
-        }
-        final String sideTag = runIdx == 0 ? "oldValue" : "newValue";
-        return parseNullableDouble(ModernReportGenerator.childText(leafEl, sideTag, null));
-    }
-
-    // =========================================================================
-    // Trend XML Collectors
-    // =========================================================================
-
-    private static List<Element> findFirstTrendValues(final Element root, final Element summaryEl)
-    {
-        if (summaryEl != null)
-        {
-            for (final Element child : ModernReportGenerator.childElements(summaryEl))
-            {
-                final Element tvs = ModernReportGenerator.firstChildElement(child, "trendValues");
-                if (tvs != null)
-                {
-                    final List<Element> list = ModernReportGenerator.childElements(tvs, "trendValue");
-                    if (!list.isEmpty())
-                    {
-                        return list;
-                    }
-                }
-            }
-        }
-        for (final String secTag : List.of("transactions", "actions", "requests", "pageLoadTimings", "customTimers"))
-        {
-            final Element secEl = ModernReportGenerator.firstChildElement(root, secTag);
-            if (secEl != null)
-            {
-                for (final Element itemEl : ModernReportGenerator.childElements(secEl))
-                {
-                    final Element tvs = ModernReportGenerator.firstChildElement(itemEl, "trendValues");
-                    if (tvs != null)
-                    {
-                        final List<Element> list = ModernReportGenerator.childElements(tvs, "trendValue");
-                        if (!list.isEmpty())
-                        {
-                            return list;
-                        }
-                    }
-                }
-            }
-        }
-        return Collections.emptyList();
-    }
-
-    private void collectTrendSummary(
-        final Element summaryEl, final String tierTag,
-        final Map<String, ItemAccumulator> itemMap,
-        final List<Map<String, Map<String, Object>>> runSummaries,
-        final Map<String, Integer> runIndexByName, final int runCount)
-    {
-        final Element tierEl = ModernReportGenerator.firstChildElement(summaryEl, tierTag);
-        if (tierEl == null)
-        {
-            for (int i = 0; i < runCount; i++)
-            {
-                runSummaries.get(i).put(tierTag, Collections.emptyMap());
-            }
-            return;
-        }
-        final String aggName = ModernReportGenerator.nonBlankOrDefault(
-            ModernReportGenerator.childText(tierEl, "name", null), "All " + StringUtils.capitalize(tierTag));
-        final ItemAccumulator acc = itemMap.computeIfAbsent(aggName, k -> new ItemAccumulator(aggName, true, runCount));
-        populateTrendAccumulator(tierEl, acc, runIndexByName, runCount);
-        for (int i = 0; i < runCount; i++)
-        {
-            final Map<String, Object> m = acc.runs.get(i);
-            runSummaries.get(i).put(tierTag, m != null ? m : Collections.emptyMap());
-        }
-    }
-
-    private void collectTrendSection(
-        final Element sectionEl, final String itemTag, final boolean isRequests,
-        final Map<String, ItemAccumulator> itemMap, final Map<String, Integer> runIndexByName, final int runCount)
-    {
-        if (sectionEl == null)
-        {
-            return;
-        }
-        for (final Element itemEl : ModernReportGenerator.childElements(sectionEl, itemTag))
-        {
-            final String name = ModernReportGenerator.childText(itemEl, "name", "").trim();
-            if (name.isEmpty())
-            {
-                continue;
-            }
-            final ItemAccumulator acc = itemMap.computeIfAbsent(name, k -> new ItemAccumulator(name, false, runCount));
-            if (isRequests && acc.method.isEmpty())
-            {
-                acc.method = extractHttpMethodFromName(name);
-            }
-            populateTrendAccumulator(itemEl, acc, runIndexByName, runCount);
-        }
-    }
-
-    private static void populateTrendAccumulator(
-        final Element itemEl, final ItemAccumulator acc,
-        final Map<String, Integer> runIndexByName, final int runCount)
-    {
-        final Element tvsEl = ModernReportGenerator.firstChildElement(itemEl, "trendValues");
-        if (tvsEl == null)
-        {
-            return;
-        }
-        final List<Element> tvs = ModernReportGenerator.childElements(tvsEl, "trendValue");
-        for (int idxFallback = 0; idxFallback < tvs.size(); idxFallback++)
-        {
-            final Element tv = tvs.get(idxFallback);
-            final String rName = ModernReportGenerator.childText(tv, "reportName", "").trim();
-            final Integer mappedIdx = runIndexByName.get(rName);
-            final int runIdx = mappedIdx != null ? mappedIdx.intValue() : idxFallback;
-            if (runIdx < 0 || runIdx >= runCount)
-            {
-                continue;
-            }
-
-            final Double mean = parseNullableDouble(ModernReportGenerator.childText(tv, "mean", null));
-            final Double min = parseNullableDouble(ModernReportGenerator.childText(tv, "min", null));
-            final Double max = parseNullableDouble(ModernReportGenerator.childText(tv, "max", null));
-            final Double median = parseNullableDouble(ModernReportGenerator.childText(tv, "median", null));
-            final Double errors = parseNullableDouble(ModernReportGenerator.childText(tv, "errors", null));
-            final Double throughput = parseNullableDouble(ModernReportGenerator.childText(tv, "throughput", null));
-
-            if (mean == null && min == null && max == null && median == null && errors == null && throughput == null)
-            {
-                acc.runs.set(runIdx, null);
-                continue;
-            }
-
-            final Map<String, Object> m = new LinkedHashMap<>();
-            if (throughput != null)
-            {
-                m.put("rate", throughput);
-                m.put("cpm", Double.valueOf(throughput.doubleValue() * 60.0));
-                m.put("cph", Double.valueOf(throughput.doubleValue() * 3600.0));
-                m.put("cpd", Double.valueOf(throughput.doubleValue() * 86400.0));
-            }
-            if (errors != null)
-            {
-                m.put("errors", Long.valueOf(Math.round(errors.doubleValue())));
-            }
-            putIfNonNull(m, "mean", mean);
-            putIfNonNull(m, "min", min);
-            putIfNonNull(m, "max", max);
-            putIfNonNull(m, "median", median);
-            acc.runs.set(runIdx, m);
         }
     }
 
@@ -1767,24 +1063,6 @@ public class ModernComparisonReportGenerator
     {
         final String json = compactMapper.writeValueAsString(payload);
         Files.writeString(targetFile.toPath(), "window." + globalVarName + " = " + json + ";\n");
-    }
-
-    private void writeSnapshot(final ComparisonModel model, final File snapshotFile) throws IOException
-    {
-        try (GZIPOutputStream gzos = new GZIPOutputStream(new BufferedOutputStream(new FileOutputStream(snapshotFile))))
-        {
-            compactMapper.writeValue(gzos, model);
-        }
-    }
-
-    private ComparisonModel readSnapshot(final File snapshotFile) throws IOException
-    {
-        try (GZIPInputStream gzis = new GZIPInputStream(new BufferedInputStream(new FileInputStream(snapshotFile))))
-        {
-            return compactMapper.readValue(gzis, new TypeReference<ComparisonModel>()
-            {
-            });
-        }
     }
 
     // =========================================================================
@@ -2097,14 +1375,6 @@ public class ModernComparisonReportGenerator
         catch (final NumberFormatException e)
         {
             return null;
-        }
-    }
-
-    private static void putIfNonNull(final Map<String, Object> map, final String key, final Object val)
-    {
-        if (val != null)
-        {
-            map.put(key, val);
         }
     }
 

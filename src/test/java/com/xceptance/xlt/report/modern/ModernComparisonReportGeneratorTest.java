@@ -25,7 +25,6 @@ import java.io.File;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +57,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.xlt.common.XltConstants;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration.UiMode;
-import com.xceptance.xlt.report.UpdateReportUiMain;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorConfiguration;
 import com.xceptance.xlt.report.diffreport.DiffReportGeneratorMain;
 import com.xceptance.xlt.report.scorecard.UpdateMain;
@@ -209,7 +207,7 @@ public class ModernComparisonReportGeneratorTest
         final ModernComparisonReportGenerator generator = new ModernComparisonReportGenerator();
         final File configDir = new File("config");
 
-        // Default overload leaves reportHref disabled in js/report-meta.js while preserving it in comparison-runs.json.gz
+        // Default overload leaves reportHref disabled in js/report-meta.js
         generator.generateFromTestReports("diff", "LinkShop", inputs, configDir, outOffDir);
         final Map<String, Object> metaOff = readJsBundle(new File(outOffDir, "js/report-meta.js"), "XLT_META");
         @SuppressWarnings("unchecked")
@@ -219,15 +217,6 @@ public class ModernComparisonReportGeneratorTest
         assertNull(runsOff.get(1).get("reportHref"));
         assertFalse(runsOff.get(0).containsKey("reportHref"));
 
-        // Toggling linkToReports=true via updateExistingReportDir on a directory initially generated with linkToReports=false
-        // restores relative reportHref links from comparison-runs.json.gz!
-        generator.updateExistingReportDir(configDir, outOffDir, true);
-        final Map<String, Object> metaToggledOn = readJsBundle(new File(outOffDir, "js/report-meta.js"), "XLT_META");
-        @SuppressWarnings("unchecked")
-        final List<Map<String, Object>> runsToggledOn = (List<Map<String, Object>>) metaToggledOn.get("runs");
-        assertEquals("../link-run-1/index.html", runsToggledOn.get(0).get("reportHref"));
-        assertEquals("../link-run-2/index.html", runsToggledOn.get(1).get("reportHref"));
-
         // Explicit opt-in emits relative reportHref links
         generator.generateFromTestReports("diff", "LinkShop", inputs, configDir, outOnDir, true);
         final Map<String, Object> metaOn = readJsBundle(new File(outOnDir, "js/report-meta.js"), "XLT_META");
@@ -235,25 +224,10 @@ public class ModernComparisonReportGeneratorTest
         final List<Map<String, Object>> runsOn = (List<Map<String, Object>>) metaOn.get("runs");
         assertEquals("../link-run-1/index.html", runsOn.get(0).get("reportHref"));
         assertEquals("../link-run-2/index.html", runsOn.get(1).get("reportHref"));
-
-        // Updating with linkToReports=true preserves links from snapshot
-        generator.updateExistingReportDir(configDir, outOnDir, true);
-        final Map<String, Object> metaUpdatedOn = readJsBundle(new File(outOnDir, "js/report-meta.js"), "XLT_META");
-        @SuppressWarnings("unchecked")
-        final List<Map<String, Object>> runsUpdatedOn = (List<Map<String, Object>>) metaUpdatedOn.get("runs");
-        assertEquals("../link-run-1/index.html", runsUpdatedOn.get(0).get("reportHref"));
-
-        // Updating with default (off) strips reportHref from js/report-meta.js
-        generator.updateExistingReportDir(configDir, outOnDir);
-        final Map<String, Object> metaUpdatedOff = readJsBundle(new File(outOnDir, "js/report-meta.js"), "XLT_META");
-        @SuppressWarnings("unchecked")
-        final List<Map<String, Object>> runsUpdatedOff = (List<Map<String, Object>>) metaUpdatedOff.get("runs");
-        assertNull(runsUpdatedOff.get(0).get("reportHref"));
-        assertNull(runsUpdatedOff.get(1).get("reportHref"));
     }
 
     @Test
-    public void testGenerateDiffFromTestReportsAndSnapshotUpdateRoundTrip() throws Exception
+    public void testGenerateDiffFromTestReports() throws Exception
     {
         final File run1Dir = tempFolder.newFolder("run-1");
         final File run2Dir = tempFolder.newFolder("run-2");
@@ -308,7 +282,7 @@ public class ModernComparisonReportGeneratorTest
         assertTrue(new File(outDir, "js/echarts-6.0.0.min.js").isFile());
         assertTrue(new File(outDir, "js/report-utils.js").isFile());
         assertTrue(new File(outDir, "js/table-copy-markdown.js").isFile());
-        assertTrue(new File(outDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
+        assertFalse(new File(outDir, "comparison-runs.json.gz").exists());
 
         final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
         assertEquals("diff", meta.get("reportKind"));
@@ -376,15 +350,6 @@ public class ModernComparisonReportGeneratorTest
         final Map<String, Object> evBundle = readJsBundle(new File(outDir, "js/events-data.js"), "XLT_EVENTS");
         assertEquals(Boolean.TRUE, evBundle.get("available"));
         assertFalse(((List<?>) evBundle.get("items")).isEmpty());
-
-        // Round-trip via comparison-runs.json.gz through UpdateReportUi
-        assertTrue(new File(outDir, "js/report-meta.js").delete());
-        assertTrue(new File(outDir, "index.html").delete());
-        generator.updateExistingReportDir(new File("config"), outDir);
-        assertTrue(new File(outDir, "index.html").isFile());
-        final Map<String, Object> rebuiltMeta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
-        assertEquals("ShopProject", rebuiltMeta.get("projectName"));
-        assertEquals(meta.get("counts"), rebuiltMeta.get("counts"));
     }
 
     @Test
@@ -468,237 +433,6 @@ public class ModernComparisonReportGeneratorTest
     }
 
     @Test
-    public void testGenerateFromDiffReportXmlAndUpdateReportUi() throws Exception
-    {
-        final File outDir = tempFolder.newFolder("legacy-diff-dir");
-        final String diffXml = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <diffreport>
-              <testReport1>
-                <name>BaselineRun</name>
-                <projectName>LegacyShop</projectName>
-                <comments><string>Baseline baseline test</string></comments>
-                <general>
-                  <startTime>2026-08-31 10:00:00 UTC</startTime>
-                  <endTime>2026-08-31 11:00:00 UTC</endTime>
-                  <duration>3600</duration>
-                  <hits>10000</hits>
-                  <bytesSent>500000</bytesSent>
-                  <bytesReceived>5000000</bytesReceived>
-                </general>
-                <loadProfile>
-                  <testCase>
-                    <userName>TBrowse</userName>
-                    <testCaseClassName>com.example.TBrowse</testCaseClassName>
-                    <numberOfUsers>10</numberOfUsers>
-                    <arrivalRate>0</arrivalRate>
-                    <rampUpPeriod>60</rampUpPeriod>
-                    <measurementPeriod>3600</measurementPeriod>
-                    <actionThinkTime>1000</actionThinkTime>
-                    <actionThinkTimeDeviation>100</actionThinkTimeDeviation>
-                  </testCase>
-                </loadProfile>
-                <properties>
-                  <property name="xlt.test.threads" value="10"/>
-                </properties>
-              </testReport1>
-              <testReport2>
-                <name>TargetRun</name>
-                <projectName>LegacyShop</projectName>
-                <comments><string>200% load run</string></comments>
-                <general>
-                  <startTime>2026-09-01 10:00:00 UTC</startTime>
-                  <endTime>2026-09-01 11:00:00 UTC</endTime>
-                  <duration>3600</duration>
-                  <hits>20000</hits>
-                  <bytesSent>1000000</bytesSent>
-                  <bytesReceived>10000000</bytesReceived>
-                </general>
-                <loadProfile>
-                  <testCase>
-                    <userName>TBrowse</userName>
-                    <testCaseClassName>com.example.TBrowse</testCaseClassName>
-                    <numberOfUsers>20</numberOfUsers>
-                    <arrivalRate>0</arrivalRate>
-                    <rampUpPeriod>60</rampUpPeriod>
-                    <measurementPeriod>3600</measurementPeriod>
-                    <actionThinkTime>1000</actionThinkTime>
-                    <actionThinkTimeDeviation>100</actionThinkTimeDeviation>
-                  </testCase>
-                </loadProfile>
-                <properties>
-                  <property name="xlt.test.threads" value="20"/>
-                </properties>
-              </testReport2>
-              <summary>
-                <transactions>
-                  <name>Totals</name>
-                  <count><oldValue>1000</oldValue><newValue>2000</newValue></count>
-                  <countPerSecond><oldValue>0.28</oldValue><newValue>0.56</newValue></countPerSecond>
-                  <countPerHour><oldValue>1000</oldValue><newValue>2000</newValue></countPerHour>
-                  <errors><oldValue>0</oldValue><newValue>4</newValue></errors>
-                  <mean><oldValue>200.0</oldValue><newValue>280.0</newValue></mean>
-                  <min><oldValue>50.0</oldValue><newValue>60.0</newValue></min>
-                  <max><oldValue>900.0</oldValue><newValue>1400.0</newValue></max>
-                  <median><oldValue>190.0</oldValue><newValue>260.0</newValue></median>
-                  <percentiles>
-                    <p50><oldValue>190.0</oldValue><newValue>260.0</newValue></p50>
-                    <p95><oldValue>420.0</oldValue><newValue>680.0</newValue></p95>
-                  </percentiles>
-                </transactions>
-              </summary>
-              <transactions>
-                <transaction>
-                  <name>TBrowse</name>
-                  <labels>catalog</labels>
-                  <count><oldValue>1000</oldValue><newValue>2000</newValue></count>
-                  <countPerSecond><oldValue>0.28</oldValue><newValue>0.56</newValue></countPerSecond>
-                  <countPerHour><oldValue>1000</oldValue><newValue>2000</newValue></countPerHour>
-                  <errors><oldValue>0</oldValue><newValue>4</newValue></errors>
-                  <mean><oldValue>200.0</oldValue><newValue>280.0</newValue></mean>
-                  <min><oldValue>50.0</oldValue><newValue>60.0</newValue></min>
-                  <max><oldValue>900.0</oldValue><newValue>1400.0</newValue></max>
-                  <median><oldValue>190.0</oldValue><newValue>260.0</newValue></median>
-                  <percentiles>
-                    <p50><oldValue>190.0</oldValue><newValue>260.0</newValue></p50>
-                    <p95><oldValue>420.0</oldValue><newValue>680.0</newValue></p95>
-                  </percentiles>
-                </transaction>
-              </transactions>
-            </diffreport>
-            """;
-        Files.writeString(new File(outDir, XltConstants.DIFF_REPORT_XML_FILENAME).toPath(), diffXml, StandardCharsets.UTF_8);
-
-        new ModernComparisonReportGenerator().updateExistingReportDir(new File("config"), outDir);
-
-        final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
-        assertEquals("diff", meta.get("reportKind"));
-        assertEquals("LegacyShop", meta.get("projectName"));
-        @SuppressWarnings("unchecked")
-        final Map<String, Object> caps = (Map<String, Object>) meta.get("capabilities");
-        assertEquals(Boolean.FALSE, caps.get("hasErrors"));
-        assertEquals(Boolean.FALSE, caps.get("hasEvents"));
-        assertEquals(Boolean.FALSE, caps.get("hasNetwork"));
-        assertEquals(Boolean.TRUE, caps.get("hasConfiguration"));
-        assertEquals(Boolean.TRUE, caps.get("hasCounts"));
-        assertEquals(Boolean.TRUE, caps.get("hasPercentiles"));
-
-        final Map<String, Object> cfg = readJsBundle(new File(outDir, "js/config-data.js"), "XLT_CONFIG");
-        assertEquals(Boolean.TRUE, cfg.get("available"));
-        assertFalse(((List<?>) cfg.get("loadProfiles")).isEmpty());
-        assertFalse(((List<?>) cfg.get("properties")).isEmpty());
-    }
-
-    @Test
-    public void testGenerateFromTrendReportXmlWithNullValuesAndCliMain() throws Exception
-    {
-        final File outDir = tempFolder.newFolder("legacy-trend-dir");
-        final String trendXml = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <trendreport>
-              <summary>
-                <transactions>
-                  <name>All Transactions</name>
-                  <trendValues>
-                    <trendValue>
-                      <reportName>RunA</reportName>
-                      <reportDate>2026-09-01 10:00:00 UTC</reportDate>
-                      <reportComments>First</reportComments>
-                      <throughput>2.0</throughput>
-                      <errors>0</errors>
-                      <min>10</min>
-                      <max>100</max>
-                      <mean>50.0</mean>
-                      <median>45.0</median>
-                    </trendValue>
-                    <trendValue>
-                      <reportName>RunB</reportName>
-                      <reportDate>2026-09-02 10:00:00 UTC</reportDate>
-                      <reportComments>null</reportComments>
-                      <throughput>2.5</throughput>
-                      <errors>1</errors>
-                      <min>12</min>
-                      <max>150</max>
-                      <mean>60.0</mean>
-                      <median>55.0</median>
-                    </trendValue>
-                    <trendValue>
-                      <reportName>RunC</reportName>
-                      <reportDate>2026-09-03 10:00:00 UTC</reportDate>
-                      <reportComments>Third</reportComments>
-                      <throughput>3.0</throughput>
-                      <errors>2</errors>
-                      <min>15</min>
-                      <max>200</max>
-                      <mean>75.0</mean>
-                      <median>70.0</median>
-                    </trendValue>
-                  </trendValues>
-                </transactions>
-              </summary>
-              <transactions>
-                <transaction>
-                  <name>TOptional</name>
-                  <trendValues>
-                    <trendValue>
-                      <reportName>RunA</reportName>
-                      <throughput>1.5</throughput>
-                      <errors>0</errors>
-                      <min>20</min>
-                      <max>80</max>
-                      <mean>40.0</mean>
-                      <median>38.0</median>
-                    </trendValue>
-                    <trendValue>
-                      <reportName>RunB</reportName>
-                      <throughput>null</throughput>
-                      <errors>null</errors>
-                      <min>null</min>
-                      <max>null</max>
-                      <mean>null</mean>
-                      <median>null</median>
-                    </trendValue>
-                    <trendValue>
-                      <reportName>RunC</reportName>
-                      <throughput>2.0</throughput>
-                      <errors>1</errors>
-                      <min>22</min>
-                      <max>95</max>
-                      <mean>52.0</mean>
-                      <median>48.0</median>
-                    </trendValue>
-                  </trendValues>
-                </transaction>
-              </transactions>
-            </trendreport>
-            """;
-        Files.writeString(new File(outDir, XltConstants.TREND_REPORT_XML_FILENAME).toPath(), trendXml, StandardCharsets.UTF_8);
-
-        new ModernComparisonReportGenerator().updateExistingReportDir(new File("config"), outDir);
-
-        final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
-        assertEquals("trend", meta.get("reportKind"));
-        assertEquals(3, ((List<?>) meta.get("runs")).size());
-        @SuppressWarnings("unchecked")
-        final Map<String, Object> caps = (Map<String, Object>) meta.get("capabilities");
-        assertEquals(Boolean.FALSE, caps.get("hasCounts"));
-        assertEquals(Boolean.FALSE, caps.get("hasPercentiles"));
-        assertEquals(Boolean.FALSE, caps.get("hasConfiguration"));
-
-        final Map<String, Object> txBundle = readJsBundle(new File(outDir, "js/transactions-data.js"), "XLT_TRANSACTIONS");
-        @SuppressWarnings("unchecked")
-        final List<Map<String, Object>> txItems = (List<Map<String, Object>>) txBundle.get("items");
-        final Map<String, Object> opt = findByName(txItems, "TOptional");
-        assertNotNull(opt);
-        @SuppressWarnings("unchecked")
-        final List<Map<String, Object>> runs = (List<Map<String, Object>>) opt.get("runs");
-        assertEquals(3, runs.size());
-        assertEquals(1.5 * 3600.0, ((Number) runs.get(0).get("cph")).doubleValue(), 0.001);
-        assertNull(runs.get(1));
-        assertEquals(52.0, ((Number) runs.get(2).get("mean")).doubleValue(), 0.001);
-    }
-
-    @Test
     @SuppressWarnings("unchecked")
     public void testCustomValuesOmitFabricatedMedianSpecialCharReportHrefEncodingAndLegacyMillisTimestamps() throws Exception
     {
@@ -771,8 +505,8 @@ public class ModernComparisonReportGeneratorTest
                      ((Number) initialRuns.get(1).get("startTimeMs")).longValue());
         assertFalse(initialRuns.get(0).containsKey("reportHref"));
 
-        // 3. Enable linkToReports on snapshot update and verify #, ?, % encoding
-        generator.updateExistingReportDir(configDir, outDir, true);
+        // 3. Enable linkToReports and verify #, ?, % encoding
+        generator.generateFromTestReports("diff", "CvShop", inputs, configDir, outDir, true);
         final Map<String, Object> metaLinked = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
         final List<Map<String, Object>> linkedRuns = (List<Map<String, Object>>) metaLinked.get("runs");
         assertEquals("../run%231%2550/index.html", linkedRuns.get(0).get("reportHref"));
@@ -780,7 +514,7 @@ public class ModernComparisonReportGeneratorTest
         assertEquals("../dir%23a%3Fb%25c/index.html",
                      ModernComparisonReportGenerator.encodeRelativeReportHref("../dir#a?b%c/index.html"));
 
-        // 4. Switching modern -> classic cleans stale modern snapshot, all modern JS bundles, fonts/, CSS, and modern-only HTML shells
+        // 4. Switching modern -> classic cleans stale modern JS bundles, fonts/, CSS, and modern-only HTML shells
         assertTrue("Expected modern fonts directory to exist before cleanup", new File(outDir, "fonts").isDirectory());
         assertTrue(new File(outDir, "js/echarts-6.0.0.min.js").isFile());
         assertTrue(new File(outDir, "js/comparison-nav.js").isFile());
@@ -790,7 +524,7 @@ public class ModernComparisonReportGeneratorTest
 
         ModernComparisonReportGenerator.cleanStaleModernArtifacts(
             outDir, List.of("index.html", "transactions.html", "actions.html", "requests.html", "custom-timers.html"));
-        assertFalse(new File(outDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
+        assertFalse(new File(outDir, "comparison-runs.json.gz").exists());
         assertFalse(new File(outDir, "js/report-meta.js").exists());
         assertFalse(new File(outDir, "js/transactions-data.js").exists());
         assertFalse(new File(outDir, "js/echarts-6.0.0.min.js").exists());
@@ -959,12 +693,12 @@ public class ModernComparisonReportGeneratorTest
         // 1 name + 4 counts + 4 stats (mean, min, max, dev) + 4 aligned percentiles (p50, p95, p99, empty p99.9) = 13 cells
         assertEquals("Added 3-percentile customValue row must emit 13 <td> cells matching 4-percentile header", 13, cvTdCount);
 
-        // 2) Commons CLI -D parsing across Diff, Trend, UpdateReportUi, and UpdateMain without mutating System properties
+        // 2) Commons CLI -D parsing across Diff, Trend, and UpdateMain without mutating System properties
         final String testPropKey = "com.xceptance.xlt.test.cli.prop.isolation";
         assertNull(System.getProperty(testPropKey));
 
         for (final Class<?> mainCls : List.of(DiffReportGeneratorMain.class, TrendReportGeneratorMain.class,
-                                              UpdateReportUiMain.class, UpdateMain.class))
+                                              UpdateMain.class))
         {
             final Method optMethod = mainCls.getDeclaredMethod("createCommandLineOptions");
             optMethod.setAccessible(true);
@@ -988,20 +722,6 @@ public class ModernComparisonReportGeneratorTest
             assertEquals(mainCls.getSimpleName() + " must parse -D key=value", "isolatedVal", props.getProperty(testPropKey));
         }
 
-        // 3) UpdateReportUiMain.resolveLinkToReports honors -D...linkToReports for snapshot-only directories
-        final File snapOnlyDir = tempFolder.newFolder("snapshot-only-ui");
-        final Constructor<UpdateReportUiMain> uiCtor = UpdateReportUiMain.class.getDeclaredConstructor();
-        uiCtor.setAccessible(true);
-        final UpdateReportUiMain uiMain = uiCtor.newInstance();
-        final Field cliPropsField = UpdateReportUiMain.class.getDeclaredField("commandLineProperties");
-        cliPropsField.setAccessible(true);
-        final Properties linkProps = new Properties();
-        linkProps.setProperty(DiffReportGeneratorConfiguration.PROP_LINK_TO_REPORTS, "true");
-        cliPropsField.set(uiMain, linkProps);
-
-        final Method resolveLink = UpdateReportUiMain.class.getDeclaredMethod("resolveLinkToReports", File.class, File.class);
-        resolveLink.setAccessible(true);
-        assertEquals(Boolean.TRUE, resolveLink.invoke(uiMain, new File("config"), snapOnlyDir));
         assertNull("CLI -D properties must not leak into System properties", System.getProperty(testPropKey));
     }
 

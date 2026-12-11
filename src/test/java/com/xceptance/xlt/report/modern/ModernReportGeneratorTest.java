@@ -942,17 +942,27 @@ public class ModernReportGeneratorTest
         assertEquals(Boolean.TRUE, metaRgCfg.get("dynamicChartsEnabled"));
         assertEquals(cfgBundle.get("reportGeneratorConfig"), metaRgCfg);
 
-        // 2. charts/<type>/<name>.js wrapper generation & escaping
-        final File txJsWrapper = new File(chartsTxDir, "TOrder.js");
-        final File reqJsWrapper = new File(chartsReqDir, "SubmitOrder.js");
-        assertTrue("Expected charts/transactions/TOrder.js wrapper", txJsWrapper.isFile());
-        assertTrue("Expected charts/requests/SubmitOrder.js wrapper", reqJsWrapper.isFile());
-        assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/transactions/TOrder.json\","
-                         + txSeriesJson + ");\n",
-                     Files.readString(txJsWrapper.toPath(), StandardCharsets.UTF_8));
-        assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/requests/SubmitOrder.json\","
-                         + reqSeriesJson + ");\n",
-                     Files.readString(reqJsWrapper.toPath(), StandardCharsets.UTF_8));
+        // 2. Sharded charts/series/<section>-<n>.js generation, compact delta encoding, and loose .json cleanup
+        final File txShard = new File(reportDir, "charts/series/transactions-0.js");
+        final File reqShard = new File(reportDir, "charts/series/requests-0.js");
+        assertTrue("Expected charts/series/transactions-0.js shard", txShard.isFile());
+        assertTrue("Expected charts/series/requests-0.js shard", reqShard.isFile());
+        assertFalse("Loose charts/transactions/TOrder.json must be removed after sharding",
+                    new File(chartsTxDir, "TOrder.json").exists());
+        assertFalse("Loose charts/requests/SubmitOrder.json must be removed after sharding",
+                    new File(chartsReqDir, "SubmitOrder.json").exists());
+        assertFalse("Per-chart charts/transactions/TOrder.js must not be created",
+                    new File(chartsTxDir, "TOrder.js").exists());
+        assertFalse("Per-chart charts/requests/SubmitOrder.js must not be created",
+                    new File(chartsReqDir, "SubmitOrder.js").exists());
+        assertEquals("window.__xltRegisterChartSeriesBatch&&window.__xltRegisterChartSeriesBatch("
+                         + "{\"charts/transactions/TOrder.json\":{\"t0\":1788177600000,\"s\":1000,"
+                         + "\"d\":[[0,120.5,80,210,1.5],[60,135.0,90,240,2.0]]}});\n",
+                     Files.readString(txShard.toPath(), StandardCharsets.UTF_8));
+        assertEquals("window.__xltRegisterChartSeriesBatch&&window.__xltRegisterChartSeriesBatch("
+                         + "{\"charts/requests/SubmitOrder.json\":{\"t0\":1788177600000,\"s\":1000,"
+                         + "\"d\":[[0,45.0,20,95,4.0]]}});\n",
+                     Files.readString(reqShard.toPath(), StandardCharsets.UTF_8));
 
         final String escapedWrapper = ModernReportGenerator.buildChartSeriesJsWrapper("requests", "a\"b\\c", "[[1,2,1,3,1]]");
         assertEquals("window.__xltRegisterChartSeries&&window.__xltRegisterChartSeries(\"charts/requests/a\\\"b\\\\c.json\",[[1,2,1,3,1]]);\n",
@@ -1224,6 +1234,91 @@ public class ModernReportGeneratorTest
         assertEquals("Release & SLA \u2264 200 ms (err < 1% and rps > 50)",
                      ModernReportGenerator.extractCommentHeadline(List.of(
                          "<div class=\"name\">Release &amp; SLA &le; 200 ms (err < 1% and rps > 50)</div>")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testChartSeriesShardingMultiShardAndIdempotentRegeneration() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("sharded-series-report");
+        final File chartsReqDir = new File(reportDir, "charts/requests");
+        assertTrue(chartsReqDir.mkdirs());
+
+        // Three request series (including sub-second timestamps in ReqB and empty array in ReqC)
+        final String reqA = "[[1788177600000,100,80,120,2],[1788177605000,200,150,250,3],[1788177610000,300,250,350,4]]";
+        final String reqB = "[[1788177600000,50,40,60,1],[1788177600250,75,60,90,2]]";
+        final String reqC = "[]";
+        Files.writeString(new File(chartsReqDir, "ReqA.json").toPath(), reqA, StandardCharsets.UTF_8);
+        Files.writeString(new File(chartsReqDir, "ReqA.js").toPath(), "/* legacy wrapper */", StandardCharsets.UTF_8);
+        Files.writeString(new File(chartsReqDir, "ReqB.json").toPath(), reqB, StandardCharsets.UTF_8);
+        Files.writeString(new File(chartsReqDir, "ReqC.json").toPath(), reqC, StandardCharsets.UTF_8);
+
+        // Pre-seed a stale higher-numbered shard to verify cleanup
+        final File seriesDir = new File(reportDir, "charts/series");
+        assertTrue(seriesDir.mkdirs());
+        final File staleShard = new File(seriesDir, "requests-99.js");
+        Files.writeString(staleShard.toPath(), "// stale", StandardCharsets.UTF_8);
+
+        final String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration><projectName>ShardTest</projectName></configuration>
+              <general>
+                <startTime>2026-08-31 12:00:00 UTC</startTime>
+                <endTime>2026-08-31 12:01:00 UTC</endTime>
+                <duration>60</duration>
+              </general>
+              <summary/>
+              <transactions/>
+              <actions/>
+              <requests>
+                <request><name>ReqA</name><count>10</count><mean>200</mean></request>
+                <request><name>ReqB</name><count>5</count><mean>62</mean></request>
+                <request><name>ReqC</name><count>0</count><mean>0</mean></request>
+              </requests>
+            </testreport>
+            """;
+        Files.writeString(new File(reportDir, "testreport.xml").toPath(), xml, StandardCharsets.UTF_8);
+
+        // Small shard cap forces splitting across multiple shards
+        final ModernReportGenerator generator = new ModernReportGenerator(240);
+        generator.generateReportBundles(reportDir);
+
+        assertFalse("Stale shard requests-99.js must be deleted", staleShard.exists());
+        assertFalse("Loose ReqA.json must be deleted", new File(chartsReqDir, "ReqA.json").exists());
+        assertFalse("Legacy ReqA.js wrapper must be deleted", new File(chartsReqDir, "ReqA.js").exists());
+        assertFalse("Loose ReqB.json must be deleted", new File(chartsReqDir, "ReqB.json").exists());
+        assertFalse("Loose ReqC.json must be deleted", new File(chartsReqDir, "ReqC.json").exists());
+
+        final File shard0 = new File(seriesDir, "requests-0.js");
+        final File shard1 = new File(seriesDir, "requests-1.js");
+        assertTrue("Expected requests-0.js", shard0.isFile());
+        assertTrue("Expected requests-1.js", shard1.isFile());
+
+        // Verify ReqB uses millisecond scale (s:1) due to 250ms delta
+        final String allShardsText = Files.readString(shard0.toPath(), StandardCharsets.UTF_8)
+                                     + Files.readString(shard1.toPath(), StandardCharsets.UTF_8)
+                                     + (new File(seriesDir, "requests-2.js").isFile()
+                                        ? Files.readString(new File(seriesDir, "requests-2.js").toPath(), StandardCharsets.UTF_8)
+                                        : "");
+        assertTrue("Expected sub-second ReqB to use s:1", allShardsText.contains("\"s\":1,\"d\":[[0,50,40,60,1],[250,75,60,90,2]]"));
+        assertTrue("Expected empty ReqC to be encoded as []", allShardsText.contains("\"charts/requests/ReqC.json\":[]"));
+
+        final Map<String, Object> reqBundle1 = readJsBundle(new File(reportDir, "js/requests-data.js"), "XLT_REQUESTS");
+        final List<Map<String, Object>> items1 = (List<Map<String, Object>>) reqBundle1.get("items");
+        assertEquals(3, items1.size());
+        assertEquals("charts/series/requests-0.js", items1.get(0).get("seriesShard"));
+        assertEquals("charts/series/requests-1.js", items1.get(1).get("seriesShard"));
+        assertEquals(List.of(100.0, 200.0, 300.0), items1.get(0).get("spark"));
+        assertEquals(List.of(50.0, 75.0), items1.get(1).get("spark"));
+        assertEquals(List.of(), items1.get(2).get("spark"));
+
+        // Re-running generateReportBundles with ONLY shards present must be 100% idempotent
+        generator.generateReportBundles(reportDir);
+
+        final Map<String, Object> reqBundle2 = readJsBundle(new File(reportDir, "js/requests-data.js"), "XLT_REQUESTS");
+        assertEquals("Re-generating from existing shards must preserve seriesShard and sparklines identically",
+                     reqBundle1, reqBundle2);
     }
 
     private static String escapeXmlText(final String raw)

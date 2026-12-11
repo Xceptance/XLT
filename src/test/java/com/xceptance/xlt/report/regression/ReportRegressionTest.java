@@ -264,10 +264,12 @@ public class ReportRegressionTest
         assertTrue("Custom timer chart for InventoryReservation must exist", new File(modernRun3ReportDir, "charts/custom/InventoryReservation.webp").isFile());
         assertTrue("Error overview chart must exist", new File(modernRun3ReportDir, "charts/Errors.webp").isFile());
         assertTrue("Events chart must exist", new File(modernRun3ReportDir, "charts/Events.webp").isFile());
-        assertTrue("Request JSON for SubmitOrderApi must exist",
-                   new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.json").isFile());
-        assertTrue("Request JS wrapper for offline file:/// ECharts must exist",
-                   new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.js").isFile());
+        assertTrue("Sharded request series JS bundle must exist",
+                   new File(modernRun3ReportDir, "charts/series/requests-0.js").isFile());
+        assertFalse("Per-chart JSON must not remain in modern mode after sharding",
+                    new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.json").exists());
+        assertFalse("Per-chart JS wrapper must not remain in modern mode after sharding",
+                    new File(modernRun3ReportDir, "charts/requests/SubmitOrderApi.js").exists());
         assertTrue("External data config must be copied into report config dir",
                    new File(modernRun3ReportDir, "config/externaldataconfig.xml").isFile());
         final File externalChartsDir = new File(modernRun3ReportDir, "charts/external");
@@ -379,6 +381,7 @@ public class ReportRegressionTest
         assertNotNull("SubmitOrderApi must be present (index '.1' removed)", submitOrder);
         assertEquals(List.of("checkout"), submitOrder.get("labels"));
         assertEquals(16_800, ((Number) submitOrder.get("max")).intValue());
+        assertEquals("charts/series/requests-0.js", submitOrder.get("seriesShard"));
 
         final Map<String, Object> searchApi = findItemByName(reqItems, "SearchCatalogApi");
         assertNotNull("SearchCatalogApi must be present", searchApi);
@@ -445,7 +448,7 @@ public class ReportRegressionTest
     public void testModernSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
         final File reportDir = prepareReportDir("modern-no-scorecard-no-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, false, null, true);
+        runSingleReport(noScorecardResultsDir, reportDir, false, null);
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
@@ -461,7 +464,7 @@ public class ReportRegressionTest
                     new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull("meta.scorecard object must be present with present=false", scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
@@ -473,14 +476,14 @@ public class ReportRegressionTest
     public void testModernSingleRun_WithoutScorecardWithPdf() throws Exception
     {
         final File reportDir = prepareReportDir("modern-no-scorecard-with-pdf");
-        runSingleReport(noScorecardResultsDir, reportDir, true, null, true);
+        runSingleReport(noScorecardResultsDir, reportDir, true, null);
 
         assertFalse("scorecard.xml must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(reportDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertValidPdf(new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME));
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         final Map<String, Object> scorecardSummary = (Map<String, Object>) meta.get("scorecard");
         assertNotNull(scorecardSummary);
         assertEquals(Boolean.FALSE, scorecardSummary.get("present"));
@@ -496,10 +499,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(false).withComment(false));
 
         final File reportDir = prepareReportDir("modern-no-rating-no-comment");
-        runSingleReport(resultsDir, reportDir, false, null, true);
+        runSingleReport(resultsDir, reportDir, false, null);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -516,10 +519,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(false).withComment(true));
 
         final File reportDir = prepareReportDir("modern-comment-only");
-        runSingleReport(resultsDir, reportDir, false, null, true);
+        runSingleReport(resultsDir, reportDir, false, null);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         assertFalse("meta.comments must be populated", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -536,10 +539,10 @@ public class ReportRegressionTest
                                                      DatasetOptions.full().withRating(true).withComment(false));
 
         final File reportDir = prepareReportDir("modern-rating-only");
-        runSingleReport(resultsDir, reportDir, false, null, true);
+        runSingleReport(resultsDir, reportDir, false, null);
 
         final Map<String, Object> meta = parseJsGlobal(new File(reportDir, "js/report-meta.js"), "XLT_META");
-        assertEquals(Boolean.FALSE, meta.get("chartsGenerated"));
+        assertEquals(Boolean.TRUE, meta.get("chartsGenerated"));
         assertTrue("meta.comments must be empty", ((List<?>) meta.get("comments")).isEmpty());
 
         final Map<String, Object> overview = parseJsGlobal(new File(reportDir, "js/overview-data.js"), "XLT_OVERVIEW");
@@ -569,6 +572,8 @@ public class ReportRegressionTest
             assertTrue("Classic CSS must exist", new File(classicDir, "css/default.css").isFile());
             assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
             assertTrue("Classic SubmitOrderApi chart must exist", new File(classicDir, "charts/requests/SubmitOrderApi.webp").isFile());
+            assertTrue("Classic SubmitOrderApi JSON must exist", new File(classicDir, "charts/requests/SubmitOrderApi.json").isFile());
+            assertFalse("Classic SubmitOrderApi JS wrapper must NOT exist", new File(classicDir, "charts/requests/SubmitOrderApi.js").exists());
             assertFalse("Modern js/report-meta.js must NOT exist in classic mode", new File(classicDir, "js/report-meta.js").exists());
         }
 
@@ -590,12 +595,13 @@ public class ReportRegressionTest
     public void testClassicSingleRun_WithoutScorecardAndWithoutPdf() throws Exception
     {
         final File classicDir = prepareReportDir("classic-no-scorecard-no-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, false, classicUiProps(), true);
+        runSingleReport(noScorecardResultsDir, classicDir, false, classicUiProps());
 
         for (final String page : SINGLE_RUN_HTML_PAGES_NO_SCORECARD)
         {
             assertTrue("Missing classic page without scorecard: " + page, new File(classicDir, page).isFile());
         }
+        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("load-report.pdf must NOT exist", new File(classicDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).exists());
@@ -606,8 +612,9 @@ public class ReportRegressionTest
     public void testClassicSingleRun_WithoutScorecardWithPdf() throws Exception
     {
         final File classicDir = prepareReportDir("classic-no-scorecard-with-pdf");
-        runSingleReport(noScorecardResultsDir, classicDir, true, classicUiProps(), true);
+        runSingleReport(noScorecardResultsDir, classicDir, true, classicUiProps());
 
+        assertTrue("Classic TOrder chart must exist", new File(classicDir, "charts/transactions/TOrder.webp").isFile());
         assertFalse("scorecard.xml must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_XML_FILENAME).exists());
         assertFalse("scorecard.html must NOT exist", new File(classicDir, XltConstants.SCORECARD_REPORT_HTML_FILENAME).exists());
         assertFalse("Modern js/report-meta.js must NOT exist", new File(classicDir, "js/report-meta.js").exists());
@@ -631,8 +638,8 @@ public class ReportRegressionTest
                    modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("diffreport.xml must exist", new File(diffOutDir, XltConstants.DIFF_REPORT_XML_FILENAME).isFile());
-        assertTrue(XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must exist",
-                   new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
+        assertFalse("comparison-runs.json.gz must NOT exist",
+                    new File(diffOutDir, "comparison-runs.json.gz").exists());
         for (final String page : MODERN_COMPARISON_HTML_PAGES)
         {
             assertTrue("Missing modern diff HTML page: " + page, new File(diffOutDir, page).isFile());
@@ -686,8 +693,6 @@ public class ReportRegressionTest
         assertTrue("Classic diff CSS must exist", new File(diffOutDir, "css/default.css").isFile());
         assertFalse("Modern js/report-meta.js must NOT exist in classic diff mode",
                     new File(diffOutDir, "js/report-meta.js").exists());
-        assertFalse("Modern " + XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must NOT exist in classic diff mode",
-                    new File(diffOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
 
         final String txHtml = Files.readString(new File(diffOutDir, "transactions.html").toPath(), StandardCharsets.UTF_8);
         assertTrue("Classic diff transactions.html must contain TOrder", txHtml.contains("TOrder"));
@@ -711,8 +716,8 @@ public class ReportRegressionTest
                    modernRun3ReportDir.getAbsolutePath());
 
         assertTrue("trendreport.xml must exist", new File(trendOutDir, XltConstants.TREND_REPORT_XML_FILENAME).isFile());
-        assertTrue(XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must exist",
-                   new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).isFile());
+        assertFalse("comparison-runs.json.gz must NOT exist",
+                    new File(trendOutDir, "comparison-runs.json.gz").exists());
         for (final String page : MODERN_COMPARISON_HTML_PAGES)
         {
             assertTrue("Missing modern trend HTML page: " + page, new File(trendOutDir, page).isFile());
@@ -768,8 +773,6 @@ public class ReportRegressionTest
                    new File(trendOutDir, "charts/transactions/TOrder_RunTime.webp").isFile());
         assertFalse("Modern js/report-meta.js must NOT exist in classic trend mode",
                     new File(trendOutDir, "js/report-meta.js").exists());
-        assertFalse("Modern " + XltConstants.COMPARISON_SNAPSHOT_FILENAME + " must NOT exist in classic trend mode",
-                    new File(trendOutDir, XltConstants.COMPARISON_SNAPSHOT_FILENAME).exists());
 
         final String txHtml = Files.readString(new File(trendOutDir, "transactions.html").toPath(), StandardCharsets.UTF_8);
         assertTrue("Classic trend transactions.html must contain TOrder", txHtml.contains("TOrder"));
@@ -798,15 +801,8 @@ public class ReportRegressionTest
     private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean pdfReport, final Properties cliProps)
         throws Exception
     {
-        runSingleReport(resultsDir, outputDir, pdfReport, cliProps, false);
-    }
-
-    private static void runSingleReport(final Path resultsDir, final File outputDir, final boolean pdfReport, final Properties cliProps,
-                                        final boolean noCharts)
-        throws Exception
-    {
         final FileObject inputDirObj = VFS.getManager().resolveFile(resultsDir.toAbsolutePath().toString());
-        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, noCharts, false, pdfReport,
+        final ReportGenerator generator = new ReportGenerator(inputDirObj, outputDir, false, false, pdfReport,
                                                               null, cliProps, null, null, null, null);
         generator.generateReport(false);
     }

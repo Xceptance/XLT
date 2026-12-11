@@ -1333,8 +1333,10 @@
         if (streamEchartObserver) streamEchartObserver.unobserve(pendingBox);
         var pendingUrl = pendingBox._xltUrl;
         var pendingName = pendingBox._xltName;
+        var pendingShardUrl = pendingBox._xltShardUrl;
         pendingBox._xltUrl = null;
-        window.XltDynamicChart.render(pendingBox, pendingUrl, pendingName);
+        pendingBox._xltShardUrl = null;
+        window.XltDynamicChart.render(pendingBox, pendingUrl, pendingName, pendingShardUrl ? { shardUrl: pendingShardUrl } : undefined);
       }
 
       var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1724,7 +1726,7 @@
           wbStage.innerHTML = '<div class="wb-echart-box" id="wb-echart-canvas"></div>';
           var canvas = document.getElementById("wb-echart-canvas");
           if (window.XltDynamicChart) {
-            window.XltDynamicChart.render(canvas, buildChartUrl(item, activeTabObj), item.name);
+            window.XltDynamicChart.render(canvas, buildChartUrl(item, activeTabObj), item.name, item.seriesShard ? { shardUrl: item.seriesShard } : undefined);
           }
         } else {
           var src = buildChartUrl(item, activeTabObj);
@@ -1892,7 +1894,8 @@
             var box = en.target;
             if (streamEchartObserver) streamEchartObserver.unobserve(box);
             if (window.XltDynamicChart && box._xltUrl) {
-              window.XltDynamicChart.render(box, box._xltUrl, box._xltName);
+              var boxShardUrl = box._xltShardUrl;
+              window.XltDynamicChart.render(box, box._xltUrl, box._xltName, boxShardUrl ? { shardUrl: boxShardUrl } : undefined);
             }
           });
         }, { rootMargin: "400px" });
@@ -1915,10 +1918,11 @@
           var box = bodyEl.querySelector(".wb-echart-box");
           if (box && window.XltDynamicChart) {
             if (immediateEchart || !streamEchartObserver) {
-              window.XltDynamicChart.render(box, url, it.name);
+              window.XltDynamicChart.render(box, url, it.name, it.seriesShard ? { shardUrl: it.seriesShard } : undefined);
             } else {
               box._xltUrl = url;
               box._xltName = it.name;
+              box._xltShardUrl = it.seriesShard || null;
               streamEchartObserver.observe(box);
             }
           }

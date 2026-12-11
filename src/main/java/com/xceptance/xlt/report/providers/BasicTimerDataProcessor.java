@@ -540,22 +540,18 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
         }
         sb.append(']');
 
-        // save the JSON string (and JS callback wrapper for offline file:/// dynamic charts) to the charts directory
+        // save the JSON string to the charts directory (modern mode later packs and replaces these with sharded JS bundles)
         final String safeBaseName = FileUtils.convertIllegalCharsInFileName(timerName);
         final File chartDir = getChartDir();
         final File jsonFile = new File(chartDir, safeBaseName + ".json");
-        final File jsFile = new File(chartDir, safeBaseName + ".js");
 
         try
         {
             Files.writeString(jsonFile.toPath(), sb, StandardCharsets.UTF_8);
-            final String jsWrapper = com.xceptance.xlt.report.modern.ModernReportGenerator.buildChartSeriesJsWrapper(
-                chartDir.getName(), safeBaseName, sb);
-            Files.writeString(jsFile.toPath(), jsWrapper, StandardCharsets.UTF_8);
         }
         catch (final IOException e)
         {
-            log.error("Failed to create JSON/JS chart data file '{}'", jsonFile, e);
+            log.error("Failed to create JSON chart data file '{}'", jsonFile, e);
         }
     }
 }

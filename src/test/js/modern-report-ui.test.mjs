@@ -594,6 +594,88 @@ test("dynamic-chart.js: normalizes series keys, rounds TZ fallback, escapes erro
   assert.match(errStage.innerHTML, /&lt;img src=x&gt;/);
 });
 
+test("dynamic-chart.js: loads sharded batch JS bundles once, decodes delta timestamps, and avoids fetch() over https and file", async () => {
+  const fetchCalls = [];
+  const renderedOptions = [];
+  const mockChart = {
+    on() {},
+    showLoading() {},
+    hideLoading() {},
+    setOption(opt) { if (opt && opt.series) renderedOptions.push(opt); },
+    dispatchAction() {},
+    resize() {},
+    dispose() { this._disposed = true; },
+    isDisposed() { return Boolean(this._disposed); }
+  };
+
+  const { context, window } = createSandbox({
+    location: { protocol: "https:", search: "", pathname: "/requests.html", hash: "" },
+    XLT_META: {
+      reportGeneratorConfig: { timeZoneLabel: "UTC", timeZoneOffset: 0 }
+    },
+    fetch(url) {
+      fetchCalls.push(url);
+      return Promise.reject(new Error("fetch must not be called for sharded series"));
+    }
+  });
+  window.echarts = { init() { return mockChart; } };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/dynamic-chart.js"), context);
+
+  const stageA = createMockElement("div");
+  const stageB = createMockElement("div");
+
+  // Two concurrent renders sharing the same shard URL must inject only ONE <script> tag
+  window.XltDynamicChart.render(stageA, "charts/requests/Home%20Page.json", "Home Page", {
+    shardUrl: "charts/series/requests-0.js"
+  });
+  window.XltDynamicChart.render(stageB, "charts/requests/Sub%20Second.json", "Sub Second", {
+    shardUrl: "charts/series/requests-0.js"
+  });
+
+  const scripts = window.document.head.children.filter((c) => c.tagName === "SCRIPT");
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].src, "charts/series/requests-0.js");
+
+  // Simulate shard script executing its batch registration callback and firing onload
+  const t0 = Date.UTC(2026, 5, 1, 10, 0, 0);
+  window.__xltRegisterChartSeriesBatch({
+    "charts/requests/Home Page.json": {
+      t0,
+      s: 1000,
+      d: [[0, 120, 80, 180, 5], [10, 140, 90, 210, 7]]
+    },
+    "charts/requests/Sub Second.json": {
+      t0,
+      s: 1,
+      d: [[0, 50, 40, 60, 2], [250, 75, 65, 95, 3]]
+    }
+  });
+  scripts[0].onload();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(renderedOptions.length, 2);
+
+  // Verify delta-second reconstruction (t0 and t0 + 10_000ms)
+  const homeMeanSeries = JSON.parse(JSON.stringify(renderedOptions[0].series.find((s) => s.id === "xlt-s-mean").data));
+  assert.deepEqual(homeMeanSeries, [[t0, 120], [t0 + 10_000, 140]]);
+
+  // Verify delta-millisecond reconstruction (t0 and t0 + 250ms)
+  const subSecMeanSeries = JSON.parse(JSON.stringify(renderedOptions[1].series.find((s) => s.id === "xlt-s-mean").data));
+  assert.deepEqual(subSecMeanSeries, [[t0, 50], [t0 + 250, 75]]);
+
+  // A subsequent render from the already-loaded shard injects NO additional script tag
+  const stageC = createMockElement("div");
+  window.XltDynamicChart.render(stageC, "charts/requests/Home%20Page.json", "Home Page", {
+    shardUrl: "charts/series/requests-0.js"
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(window.document.head.children.filter((c) => c.tagName === "SCRIPT").length, 0);
+  assert.equal(renderedOptions.length, 3);
+});
+
 test("workbench.js: clicking a table row updates upper chart only; clicking trendline marks, updates upper chart, materializes lazy card, and scrolls", async () => {
   const scrollCalls = [];
   const topHeader = createMockElement("header", { className: "top-header", rect: { top: 0, bottom: 42, left: 0, right: 1280, width: 1280, height: 42 } });

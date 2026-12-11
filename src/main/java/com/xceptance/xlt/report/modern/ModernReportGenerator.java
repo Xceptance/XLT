@@ -68,13 +68,23 @@ import com.xceptance.xlt.report.pdf.PdfReportGenerator;
 
 /**
  * Generates modern client-rendered report data bundles ({@code js/report-meta.js} and per-page {@code js/*-data.js})
- * from {@code testreport.xml}, optional {@code scorecard.xml}, and optional {@code charts/*&#47;*.json} time-series
- * files, and manages copying static template assets from {@code config/testreport-modern/}.
+ * from {@code testreport.xml}, optional {@code scorecard.xml}, and optional {@code charts/*&#47;*.json} /
+ * {@code charts/series/*.js} time-series files, and manages copying static template assets from
+ * {@code config/testreport-modern/}.
  */
 public class ModernReportGenerator
 {
     /** Default number of time-slice buckets used for duration-agnostic sparklines. */
     public static final int SPARKLINE_BUCKETS = 24;
+
+    /** Default target maximum size (in UTF-8 characters/bytes) for each sharded dynamic chart series JS bundle. */
+    public static final int DEFAULT_CHART_SERIES_SHARD_MAX_BYTES = 384 * 1024;
+
+    static final String CHART_SERIES_SHARD_DIR = "series";
+
+    private static final String CHART_SERIES_BATCH_PREFIX = "window.__xltRegisterChartSeriesBatch&&window.__xltRegisterChartSeriesBatch(";
+
+    private static final String CHART_SERIES_BATCH_SUFFIX = ");\n";
 
     private static final Logger LOG = LoggerFactory.getLogger(ModernReportGenerator.class);
 
@@ -106,6 +116,28 @@ public class ModernReportGenerator
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final JsonFactory jsonFactory = objectMapper.getFactory();
+
+    private final int chartSeriesShardMaxBytes;
+
+    /**
+     * Creates a {@link ModernReportGenerator} using the default chart series shard size
+     * ({@value #DEFAULT_CHART_SERIES_SHARD_MAX_BYTES} bytes).
+     */
+    public ModernReportGenerator()
+    {
+        this(DEFAULT_CHART_SERIES_SHARD_MAX_BYTES);
+    }
+
+    /**
+     * Creates a {@link ModernReportGenerator} with a custom maximum size per sharded dynamic chart series JS file.
+     *
+     * @param chartSeriesShardMaxBytes
+     *            target maximum uncompressed size per shard file (must be positive)
+     */
+    public ModernReportGenerator(final int chartSeriesShardMaxBytes)
+    {
+        this.chartSeriesShardMaxBytes = Math.max(1, chartSeriesShardMaxBytes);
+    }
 
     /**
      * Copies static HTML/CSS/JS/font/image template files from {@code templateDir} ({@code config/testreport-modern})
@@ -351,7 +383,7 @@ public class ModernReportGenerator
         final boolean linkToResultBrowser = StringUtils.isNotBlank(resultsPathPrefix);
 
         final File chartsDir = new File(reportDir, "charts");
-        ensureChartSeriesJsWrappers(chartsDir);
+        final ChartSeriesIndex chartSeriesIndex = prepareChartSeriesShards(chartsDir);
         final File agentsChartsDir = new File(chartsDir, "agents");
         final boolean agentChartsGenerated = chartsGenerated && hasGeneratedChartsInDir(agentsChartsDir);
 
@@ -360,30 +392,35 @@ public class ModernReportGenerator
             firstChildElement(root, "transactions"), "transaction",
             firstChildElement(summaryEl, "transactions"),
             chartsGenerated ? new File(chartsDir, "transactions") : null,
+            chartSeriesIndex,
             false, false, false, startTimeMs, endTimeMs);
 
         final Map<String, Object> actBundle = buildTimerSectionBundle(
             firstChildElement(root, "actions"), "action",
             firstChildElement(summaryEl, "actions"),
             chartsGenerated ? new File(chartsDir, "actions") : null,
+            chartSeriesIndex,
             true, false, false, startTimeMs, endTimeMs);
 
         final Map<String, Object> reqBundle = buildTimerSectionBundle(
             firstChildElement(root, "requests"), "request",
             firstChildElement(summaryEl, "requests"),
             chartsGenerated ? new File(chartsDir, "requests") : null,
+            chartSeriesIndex,
             false, true, hasColorizationConfig, startTimeMs, endTimeMs);
 
         final Map<String, Object> ctBundle = buildTimerSectionBundle(
             firstChildElement(root, "customTimers"), "customTimer",
             firstChildElement(summaryEl, "customTimers"),
             chartsGenerated ? new File(chartsDir, "custom") : null,
+            chartSeriesIndex,
             false, false, false, startTimeMs, endTimeMs);
 
         final Map<String, Object> pltBundle = buildTimerSectionBundle(
             firstChildElement(root, "pageLoadTimings"), "pageLoadTiming",
             firstChildElement(summaryEl, "pageLoadTimings"),
             chartsGenerated ? new File(chartsDir, "pageLoadTimings") : null,
+            chartSeriesIndex,
             false, false, false, startTimeMs, endTimeMs);
 
         // 3. Slowest Requests (cross-referencing baseline mean & p95 from requests)
@@ -395,6 +432,7 @@ public class ModernReportGenerator
         final Map<String, Object> customValuesBundle = buildCustomValuesBundle(
             firstChildElement(root, "customValues"),
             chartsGenerated ? new File(chartsDir, "customvalues") : null,
+            chartSeriesIndex,
             customLogsList, startTimeMs, endTimeMs);
 
         // 5. Agents
@@ -718,7 +756,12 @@ public class ModernReportGenerator
             return Collections.emptyList();
         }
 
-        if (count == 0)
+        return computeSparkline(timestamps, means, count, maxBuckets);
+    }
+
+    static List<Double> computeSparkline(final long[] timestamps, final double[] means, final int count, final int maxBuckets)
+    {
+        if (count <= 0 || maxBuckets <= 0)
         {
             return Collections.emptyList();
         }
@@ -922,6 +965,7 @@ public class ModernReportGenerator
 
     private Map<String, Object> buildTimerSectionBundle(
         final Element sectionEl, final String itemTagName, final Element summaryTimerEl, final File sectionChartsDir,
+        final ChartSeriesIndex chartSeriesIndex,
         final boolean includeApdex, final boolean isRequests, final boolean hasColorizationConfig,
         final long startTimeMs, final long endTimeMs)
     {
@@ -931,7 +975,7 @@ public class ModernReportGenerator
         if (itemEls.isEmpty())
         {
             bundle.put("totals", summaryTimerEl != null
-                ? parseTimerElement(summaryTimerEl, true, null, includeApdex, isRequests, false, startTimeMs, endTimeMs)
+                ? parseTimerElement(summaryTimerEl, true, null, chartSeriesIndex, includeApdex, isRequests, false, startTimeMs, endTimeMs)
                 : Collections.emptyMap());
             bundle.put("items", Collections.emptyList());
             return bundle;
@@ -942,14 +986,14 @@ public class ModernReportGenerator
         if (summaryTimerEl != null)
         {
             totals = parseTimerElement(
-                summaryTimerEl, true, sectionChartsDir, includeApdex, isRequests, false, startTimeMs, endTimeMs);
+                summaryTimerEl, true, sectionChartsDir, chartSeriesIndex, includeApdex, isRequests, false, startTimeMs, endTimeMs);
             items.add(totals);
         }
 
         for (final Element itemEl : itemEls)
         {
             items.add(parseTimerElement(
-                itemEl, false, sectionChartsDir, includeApdex, isRequests, hasColorizationConfig, startTimeMs, endTimeMs));
+                itemEl, false, sectionChartsDir, chartSeriesIndex, includeApdex, isRequests, hasColorizationConfig, startTimeMs, endTimeMs));
         }
 
         bundle.put("totals", totals != null ? totals : items.get(0));
@@ -959,6 +1003,7 @@ public class ModernReportGenerator
 
     private Map<String, Object> parseTimerElement(
         final Element el, final boolean isAggregate, final File sectionChartsDir,
+        final ChartSeriesIndex chartSeriesIndex,
         final boolean includeApdex, final boolean isRequests, final boolean hasColorizationConfig,
         final long startTimeMs, final long endTimeMs)
     {
@@ -1107,9 +1152,28 @@ public class ModernReportGenerator
             }
         }
 
-        // Sparkline downsampling from charts/<dir>/<chartBase>.json
-        final File chartJson = sectionChartsDir != null ? new File(sectionChartsDir, chartBase + ".json") : null;
-        item.put("spark", downsampleChartJson(chartJson, SPARKLINE_BUCKETS, startTimeMs, endTimeMs));
+        // Sparkline downsampling & dynamic chart shard mapping
+        final String seriesKey = sectionChartsDir != null ? chartSeriesKey(sectionChartsDir.getName(), chartBase) : null;
+        final List<Double> spark;
+        if (seriesKey != null && chartSeriesIndex != null && chartSeriesIndex.sparkByKey.containsKey(seriesKey))
+        {
+            spark = chartSeriesIndex.sparkByKey.get(seriesKey);
+        }
+        else
+        {
+            final File chartJson = sectionChartsDir != null ? new File(sectionChartsDir, chartBase + ".json") : null;
+            spark = downsampleChartJson(chartJson, SPARKLINE_BUCKETS, startTimeMs, endTimeMs);
+        }
+        item.put("spark", spark != null ? spark : Collections.emptyList());
+
+        if (seriesKey != null && chartSeriesIndex != null)
+        {
+            final String shardPath = chartSeriesIndex.shardByKey.get(seriesKey);
+            if (shardPath != null)
+            {
+                item.put("seriesShard", shardPath);
+            }
+        }
 
         return item;
     }
@@ -1270,7 +1334,8 @@ public class ModernReportGenerator
     }
 
     private Map<String, Object> buildCustomValuesBundle(
-        final Element cvRootEl, final File cvChartsDir, final List<Map<String, Object>> customLogs,
+        final Element cvRootEl, final File cvChartsDir, final ChartSeriesIndex chartSeriesIndex,
+        final List<Map<String, Object>> customLogs,
         final long startTimeMs, final long endTimeMs)
     {
         final List<Map<String, Object>> items = new ArrayList<>();
@@ -1303,8 +1368,26 @@ public class ModernReportGenerator
                 item.put("dev", Double.valueOf(Double.isNaN(stdDev) ? childDouble(cvEl, "deviation", 0.0) : stdDev));
                 item.put("percentiles", parsePercentilesMap(firstChildElement(cvEl, "percentiles")));
 
-                final File chartJson = cvChartsDir != null ? new File(cvChartsDir, chartBase + ".json") : null;
-                item.put("spark", downsampleChartJson(chartJson, SPARKLINE_BUCKETS, startTimeMs, endTimeMs));
+                final String seriesKey = cvChartsDir != null ? chartSeriesKey(cvChartsDir.getName(), chartBase) : null;
+                final List<Double> spark;
+                if (seriesKey != null && chartSeriesIndex != null && chartSeriesIndex.sparkByKey.containsKey(seriesKey))
+                {
+                    spark = chartSeriesIndex.sparkByKey.get(seriesKey);
+                }
+                else
+                {
+                    final File chartJson = cvChartsDir != null ? new File(cvChartsDir, chartBase + ".json") : null;
+                    spark = downsampleChartJson(chartJson, SPARKLINE_BUCKETS, startTimeMs, endTimeMs);
+                }
+                item.put("spark", spark != null ? spark : Collections.emptyList());
+                if (seriesKey != null && chartSeriesIndex != null)
+                {
+                    final String shardPath = chartSeriesIndex.shardByKey.get(seriesKey);
+                    if (shardPath != null)
+                    {
+                        item.put("seriesShard", shardPath);
+                    }
+                }
                 items.add(item);
             }
         }
@@ -2066,7 +2149,7 @@ public class ModernReportGenerator
         {
             final Element tierEl = firstChildElement(summaryEl, tier);
             summary.put(tier, tierEl != null
-                ? parseTimerElement(tierEl, true, null, "actions".equals(tier), false, false, 0L, 0L)
+                ? parseTimerElement(tierEl, true, null, null, "actions".equals(tier), false, false, 0L, 0L)
                 : Collections.emptyMap());
         }
         final Element sumAgentsEl = firstChildElement(summaryEl, "agents");
@@ -2583,49 +2666,591 @@ public class ModernReportGenerator
         return sb.toString();
     }
 
-    private void ensureChartSeriesJsWrappers(final File chartsDir)
+    private static final class ChartSeriesIndex
     {
-        if (chartsDir == null || !chartsDir.isDirectory())
+        final Map<String, String> shardByKey = new HashMap<>();
+
+        final Map<String, List<Double>> sparkByKey = new HashMap<>();
+    }
+
+    private static final class ParsedSeries
+    {
+        final long[] timestamps;
+
+        final double[] means;
+
+        final String[] meanTexts;
+
+        final String[] minTexts;
+
+        final String[] maxTexts;
+
+        final String[] cpsTexts;
+
+        final int count;
+
+        ParsedSeries(final long[] timestamps, final double[] means, final String[] meanTexts,
+                     final String[] minTexts, final String[] maxTexts, final String[] cpsTexts, final int count)
         {
+            this.timestamps = timestamps;
+            this.means = means;
+            this.meanTexts = meanTexts;
+            this.minTexts = minTexts;
+            this.maxTexts = maxTexts;
+            this.cpsTexts = cpsTexts;
+            this.count = count;
+        }
+    }
+
+    static String chartSeriesKey(final String chartType, final String baseName)
+    {
+        return "charts/" + chartType + "/" + baseName + ".json";
+    }
+
+    private ParsedSeries parseRawSeriesJson(final File jsonFile)
+    {
+        if (jsonFile == null || !jsonFile.isFile())
+        {
+            return null;
+        }
+
+        long[] timestamps = new long[256];
+        double[] means = new double[256];
+        String[] meanTexts = new String[256];
+        String[] minTexts = new String[256];
+        String[] maxTexts = new String[256];
+        String[] cpsTexts = new String[256];
+        int count = 0;
+
+        try (JsonParser parser = jsonFactory.createParser(jsonFile))
+        {
+            if (parser.nextToken() != JsonToken.START_ARRAY)
+            {
+                return null;
+            }
+            while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+            {
+                if (parser.currentToken() == JsonToken.START_ARRAY)
+                {
+                    final JsonToken tokTs = parser.nextToken();
+                    if (tokTs == null || tokTs == JsonToken.END_ARRAY)
+                    {
+                        continue;
+                    }
+                    final boolean tsValid = tokTs.isNumeric();
+                    final long tsVal = tsValid ? parser.getLongValue() : 0L;
+                    if (!tsValid)
+                    {
+                        parser.skipChildren();
+                    }
+
+                    final JsonToken tokMean = parser.nextToken();
+                    if (tokMean == null || tokMean == JsonToken.END_ARRAY)
+                    {
+                        continue;
+                    }
+                    final boolean meanValid = tokMean.isNumeric();
+                    final double meanVal = meanValid ? parser.getDoubleValue() : Double.NaN;
+                    final String meanText = meanValid ? parser.getText() : "0";
+                    if (!meanValid)
+                    {
+                        parser.skipChildren();
+                    }
+
+                    String minText = meanText;
+                    String maxText = meanText;
+                    String cpsText = "0";
+                    int elemIdx = 2;
+                    while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+                    {
+                        final JsonToken tok = parser.currentToken();
+                        if (tok.isNumeric())
+                        {
+                            final String txt = parser.getText();
+                            if (elemIdx == 2)
+                            {
+                                minText = txt;
+                            }
+                            else if (elemIdx == 3)
+                            {
+                                maxText = txt;
+                            }
+                            else if (elemIdx == 4)
+                            {
+                                cpsText = txt;
+                            }
+                        }
+                        else if (tok.isStructStart())
+                        {
+                            parser.skipChildren();
+                        }
+                        elemIdx++;
+                    }
+
+                    if (tsValid && meanValid && Double.isFinite(meanVal))
+                    {
+                        if (count == timestamps.length)
+                        {
+                            final int nextLen = timestamps.length * 2;
+                            timestamps = Arrays.copyOf(timestamps, nextLen);
+                            means = Arrays.copyOf(means, nextLen);
+                            meanTexts = Arrays.copyOf(meanTexts, nextLen);
+                            minTexts = Arrays.copyOf(minTexts, nextLen);
+                            maxTexts = Arrays.copyOf(maxTexts, nextLen);
+                            cpsTexts = Arrays.copyOf(cpsTexts, nextLen);
+                        }
+                        timestamps[count] = tsVal;
+                        means[count] = meanVal;
+                        meanTexts[count] = meanText;
+                        minTexts[count] = minText;
+                        maxTexts[count] = maxText;
+                        cpsTexts[count] = cpsText;
+                        count++;
+                    }
+                }
+                else if (parser.currentToken().isStructStart())
+                {
+                    parser.skipChildren();
+                }
+            }
+        }
+        catch (final Exception ex)
+        {
+            LOG.debug("Ignoring unreadable chart JSON file '{}': {}", jsonFile, ex.getMessage());
+            return null;
+        }
+
+        return new ParsedSeries(timestamps, means, meanTexts, minTexts, maxTexts, cpsTexts, count);
+    }
+
+    private static void encodeCompactSeriesPayload(final ParsedSeries series, final StringBuilder out)
+    {
+        if (series == null || series.count <= 0)
+        {
+            out.append("[]");
             return;
         }
-        for (final String subDirName : CHART_SERIES_SUBDIRS)
+
+        final long t0 = series.timestamps[0];
+        long scale = 1000L;
+        for (int i = 1; i < series.count; i++)
         {
-            final File subDir = new File(chartsDir, subDirName);
-            if (!subDir.isDirectory())
+            if (((series.timestamps[i] - series.timestamps[i - 1]) % 1000L) != 0L)
+            {
+                scale = 1L;
+                break;
+            }
+        }
+
+        out.append("{\"t0\":").append(t0).append(",\"s\":").append(scale).append(",\"d\":[");
+        for (int i = 0; i < series.count; i++)
+        {
+            if (i > 0)
+            {
+                out.append(',');
+            }
+            final long dt = (i == 0) ? 0L : (series.timestamps[i] - series.timestamps[i - 1]) / scale;
+            out.append('[')
+               .append(dt).append(',')
+               .append(series.meanTexts[i]).append(',')
+               .append(series.minTexts[i]).append(',')
+               .append(series.maxTexts[i]).append(',')
+               .append(series.cpsTexts[i])
+               .append(']');
+        }
+        out.append("]}");
+    }
+
+    private static void writeChartSeriesShard(final File shardFile, final StringBuilder entriesBody) throws IOException
+    {
+        final StringBuilder out = new StringBuilder(CHART_SERIES_BATCH_PREFIX.length() + entriesBody.length()
+                                                    + CHART_SERIES_BATCH_SUFFIX.length() + 4);
+        out.append(CHART_SERIES_BATCH_PREFIX)
+           .append('{')
+           .append(entriesBody)
+           .append('}')
+           .append(CHART_SERIES_BATCH_SUFFIX);
+        Files.writeString(shardFile.toPath(), out, StandardCharsets.UTF_8);
+    }
+
+    private void indexExistingShardFile(final File shardFile, final String relShardPath, final ChartSeriesIndex index)
+    {
+        try
+        {
+            final String content = Files.readString(shardFile.toPath(), StandardCharsets.UTF_8);
+            final int objStart = content.indexOf('{');
+            final int objEnd = content.lastIndexOf('}');
+            if (objStart < 0 || objEnd <= objStart)
+            {
+                return;
+            }
+
+            final String jsonObj = content.substring(objStart, objEnd + 1);
+            try (JsonParser parser = jsonFactory.createParser(jsonObj))
+            {
+                if (parser.nextToken() != JsonToken.START_OBJECT)
+                {
+                    return;
+                }
+                while (parser.nextToken() != JsonToken.END_OBJECT && parser.currentToken() != null)
+                {
+                    if (parser.currentToken() != JsonToken.FIELD_NAME)
+                    {
+                        continue;
+                    }
+                    final String key = parser.currentName();
+                    final JsonToken valTok = parser.nextToken();
+                    if (valTok == null)
+                    {
+                        break;
+                    }
+                    index.shardByKey.put(key, relShardPath);
+                    if (valTok == JsonToken.START_OBJECT)
+                    {
+                        index.sparkByKey.put(key, parseDeltaSeriesSparkline(parser));
+                    }
+                    else if (valTok == JsonToken.START_ARRAY)
+                    {
+                        index.sparkByKey.put(key, parseRawArraySparkline(parser));
+                    }
+                    else if (valTok.isStructStart())
+                    {
+                        parser.skipChildren();
+                    }
+                }
+            }
+        }
+        catch (final Exception ex)
+        {
+            LOG.debug("Ignoring unreadable chart series shard '{}': {}", shardFile, ex.getMessage());
+        }
+    }
+
+    private static List<Double> parseDeltaSeriesSparkline(final JsonParser parser) throws IOException
+    {
+        long t0 = 0L;
+        long scale = 1L;
+        long[] dts = new long[256];
+        double[] means = new double[256];
+        int count = 0;
+
+        while (parser.nextToken() != JsonToken.END_OBJECT && parser.currentToken() != null)
+        {
+            if (parser.currentToken() != JsonToken.FIELD_NAME)
             {
                 continue;
             }
-            final File[] jsonFiles = subDir.listFiles((dir, name) -> name.endsWith(".json"));
-            if (jsonFiles == null)
+            final String field = parser.currentName();
+            final JsonToken tok = parser.nextToken();
+            if (tok == null)
             {
-                continue;
+                break;
             }
-            for (final File jsonFile : jsonFiles)
+            if ("t0".equals(field) && tok.isNumeric())
             {
-                if (!jsonFile.isFile())
+                t0 = parser.getLongValue();
+            }
+            else if ("s".equals(field) && tok.isNumeric())
+            {
+                scale = parser.getLongValue();
+            }
+            else if ("d".equals(field) && tok == JsonToken.START_ARRAY)
+            {
+                while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+                {
+                    if (parser.currentToken() == JsonToken.START_ARRAY)
+                    {
+                        final JsonToken tokDt = parser.nextToken();
+                        if (tokDt == null || tokDt == JsonToken.END_ARRAY)
+                        {
+                            continue;
+                        }
+                        final boolean dtValid = tokDt.isNumeric();
+                        final long dtVal = dtValid ? parser.getLongValue() : 0L;
+                        if (!dtValid)
+                        {
+                            parser.skipChildren();
+                        }
+
+                        final JsonToken tokMean = parser.nextToken();
+                        if (tokMean == null || tokMean == JsonToken.END_ARRAY)
+                        {
+                            continue;
+                        }
+                        final boolean meanValid = tokMean.isNumeric();
+                        final double meanVal = meanValid ? parser.getDoubleValue() : Double.NaN;
+                        if (!meanValid)
+                        {
+                            parser.skipChildren();
+                        }
+
+                        while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+                        {
+                            if (parser.currentToken().isStructStart())
+                            {
+                                parser.skipChildren();
+                            }
+                        }
+
+                        if (dtValid && meanValid && Double.isFinite(meanVal))
+                        {
+                            if (count == dts.length)
+                            {
+                                dts = Arrays.copyOf(dts, dts.length * 2);
+                                means = Arrays.copyOf(means, means.length * 2);
+                            }
+                            dts[count] = dtVal;
+                            means[count] = meanVal;
+                            count++;
+                        }
+                    }
+                    else if (parser.currentToken().isStructStart())
+                    {
+                        parser.skipChildren();
+                    }
+                }
+            }
+            else if (tok.isStructStart())
+            {
+                parser.skipChildren();
+            }
+        }
+
+        if (count == 0)
+        {
+            return Collections.emptyList();
+        }
+        final long[] timestamps = new long[count];
+        long cur = t0;
+        for (int i = 0; i < count; i++)
+        {
+            cur += dts[i] * scale;
+            timestamps[i] = cur;
+        }
+        return computeSparkline(timestamps, means, count, SPARKLINE_BUCKETS);
+    }
+
+    private static List<Double> parseRawArraySparkline(final JsonParser parser) throws IOException
+    {
+        long[] timestamps = new long[256];
+        double[] means = new double[256];
+        int count = 0;
+
+        while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+        {
+            if (parser.currentToken() == JsonToken.START_ARRAY)
+            {
+                final JsonToken tokTs = parser.nextToken();
+                if (tokTs == null || tokTs == JsonToken.END_ARRAY)
                 {
                     continue;
                 }
-                final String fileName = jsonFile.getName();
-                final String baseName = fileName.substring(0, fileName.length() - ".json".length());
-                final File jsFile = new File(subDir, baseName + ".js");
-                if (!jsFile.isFile() || jsFile.lastModified() < jsonFile.lastModified())
+                final boolean tsValid = tokTs.isNumeric();
+                final long tsVal = tsValid ? parser.getLongValue() : 0L;
+                if (!tsValid)
                 {
-                    try
+                    parser.skipChildren();
+                }
+
+                final JsonToken tokMean = parser.nextToken();
+                if (tokMean == null || tokMean == JsonToken.END_ARRAY)
+                {
+                    continue;
+                }
+                final boolean meanValid = tokMean.isNumeric();
+                final double meanVal = meanValid ? parser.getDoubleValue() : Double.NaN;
+                if (!meanValid)
+                {
+                    parser.skipChildren();
+                }
+
+                while (parser.nextToken() != JsonToken.END_ARRAY && parser.currentToken() != null)
+                {
+                    if (parser.currentToken().isStructStart())
                     {
-                        final String rawJson = Files.readString(jsonFile.toPath(), StandardCharsets.UTF_8).trim();
-                        if (!rawJson.isEmpty())
-                        {
-                            final String jsContent = buildChartSeriesJsWrapper(subDirName, baseName, rawJson);
-                            Files.writeString(jsFile.toPath(), jsContent, StandardCharsets.UTF_8);
-                        }
-                    }
-                    catch (final IOException ex)
-                    {
-                        LOG.warn("Failed to create chart series JS wrapper '{}'", jsFile, ex);
+                        parser.skipChildren();
                     }
                 }
+
+                if (tsValid && meanValid && Double.isFinite(meanVal))
+                {
+                    if (count == timestamps.length)
+                    {
+                        timestamps = Arrays.copyOf(timestamps, timestamps.length * 2);
+                        means = Arrays.copyOf(means, means.length * 2);
+                    }
+                    timestamps[count] = tsVal;
+                    means[count] = meanVal;
+                    count++;
+                }
+            }
+            else if (parser.currentToken().isStructStart())
+            {
+                parser.skipChildren();
+            }
+        }
+
+        return computeSparkline(timestamps, means, count, SPARKLINE_BUCKETS);
+    }
+
+    private ChartSeriesIndex prepareChartSeriesShards(final File chartsDir)
+    {
+        final ChartSeriesIndex index = new ChartSeriesIndex();
+        if (chartsDir == null || !chartsDir.isDirectory())
+        {
+            return index;
+        }
+
+        final File seriesDir = new File(chartsDir, CHART_SERIES_SHARD_DIR);
+        for (final String subDirName : CHART_SERIES_SUBDIRS)
+        {
+            final File subDir = new File(chartsDir, subDirName);
+            final File[] looseJsonFiles = subDir.isDirectory()
+                ? subDir.listFiles((dir, name) -> name.endsWith(".json"))
+                : null;
+
+            if (looseJsonFiles != null && looseJsonFiles.length > 0)
+            {
+                Arrays.sort(looseJsonFiles, Comparator.comparing(File::getName));
+                packSectionSeriesShards(subDirName, subDir, looseJsonFiles, seriesDir, index);
+            }
+            else if (seriesDir.isDirectory())
+            {
+                final Pattern shardPattern = Pattern.compile("^" + Pattern.quote(subDirName) + "-(\\d+)\\.js$");
+                final File[] existingShards = seriesDir.listFiles((dir, name) -> shardPattern.matcher(name).matches());
+                if (existingShards != null && existingShards.length > 0)
+                {
+                    Arrays.sort(existingShards, Comparator.comparingInt(f -> {
+                        final Matcher m = shardPattern.matcher(f.getName());
+                        return m.matches() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
+                    }));
+                    for (final File shardFile : existingShards)
+                    {
+                        final String relShardPath = "charts/" + CHART_SERIES_SHARD_DIR + "/" + shardFile.getName();
+                        indexExistingShardFile(shardFile, relShardPath, index);
+                    }
+                }
+            }
+        }
+        return index;
+    }
+
+    private void packSectionSeriesShards(final String subDirName, final File subDir, final File[] jsonFiles,
+                                         final File seriesDir, final ChartSeriesIndex index)
+    {
+        try
+        {
+            FileUtils.forceMkdir(seriesDir);
+        }
+        catch (final IOException ex)
+        {
+            LOG.warn("Failed to create chart series shard directory '{}'", seriesDir, ex);
+            return;
+        }
+
+        final StringBuilder shardEntries = new StringBuilder();
+        final List<File> filesToDelete = new ArrayList<>(jsonFiles.length * 2);
+        int shardIdx = 0;
+        int entriesInShard = 0;
+        int shardsWritten = 0;
+        boolean writeFailed = false;
+
+        for (final File jsonFile : jsonFiles)
+        {
+            if (!jsonFile.isFile())
+            {
+                continue;
+            }
+            final String fileName = jsonFile.getName();
+            final String baseName = fileName.substring(0, fileName.length() - ".json".length());
+            final ParsedSeries parsed = parseRawSeriesJson(jsonFile);
+            if (parsed == null)
+            {
+                continue;
+            }
+
+            final String key = chartSeriesKey(subDirName, baseName);
+            final List<Double> spark = computeSparkline(parsed.timestamps, parsed.means, parsed.count, SPARKLINE_BUCKETS);
+
+            final StringBuilder entryBuf = new StringBuilder(key.length() + Math.max(16, parsed.count * 24));
+            entryBuf.append('"').append(escapeJsString(key)).append("\":");
+            encodeCompactSeriesPayload(parsed, entryBuf);
+
+            final int overhead = CHART_SERIES_BATCH_PREFIX.length() + CHART_SERIES_BATCH_SUFFIX.length() + 4;
+            if (entriesInShard > 0 && (overhead + shardEntries.length() + 1 + entryBuf.length()) > chartSeriesShardMaxBytes)
+            {
+                final File shardFile = new File(seriesDir, subDirName + "-" + shardIdx + ".js");
+                try
+                {
+                    writeChartSeriesShard(shardFile, shardEntries);
+                    shardsWritten++;
+                }
+                catch (final IOException ex)
+                {
+                    LOG.warn("Failed to write chart series shard '{}'", shardFile, ex);
+                    writeFailed = true;
+                    break;
+                }
+                shardIdx++;
+                shardEntries.setLength(0);
+                entriesInShard = 0;
+            }
+
+            if (entriesInShard > 0)
+            {
+                shardEntries.append(',');
+            }
+            shardEntries.append(entryBuf);
+            entriesInShard++;
+
+            final String relShardPath = "charts/" + CHART_SERIES_SHARD_DIR + "/" + subDirName + "-" + shardIdx + ".js";
+            index.shardByKey.put(key, relShardPath);
+            index.sparkByKey.put(key, spark);
+
+            filesToDelete.add(jsonFile);
+            final File legacyJsFile = new File(subDir, baseName + ".js");
+            if (legacyJsFile.isFile())
+            {
+                filesToDelete.add(legacyJsFile);
+            }
+        }
+
+        if (!writeFailed && entriesInShard > 0)
+        {
+            final File shardFile = new File(seriesDir, subDirName + "-" + shardIdx + ".js");
+            try
+            {
+                writeChartSeriesShard(shardFile, shardEntries);
+                shardsWritten++;
+            }
+            catch (final IOException ex)
+            {
+                LOG.warn("Failed to write chart series shard '{}'", shardFile, ex);
+                writeFailed = true;
+            }
+        }
+
+        if (!writeFailed && shardsWritten > 0)
+        {
+            // Clean up any stale higher-numbered shards from previous runs
+            final Pattern shardPattern = Pattern.compile("^" + Pattern.quote(subDirName) + "-(\\d+)\\.js$");
+            final File[] allSectionShards = seriesDir.listFiles((dir, name) -> shardPattern.matcher(name).matches());
+            if (allSectionShards != null)
+            {
+                for (final File f : allSectionShards)
+                {
+                    final Matcher m = shardPattern.matcher(f.getName());
+                    if (m.matches() && Integer.parseInt(m.group(1)) >= shardsWritten)
+                    {
+                        FileUtils.deleteQuietly(f);
+                    }
+                }
+            }
+
+            // Delete loose per-chart .json (and any legacy per-chart .js) files now safely packed into shards
+            for (final File f : filesToDelete)
+            {
+                FileUtils.deleteQuietly(f);
             }
         }
     }
@@ -2645,7 +3270,8 @@ public class ModernReportGenerator
         {
             return walk.filter(Files::isRegularFile).anyMatch(p -> {
                 final String fileName = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                return !fileName.equals("placeholder.webp") && (fileName.endsWith(".webp") || fileName.endsWith(".json"));
+                return !fileName.equals("placeholder.webp")
+                       && (fileName.endsWith(".webp") || fileName.endsWith(".json") || fileName.endsWith(".js"));
             });
         }
         catch (final IOException e)

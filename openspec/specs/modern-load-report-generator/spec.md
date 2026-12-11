@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Generates dynamic JavaScript data bundles (`js/report-meta.js` and per-page `js/*-data.js`) and copies static modern HTML/CSS/JS templates (`config/testreport-modern/`) from XLT load report artifacts (`testreport.xml`, `scorecard.xml`, and `charts/*/*.json`), supporting both standard report creation (`create_report`) with a configurable `modern` / `classic` UI switch and standalone fast regeneration (`update_report_ui`).
+Generates dynamic JavaScript data bundles (`js/report-meta.js`, per-page `js/*-data.js`, and sharded `charts/series/<section>-<n>.js`) and copies static modern HTML/CSS/JS templates (`config/testreport-modern/`) from XLT load report artifacts (`testreport.xml`, `scorecard.xml`, and `charts/*/*.json`), supporting standard report creation (`create_report`) with a configurable `modern` / `classic` UI switch.
 
 ## Requirements
 
@@ -50,19 +50,6 @@ In `modern` mode, the system SHALL generate separate per-page JavaScript data bu
 #### Scenario: Chart JSON absent or charts disabled
 - **WHEN** `create_report` runs with `-noCharts` or a chart `.json` file does not exist for an item
 - **THEN** the item's `spark` array SHALL be empty (`[]`) without failing report generation
-
----
-
-### Requirement: Standalone UI Regeneration CLI
-The system SHALL provide `bin/update_report_ui.sh` and `bin/update_report_ui.cmd` (invoking `com.xceptance.xlt.report.UpdateReportUiMain`) to regenerate the modern HTML/CSS/JS templates and `js/*-data.js` bundles directly from an existing single-run, diff, or trend report directory (`testreport.xml`, `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`).
-
-#### Scenario: Standalone regeneration on an existing report directory
-- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory containing `testreport.xml` (or diff/trend artifacts `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`)
-- **THEN** the tool SHALL copy the latest modern templates and assets (`config/testreport-modern/` or `config/comparison-modern/`) into `<reportDir>` and regenerate `js/report-meta.js` and all `js/*-data.js` bundles without reading raw timer logs
-
-#### Scenario: Missing report XML error handling
-- **WHEN** `bin/update_report_ui.sh <reportDir>` is executed on a directory that does not contain `testreport.xml`, `comparison-runs.json.gz`, `diffreport.xml`, or `trendreport.xml`
-- **THEN** the tool SHALL exit with a non-zero status code and log a clear error message
 
 ---
 
