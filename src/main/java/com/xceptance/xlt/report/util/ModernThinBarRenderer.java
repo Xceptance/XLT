@@ -40,8 +40,16 @@ final class ModernThinBarRenderer extends XYBarRenderer
 {
     private static final long serialVersionUID = 1L;
 
+    private final double logicalBarWidth;
+
     ModernThinBarRenderer()
     {
+        this(0.0);
+    }
+
+    ModernThinBarRenderer(final double logicalBarWidth)
+    {
+        this.logicalBarWidth = Math.max(0.0, logicalBarWidth);
         setBarPainter(new StandardXYBarPainter());
         setShadowVisible(false);
     }
@@ -108,11 +116,14 @@ final class ModernThinBarRenderer extends XYBarRenderer
 
         final double scaleX = Math.max(1.0, Math.abs(g2.getTransform().getScaleX()));
         final double scaleY = Math.max(1.0, Math.abs(g2.getTransform().getScaleY()));
-        final double barW = 1.0 / scaleX;
+        final double barW = logicalBarWidth > 0.0
+                            ? Math.max(1.0 / scaleX, Math.round(logicalBarWidth * scaleX) / scaleX)
+                            : (1.0 / scaleX);
         final double minBarH = 1.0 / scaleY;
         final double minBarX = Math.ceil(dataArea.getMinX() * scaleX) / scaleX;
         final double maxBarX = Math.max(minBarX, (Math.floor(dataArea.getMaxX() * scaleX) / scaleX) - barW);
-        final double snappedX = Math.clamp(Math.round(cx * scaleX) / scaleX, minBarX, maxBarX);
+        final double rawX = logicalBarWidth > 0.0 ? (cx - barW / 2.0) : cx;
+        final double snappedX = Math.clamp(Math.round(rawX * scaleX) / scaleX, minBarX, maxBarX);
 
         final double top = Math.max(dataArea.getMinY(), Math.min(y0, y1));
         final double bottom = Math.min(dataArea.getMaxY(), Math.max(y0, y1));

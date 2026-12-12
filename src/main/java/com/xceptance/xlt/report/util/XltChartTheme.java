@@ -677,6 +677,16 @@ public class XltChartTheme extends StandardChartTheme
 
         axis.setTickLabelFont(getSmallFont());
 
+        if (axis instanceof JFreeChartUtils.TintedNumberAxis tintedAxis)
+        {
+            final Color tint = tintedAxis.getTintPaint(modern);
+            if (tint != null)
+            {
+                axis.setLabelPaint(tint);
+                axis.setTickLabelPaint(tint);
+            }
+        }
+
         if (modern)
         {
             axis.setTickMarkPaint(MODERN_BASELINE_PAINT);

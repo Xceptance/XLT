@@ -51,6 +51,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.LegendItem;
 import org.jfree.chart.LegendItemCollection;
+import org.jfree.chart.axis.AxisLocation;
 import org.jfree.chart.axis.DateAxis;
 import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.NumberAxis;
@@ -747,12 +748,133 @@ public final class JFreeChartUtils
      */
     public static XYBarRenderer createBarRenderer(final Color barColor)
     {
-        final XYBarRenderer barRenderer = modernChartStyle ? new ModernThinBarRenderer() : new XYBarRenderer();
+        return createImpulseBarRenderer(barColor, 0.0);
+    }
+
+    /**
+     * Creates a bar renderer with an optional minimum logical bar width in modern mode (useful for sparse impulse
+     * events such as Full GC pauses that would otherwise appear as sub-pixel hairlines on HiDPI charts).
+     *
+     * @param barColor
+     *            the bar color
+     * @param logicalBarWidth
+     *            desired bar width in logical pixels ({@code <= 0} keeps the 1-physical-pixel hairline default)
+     * @return the bar renderer
+     */
+    public static XYBarRenderer createImpulseBarRenderer(final Color barColor, final double logicalBarWidth)
+    {
+        final XYBarRenderer barRenderer = modernChartStyle ? new ModernThinBarRenderer(logicalBarWidth) : new XYBarRenderer();
         barRenderer.setBarPainter(new StandardXYBarPainter());
         barRenderer.setSeriesPaint(0, barColor);
         barRenderer.setShadowVisible(false);
 
         return barRenderer;
+    }
+
+    /**
+     * Number axis with an explicit series-matched label and tick-label tint that survives {@link XltChartTheme}
+     * application on dual-axis plots.
+     */
+    static final class TintedNumberAxis extends NumberAxis
+    {
+        private static final long serialVersionUID = 1L;
+
+        private final Color modernPaint;
+
+        private final Color classicPaint;
+
+        TintedNumberAxis(final String label, final Color modernPaint, final Color classicPaint)
+        {
+            super(label);
+            this.modernPaint = modernPaint;
+            this.classicPaint = classicPaint;
+            setStandardTickUnits(NumberAxis.createIntegerTickUnits());
+        }
+
+        Color getTintPaint(final boolean modern)
+        {
+            return modern ? modernPaint : classicPaint;
+        }
+    }
+
+    /**
+     * Creates a compact 2-panel combined chart for agent memory usage and garbage collection times:
+     * <ul>
+     * <li>Top panel (weight 2): heap usage series in MB</li>
+     * <li>Bottom panel (weight 1): Minor GC time line on the left axis, plus Full GC pause time as impulse bars on a
+     * color-coded secondary right axis only when Full GCs actually occurred</li>
+     * </ul>
+     *
+     * @param chartTitle
+     *            the chart title
+     * @param memoryCollection
+     *            the heap usage time series collection (MB)
+     * @param minorGcSeries
+     *            the minor GC pause time series (ms)
+     * @param fullGcSeries
+     *            the full GC pause time series (ms, peak per bucket)
+     * @param startTime
+     *            chart start time
+     * @param endTime
+     *            chart end time
+     * @return the combined chart
+     */
+    public static JFreeChart createCombinedMemoryAndGcChart(final String chartTitle, final XYDataset memoryCollection,
+                                                            final TimeSeries minorGcSeries, final TimeSeries fullGcSeries,
+                                                            final long startTime, final long endTime)
+    {
+        final CombinedDomainXYPlot combinedPlot = createCombinedPlot(startTime, endTime);
+
+        // Top panel: Memory Usage [MB]
+        final XYPlot memoryPlot = createLinePlot(memoryCollection, null, "Memory Usage [MB]", ColorSet.A);
+        combinedPlot.add(memoryPlot, 2);
+
+        // Extract non-zero Full GC pauses so healthy runs omit the empty secondary axis and baseline clutter
+        final String fullGcKey = fullGcSeries != null ? String.valueOf(fullGcSeries.getKey()) : "Full GC time";
+        final TimeSeries positiveFullGcSeries = new TimeSeries(fullGcKey);
+        if (fullGcSeries != null)
+        {
+            for (int i = 0; i < fullGcSeries.getItemCount(); i++)
+            {
+                final TimeSeriesDataItem item = fullGcSeries.getDataItem(i);
+                final Number val = item.getValue();
+                if (val != null && val.doubleValue() > 0.0)
+                {
+                    positiveFullGcSeries.addOrUpdate(item.getPeriod(), val);
+                }
+            }
+        }
+        final boolean hasFullGc = !positiveFullGcSeries.isEmpty();
+
+        // Bottom panel: Minor GC (left axis) + optional Full GC impulse bars (right axis when Full GCs occurred)
+        final NumberAxis minorGcAxis = hasFullGc
+                                       ? new TintedNumberAxis("Minor GC Time [ms]", new Color(0xB45309), new Color(0xB45309))
+                                       : createNumberAxis("Minor GC Time [ms]");
+        final XYPlot gcPlot = new XYPlot(new TimeSeriesCollection(minorGcSeries), null, minorGcAxis,
+                                         createLineRenderer(MoreColors.ORANGE.getColor()));
+
+        if (hasFullGc)
+        {
+            final NumberAxis fullGcAxis = new TintedNumberAxis("Full GC Time [ms]", new Color(0xDC2626), COLOR_ERROR);
+            gcPlot.setRangeAxis(1, fullGcAxis);
+            gcPlot.setRangeAxisLocation(1, AxisLocation.BOTTOM_OR_RIGHT);
+            gcPlot.setDataset(1, new TimeSeriesCollection(positiveFullGcSeries));
+            gcPlot.mapDatasetToRangeAxis(1, 1);
+            gcPlot.setRenderer(1, createImpulseBarRenderer(COLOR_ERROR, 2.5));
+            gcPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+        }
+        else
+        {
+            // Keep a calm legend indicator confirming Full GC was monitored and had zero pauses without adding an empty axis
+            final TimeSeries emptyFullGcSeries = new TimeSeries(fullGcKey + " (none)");
+            gcPlot.setDataset(1, new TimeSeriesCollection(emptyFullGcSeries));
+            gcPlot.mapDatasetToRangeAxis(1, 0);
+            gcPlot.setRenderer(1, createImpulseBarRenderer(MoreColors.LIGHT_GRAY.getColor(), 2.5));
+        }
+
+        combinedPlot.add(gcPlot, 1);
+
+        return createChart(chartTitle, combinedPlot);
     }
 
     /**

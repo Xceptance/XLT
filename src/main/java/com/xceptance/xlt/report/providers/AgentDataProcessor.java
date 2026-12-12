@@ -305,19 +305,14 @@ public class AgentDataProcessor extends AbstractDataProcessor
         memoryCollection.addSeries(totalHeapSeries);
         // memoryCollection.addSeries(usedMemSeries);
 
-        final TimeSeriesCollection fullGcCollection = new TimeSeriesCollection();
-        fullGcCollection.addSeries(JFreeChartUtils.toMinMaxTimeSeries(fullGcTimeValueSet, "Full GC time"));
+        final TimeSeries minorGcSeries = JFreeChartUtils.toMinMaxTimeSeries(minorGcTimeValueSet, "Minor GC time");
+        final TimeSeries fullGcSeries = JFreeChartUtils.toStandardTimeSeries(fullGcTimeValueSet, "Full GC time");
 
-        final TimeSeriesCollection minorGcCollection = new TimeSeriesCollection();
-        minorGcCollection.addSeries(JFreeChartUtils.toMinMaxTimeSeries(minorGcTimeValueSet, "Minor GC time"));
+        final JFreeChart chart = JFreeChartUtils.createCombinedMemoryAndGcChart(name + " -- Memory Usage and Garbage Collection Time",
+                                                                                memoryCollection, minorGcSeries, fullGcSeries,
+                                                                                getStartTime(), getEndTime());
 
-        final JFreeChart chart = JFreeChartUtils.createCombinedPlotChart(name + " -- Memory Usage and Garbage Collection Time",
-                                                                         getStartTime(), getEndTime());
-        JFreeChartUtils.addLinePlotToCombinedPlotChart(chart, "Memory Usage [MB]", memoryCollection);
-        JFreeChartUtils.addLinePlotToCombinedPlotChart(chart, "Full GC Time [ms]", fullGcCollection);
-        JFreeChartUtils.addLinePlotToCombinedPlotChart(chart, "Minor GC Time [ms]", minorGcCollection);
-
-        JFreeChartUtils.saveChart(chart, "MemoryUsage", outputDir, getChartWidth(), (int) (getChartHeight() * 2.3));
+        JFreeChartUtils.saveChart(chart, "MemoryUsage", outputDir, getChartWidth(), (int) (getChartHeight() * 1.45));
 
         // System.out.printf("OK (%,d ms)\n", TimerUtils.getTime() - start);
     }

@@ -1926,4 +1926,62 @@ public class JFreeChartUtilsTest
                               java.lang.Double.isFinite(centeredMa.getValue(i).doubleValue()));
         }
     }
+
+    @Test
+    public void testCombinedMemoryAndGcChart_TwoPanelsAndOptionalFullGcAxis()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final long endMs = baseMs + 60_000L;
+
+        final TimeSeries usedHeap = new TimeSeries("Used Heap");
+        final TimeSeries totalHeap = new TimeSeries("Total Heap");
+        final TimeSeries minorGc = new TimeSeries("Minor GC time");
+        final TimeSeries zeroFullGc = new TimeSeries("Full GC time");
+        final TimeSeries spikeFullGc = new TimeSeries("Full GC time");
+
+        for (int i = 0; i < 60; i++)
+        {
+            final Second sec = new Second(new Date(baseMs + i * 1000L));
+            usedHeap.add(sec, 2000 + (i % 10) * 100);
+            totalHeap.add(sec, 4096);
+            minorGc.add(sec, 40 + (i % 5) * 10);
+            zeroFullGc.add(sec, 0);
+            spikeFullGc.add(sec, (i == 25 || i == 45) ? 3500 : 0);
+        }
+
+        final TimeSeriesCollection memoryCollection = new TimeSeriesCollection();
+        memoryCollection.addSeries(usedHeap);
+        memoryCollection.addSeries(totalHeap);
+
+        for (final boolean modern : new boolean[] { true, false })
+        {
+            JFreeChartUtils.setModernChartStyle(modern);
+            JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+            // Case 1: Zero Full GCs -> 2 subplots (weights 2 & 1), no secondary right axis
+            final JFreeChart zeroChart = JFreeChartUtils.createCombinedMemoryAndGcChart("Agent -- Memory Usage and Garbage Collection Time",
+                                                                                        memoryCollection, minorGc, zeroFullGc, baseMs, endMs);
+            final CombinedDomainXYPlot zeroCombined = (CombinedDomainXYPlot) zeroChart.getPlot();
+            Assert.assertEquals(2, zeroCombined.getSubplots().size());
+            final XYPlot zeroMemPlot = zeroCombined.getSubplots().get(0);
+            final XYPlot zeroGcPlot = zeroCombined.getSubplots().get(1);
+            Assert.assertEquals(2, zeroMemPlot.getWeight());
+            Assert.assertEquals(1, zeroGcPlot.getWeight());
+            Assert.assertNull("Secondary Full GC axis must be omitted when no Full GCs occurred", zeroGcPlot.getRangeAxis(1));
+            Assert.assertEquals("Full GC time (none)", zeroGcPlot.getDataset(1).getSeriesKey(0));
+            Assert.assertNotNull(JFreeChartUtils.renderChart(zeroChart, 900, 580));
+
+            // Case 2: Full GC spikes -> 2 subplots, secondary right axis with positive Full GC points only
+            final JFreeChart spikeChart = JFreeChartUtils.createCombinedMemoryAndGcChart("Agent -- Memory Usage and Garbage Collection Time",
+                                                                                         memoryCollection, minorGc, spikeFullGc, baseMs, endMs);
+            final CombinedDomainXYPlot spikeCombined = (CombinedDomainXYPlot) spikeChart.getPlot();
+            Assert.assertEquals(2, spikeCombined.getSubplots().size());
+            final XYPlot spikeGcPlot = spikeCombined.getSubplots().get(1);
+            Assert.assertNotNull("Secondary Full GC axis must exist when Full GCs occurred", spikeGcPlot.getRangeAxis(1));
+            Assert.assertEquals("Full GC Time [ms]", spikeGcPlot.getRangeAxis(1).getLabel());
+            Assert.assertEquals(2, spikeGcPlot.getDataset(1).getItemCount(0));
+            Assert.assertEquals("Full GC time", spikeGcPlot.getDataset(1).getSeriesKey(0));
+            Assert.assertNotNull(JFreeChartUtils.renderChart(spikeChart, 900, 580));
+        }
+    }
 }
