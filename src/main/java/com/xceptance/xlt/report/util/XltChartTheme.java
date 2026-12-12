@@ -130,7 +130,7 @@ public class XltChartTheme extends StandardChartTheme
 
     private static final RectangleInsets MODERN_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 56);
 
-    private static final RectangleInsets MODERN_ZERO_ERR_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 76);
+    private static final RectangleInsets MODERN_ZERO_ERR_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 90);
 
     private static final RectangleInsets MODERN_SPLIT_TEXTTITLE_PADDING = new RectangleInsets(2, 8, 6, 196);
 
@@ -478,9 +478,12 @@ public class XltChartTheme extends StandardChartTheme
             xyPlot.setRangeGridlinePaint(MODERN_GRID_LINE_PAINT);
             xyPlot.setRangeGridlineStroke(MODERN_GRID_LINE_STROKE);
         }
-        xyPlot.setRangeZeroBaselineVisible(true);
-        xyPlot.setRangeZeroBaselinePaint(MODERN_BASELINE_PAINT);
-        xyPlot.setRangeZeroBaselineStroke(MODERN_BASELINE_STROKE);
+        if (xyPlot.getRenderer() != null)
+        {
+            xyPlot.setRangeZeroBaselineVisible(true);
+            xyPlot.setRangeZeroBaselinePaint(MODERN_BASELINE_PAINT);
+            xyPlot.setRangeZeroBaselineStroke(MODERN_BASELINE_STROKE);
+        }
 
         if (!isSideHistogram && rangeAxis instanceof NumberAxis && !(rangeAxis instanceof LogarithmicAxis) && rangeAxis.isAutoRange()
             && rangeAxis.getLowerBound() < 0.0 && rangeAxis.getUpperBound() <= 1.0)
@@ -494,7 +497,7 @@ public class XltChartTheme extends StandardChartTheme
         }
 
         // Add a clean left vertical spine for the right-hand distribution histogram
-        if (isSideHistogram)
+        if (isSideHistogram && xyPlot.getRenderer() != null)
         {
             xyPlot.setDomainZeroBaselineVisible(true);
             xyPlot.setDomainZeroBaselinePaint(MODERN_BASELINE_PAINT);

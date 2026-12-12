@@ -15,6 +15,7 @@
  */
 package com.xceptance.xlt.report.modern;
 
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -58,6 +59,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -377,8 +379,9 @@ public class ModernReportGenerator
         // Charts, AI data & PDF flags
         final boolean chartsGenerated = hasGeneratedCharts(reportDir);
         final boolean aiDataGenerated = new File(reportDir, "ai-data.md").isFile();
+        final File pdfReportFile = new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
         final boolean pdfReportGenerated = pdfReportExpected
-                                           || new File(reportDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).isFile();
+                                           || (pdfReportFile.isFile() && pdfReportFile.length() > 0L);
         final String resultsPathPrefix = childText(errorsRootEl, "resultsPathPrefix", "").trim();
         final boolean linkToResultBrowser = StringUtils.isNotBlank(resultsPathPrefix);
 
@@ -480,12 +483,12 @@ public class ModernReportGenerator
 
         @SuppressWarnings("unchecked")
         final Map<String, Object> errSummary = (Map<String, Object>) errorsBundle.get("summary");
-        final int txErrCount = ((Number) errSummary.getOrDefault("transactionErrors", Integer.valueOf(0))).intValue();
-        final int actErrCount = ((Number) errSummary.getOrDefault("actionErrors", Integer.valueOf(0))).intValue();
-        final int reqErrCount = ((Number) errSummary.getOrDefault("requestErrors", Integer.valueOf(0))).intValue();
-        final int totalErrorsBadge = txErrCount > 0 ? txErrCount : (actErrCount > 0 ? actErrCount : reqErrCount);
+        final long txErrCount = ((Number) errSummary.getOrDefault("transactionErrors", Long.valueOf(0L))).longValue();
+        final long actErrCount = ((Number) errSummary.getOrDefault("actionErrors", Long.valueOf(0L))).longValue();
+        final long reqErrCount = ((Number) errSummary.getOrDefault("requestErrors", Long.valueOf(0L))).longValue();
+        final long totalErrorsBadge = txErrCount > 0L ? txErrCount : (actErrCount > 0L ? actErrCount : reqErrCount);
 
-        final int totalEventsCount = resolveTotalEventsCount(summaryEl, eventsBundle);
+        final long totalEventsCount = resolveTotalEventsCount(summaryEl, eventsBundle);
 
         final Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("transactions", Integer.valueOf(txItemCount));
@@ -498,11 +501,11 @@ public class ModernReportGenerator
         counts.put("pageLoadTimings", Integer.valueOf(pltItemCount));
         counts.put("webVitals", Integer.valueOf(wvItemCount));
         counts.put("agents", Integer.valueOf(agentItemCount));
-        counts.put("errors", Integer.valueOf(totalErrorsBadge));
-        counts.put("requestErrors", Integer.valueOf(reqErrCount));
-        counts.put("actionErrors", Integer.valueOf(actErrCount));
-        counts.put("transactionErrors", Integer.valueOf(txErrCount));
-        counts.put("events", Integer.valueOf(totalEventsCount));
+        counts.put("errors", Long.valueOf(totalErrorsBadge));
+        counts.put("requestErrors", Long.valueOf(reqErrCount));
+        counts.put("actionErrors", Long.valueOf(actErrCount));
+        counts.put("transactionErrors", Long.valueOf(txErrCount));
+        counts.put("events", Long.valueOf(totalEventsCount));
         counts.put("properties", Integer.valueOf(propertiesList.size()));
         counts.put("hosts", Integer.valueOf(hostsCount));
         counts.put("ips", Integer.valueOf(ipsCount));
@@ -640,7 +643,7 @@ public class ModernReportGenerator
             }
         }
 
-        final ScorecardParsed parsed = parseScorecardXml(scorecardXmlFile);
+        final ScorecardParsed parsed = parseScorecardXmlSafe(scorecardXmlFile);
         FileUtils.forceMkdir(jsDir);
         writeJsGlobal(new File(jsDir, "scorecard-data.js"), "XLT_SCORECARD", parsed.fullBundle);
 
@@ -2053,6 +2056,8 @@ public class ModernReportGenerator
 
         final Element rgCfgEl = firstChildElement(configEl, "reportGeneratorConfiguration");
         final Map<String, Object> rgCfg = new LinkedHashMap<>();
+        long rgChartWidth = 0L;
+        long rgChartHeight = 0L;
         if (rgCfgEl != null)
         {
             rgCfg.put("timeZoneLabel", childText(rgCfgEl, "timeZoneLabel", "UTC"));
@@ -2062,6 +2067,8 @@ public class ModernReportGenerator
             rgCfg.put("slowestRequestsMinRuntime", Long.valueOf(childLong(rgCfgEl, "slowestRequestsMinRuntime", 0L)));
             rgCfg.put("slowestRequestsMaxRuntime", Long.valueOf(childLong(rgCfgEl, "slowestRequestsMaxRuntime", 0L)));
             rgCfg.put("dynamicChartsEnabled", Boolean.valueOf("true".equalsIgnoreCase(childText(rgCfgEl, "dynamicChartsEnabled", "true"))));
+            rgChartWidth = childLong(rgCfgEl, "chartWidth", 0L);
+            rgChartHeight = childLong(rgCfgEl, "chartHeight", 0L);
         }
         long chartWidth = 900L;
         long chartHeight = 400L;
@@ -2106,6 +2113,14 @@ public class ModernReportGenerator
         else if (explicitChartHeight != null)
         {
             chartHeight = explicitChartHeight.longValue();
+        }
+        if (rgChartWidth > 0L)
+        {
+            chartWidth = rgChartWidth;
+        }
+        if (rgChartHeight > 0L)
+        {
+            chartHeight = rgChartHeight;
         }
         rgCfg.put("chartWidth", Long.valueOf(chartWidth));
         rgCfg.put("chartHeight", Long.valueOf(chartHeight));
@@ -2343,7 +2358,8 @@ public class ModernReportGenerator
                         final Element selNode = firstChildElement(chEl, "selector");
                         if (selNode != null)
                         {
-                            final String selRef = selNode.getAttribute("selector-id").trim();
+                            final String selRef = nonBlankOrDefault(selNode.getAttribute("ref-id"),
+                                                                    selNode.getAttribute("selector-id")).trim();
                             final String selText = selNode.getTextContent().trim();
                             if (!selText.isEmpty())
                             {
@@ -2356,7 +2372,8 @@ public class ModernReportGenerator
                         }
                         else
                         {
-                            final String selIdAttr = chEl.getAttribute("selector-id").trim();
+                            final String selIdAttr = nonBlankOrDefault(chEl.getAttribute("ref-id"),
+                                                                       chEl.getAttribute("selector-id")).trim();
                             if (!selIdAttr.isEmpty())
                             {
                                 def.selectors.add(namedSelectors.getOrDefault(selIdAttr, "@" + selIdAttr));
@@ -2412,9 +2429,11 @@ public class ModernReportGenerator
 
         // 5. Outcome parsing
         final Element errEl = firstChildElement(outcomeEl, "error");
-        final String errorMessage = errEl != null ? childText(errEl, "message", "").trim() : "";
+        final String rawErrMsg = errEl != null ? childText(errEl, "message", "").trim() : "";
+        final String rawErrLog = errEl != null ? childText(errEl, "log", "").trim() : "";
+        final String errorMessage = errEl != null ? (!rawErrMsg.isEmpty() ? rawErrMsg : (!rawErrLog.isEmpty() ? rawErrLog : "Scorecard evaluation failed.")) : "";
         final boolean testFailed = outcomeEl != null && "true".equalsIgnoreCase(outcomeEl.getAttribute("testFailed"));
-        final String verdict = !errorMessage.isEmpty() ? "ERROR" : (testFailed ? "FAILED" : "PASSED");
+        final String verdict = errEl != null ? "ERROR" : (testFailed ? "FAILED" : "PASSED");
         final int points = outcomeEl != null ? (int) parseLongSafe(outcomeEl.getAttribute("points"), 0L) : 0;
         final int maxPoints = outcomeEl != null ? (int) parseLongSafe(outcomeEl.getAttribute("totalPoints"), 0L) : 0;
         final double pointsPct = outcomeEl != null ? parseDoubleSafe(outcomeEl.getAttribute("pointsPercentage"), 0.0) : 0.0;
@@ -2546,9 +2565,14 @@ public class ModernReportGenerator
 
     void writeJsGlobal(final File targetFile, final String globalVarName, final Object payload) throws IOException
     {
-        final String json = objectMapper.writeValueAsString(payload);
-        final String content = "window." + globalVarName + " = " + json + ";\n";
-        Files.writeString(targetFile.toPath(), content, StandardCharsets.UTF_8);
+        try (BufferedWriter writer = Files.newBufferedWriter(targetFile.toPath(), StandardCharsets.UTF_8))
+        {
+            writer.write("window.");
+            writer.write(globalVarName);
+            writer.write(" = ");
+            objectMapper.writer().without(JsonGenerator.Feature.AUTO_CLOSE_TARGET).writeValue(writer, payload);
+            writer.write(";\n");
+        }
     }
 
     ObjectMapper getObjectMapper()
@@ -3560,13 +3584,13 @@ public class ModernReportGenerator
         return total > 0 ? total : secs.size();
     }
 
-    private static int resolveTotalEventsCount(final Element summaryEl, final Map<String, Object> eventsBundle)
+    private static long resolveTotalEventsCount(final Element summaryEl, final Map<String, Object> eventsBundle)
     {
         final Element sumTx = firstChildElement(summaryEl, "transactions");
         final long txEvents = childLong(sumTx, "events", -1L);
         if (txEvents >= 0L)
         {
-            return (int) txEvents;
+            return txEvents;
         }
         long sum = 0L;
         final Object raw = eventsBundle.get("items");
@@ -3580,7 +3604,7 @@ public class ModernReportGenerator
                 }
             }
         }
-        return (int) sum;
+        return sum;
     }
 
     static Element firstChildElement(final Element parent, final String tagName)

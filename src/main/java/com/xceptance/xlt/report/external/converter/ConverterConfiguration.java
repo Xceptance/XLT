@@ -91,7 +91,7 @@ public class ConverterConfiguration extends AbstractConfiguration
 
                     chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 600);
                     chartsHeight = getIntProperty(PROP_CHARTS_HEIGHT, 300);
-                    chartsModernHeight = getStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
+                    chartsModernHeight = getNonEmptyStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
                                          ? getIntProperty(PROP_CHARTS_MODERN_HEIGHT, 400)
                                          : getIntProperty(PROP_CHARTS_HEIGHT, 400);
 

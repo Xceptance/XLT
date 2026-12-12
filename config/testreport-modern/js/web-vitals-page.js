@@ -140,7 +140,7 @@
       var w = worstRating(it);
       if (w === "poor") poorActions++;
       else if (w === "good") goodActions++;
-      var ref = it.lcp || it.fcp || it.cls || it.inp || it.ttfb;
+      var ref = it.lcp || it.fcp || it.cls || it.inp || it.ttfb || it.fid;
       if (ref) {
         totalSamples += (Number(ref.goodCount) || 0) + (Number(ref.improveCount) || 0) + (Number(ref.poorCount) || 0);
       }

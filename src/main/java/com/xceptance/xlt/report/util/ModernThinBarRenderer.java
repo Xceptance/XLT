@@ -18,6 +18,7 @@ package com.xceptance.xlt.report.util;
 import java.awt.Graphics2D;
 import java.awt.geom.Rectangle2D;
 
+import org.jfree.chart.axis.LogarithmicAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.plot.CrosshairState;
 import org.jfree.chart.plot.PlotRenderingInfo;
@@ -79,7 +80,11 @@ final class ModernThinBarRenderer extends XYBarRenderer
         }
 
         final double y = dataset.getYValue(series, item);
-        if (!Double.isFinite(y) || y <= 0.0)
+        final boolean isLogAxis = rangeAxis instanceof LogarithmicAxis;
+        final double baseVal = isLogAxis
+                               ? Math.max(JFreeChartUtils.MIN_VALUE_FOR_LOGARITHMIC_AXES, rangeAxis.getLowerBound())
+                               : getBase();
+        if (!Double.isFinite(y) || y == baseVal || (isLogAxis && y <= 0.0))
         {
             return;
         }
@@ -89,7 +94,6 @@ final class ModernThinBarRenderer extends XYBarRenderer
         final RectangleEdge rangeEdge = plot.getRangeAxisEdge();
 
         final double cx = domainAxis.valueToJava2D(x, dataArea, domainEdge);
-        final double baseVal = Math.max(0.0, rangeAxis.getLowerBound());
         final double y0 = rangeAxis.valueToJava2D(baseVal, dataArea, rangeEdge);
         final double y1 = rangeAxis.valueToJava2D(y, dataArea, rangeEdge);
         if (!Double.isFinite(cx) || !Double.isFinite(y0) || !Double.isFinite(y1))
@@ -103,7 +107,9 @@ final class ModernThinBarRenderer extends XYBarRenderer
         }
 
         final double scaleX = Math.max(1.0, Math.abs(g2.getTransform().getScaleX()));
+        final double scaleY = Math.max(1.0, Math.abs(g2.getTransform().getScaleY()));
         final double barW = 1.0 / scaleX;
+        final double minBarH = 1.0 / scaleY;
         final double minBarX = Math.ceil(dataArea.getMinX() * scaleX) / scaleX;
         final double maxBarX = Math.max(minBarX, (Math.floor(dataArea.getMaxX() * scaleX) / scaleX) - barW);
         final double snappedX = Math.clamp(Math.round(cx * scaleX) / scaleX, minBarX, maxBarX);
@@ -115,7 +121,7 @@ final class ModernThinBarRenderer extends XYBarRenderer
             return;
         }
 
-        final double height = Math.max(barW, bottom - top);
+        final double height = Math.max(minBarH, bottom - top);
         g2.setPaint(getItemPaint(series, item));
         g2.fill(new Rectangle2D.Double(snappedX, top, barW, height));
     }

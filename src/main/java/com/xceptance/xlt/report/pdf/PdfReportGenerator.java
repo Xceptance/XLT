@@ -27,21 +27,29 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.Reader;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URI;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 
 import javax.imageio.ImageIO;
+import javax.xml.XMLConstants;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 
+import org.htmlunit.cyberneko.parsers.DOMParser;
+import org.htmlunit.cyberneko.xerces.dom.DocumentImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xml.sax.InputSource;
 
 import com.openhtmltopdf.extend.FSStream;
 import com.openhtmltopdf.extend.FSStreamFactory;
@@ -118,13 +126,16 @@ public class PdfReportGenerator
         ParameterCheckUtils.isNotNull(outputPdfFile, "outputPdfFile");
 
         final File fallbackPdfCssFile = (pdfCssFile != null) ? pdfCssFile : resolveDefaultPdfCssFile(styleSheetFile);
-        if (outputPdfFile.getParentFile() != null)
+        final File absOutputPdfFile = outputPdfFile.getAbsoluteFile();
+        final File parentDir = absOutputPdfFile.getParentFile();
+        if (parentDir != null)
         {
-            outputPdfFile.getParentFile().mkdirs();
+            parentDir.mkdirs();
         }
 
-        // 1. Transform XML to XHTML
+        // 1. Transform XML to HTML
         final TransformerFactory factory = TransformerFactory.newInstance();
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         final Transformer transformer = factory.newTransformer(new StreamSource(styleSheetFile));
 
         if (parameters != null)
@@ -139,22 +150,42 @@ public class PdfReportGenerator
         transformer.transform(new StreamSource(inputXmlFile), new StreamResult(htmlWriter));
         final String htmlContent = htmlWriter.toString();
 
-        // Base URI for resolving relative paths (CSS, images)
-        final String baseUri = outputDir.toURI().toString();
+        // Parse HTML leniently into a W3C DOM so raw comments (&, <) or HTML5 void tags (<br>, &nbsp;) never abort PDF rendering
+        final DOMParser htmlParser = new DOMParser(DocumentImpl.class);
+        htmlParser.setProperty("http://cyberneko.org/html/properties/names/elems", "lower");
+        htmlParser.setProperty("http://cyberneko.org/html/properties/names/attrs", "lower");
+        htmlParser.parse(new InputSource(new StringReader(htmlContent)));
 
-        // 2. Render HTML to PDF via OpenHTMLtoPDF
-        try (final OutputStream os = new BufferedOutputStream(new FileOutputStream(outputPdfFile)))
+        // Base URI for resolving relative paths (CSS, images)
+        String baseUri = outputDir.toURI().toString();
+        if (!baseUri.endsWith("/"))
         {
-            final PdfRendererBuilder builder = new PdfRendererBuilder();
-            builder.useFastMode();
-            registerBundledFonts(builder);
-            builder.useProtocolsStreamImplementation(new WebpConvertingStreamFactory(fallbackPdfCssFile), "file", "http", "https");
-            builder.withHtmlContent(htmlContent, baseUri);
-            builder.toStream(os);
-            builder.run();
+            baseUri += "/";
         }
 
-        LOG.info("PDF report generated successfully: {}", outputPdfFile.getAbsolutePath());
+        // 2. Render HTML to a sibling temp PDF first, then atomically replace target so failures leave no 0-byte PDF
+        final File tempPdfFile = Files.createTempFile(parentDir.toPath(), "load-report-", ".pdf.tmp").toFile();
+        try
+        {
+            try (final OutputStream os = new BufferedOutputStream(new FileOutputStream(tempPdfFile)))
+            {
+                final PdfRendererBuilder builder = new PdfRendererBuilder();
+                builder.useFastMode();
+                registerBundledFonts(builder);
+                builder.useProtocolsStreamImplementation(new WebpConvertingStreamFactory(fallbackPdfCssFile), "file", "http", "https");
+                builder.withW3cDocument(htmlParser.getDocument(), baseUri);
+                builder.toStream(os);
+                builder.run();
+            }
+
+            Files.move(tempPdfFile.toPath(), absOutputPdfFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        finally
+        {
+            Files.deleteIfExists(tempPdfFile.toPath());
+        }
+
+        LOG.info("PDF report generated successfully: {}", absOutputPdfFile.getAbsolutePath());
     }
 
     private static void registerBundledFonts(final PdfRendererBuilder builder)
@@ -292,7 +323,10 @@ public class PdfReportGenerator
                         }
                         else if (parsedUri.getScheme() != null)
                         {
-                            in = parsedUri.toURL().openStream();
+                            final URLConnection conn = parsedUri.toURL().openConnection();
+                            conn.setConnectTimeout(5_000);
+                            conn.setReadTimeout(10_000);
+                            in = conn.getInputStream();
                         }
                         else
                         {
@@ -306,7 +340,8 @@ public class PdfReportGenerator
 
                         try (in)
                         {
-                            if (uri.toLowerCase(Locale.ROOT).endsWith(".webp"))
+                            final String path = parsedUri.getPath() != null ? parsedUri.getPath() : uri;
+                            if (path.toLowerCase(Locale.ROOT).endsWith(".webp"))
                             {
                                 final BufferedImage image = ImageIO.read(in);
                                 if (image != null)
@@ -314,8 +349,12 @@ public class PdfReportGenerator
                                     final ByteArrayOutputStream baos = new ByteArrayOutputStream();
                                     ImageIO.write(image, "PNG", baos);
                                     data = baos.toByteArray();
-                                    return;
                                 }
+                                else
+                                {
+                                    LOG.warn("Failed to decode WebP image for PDF: {}", uri);
+                                }
+                                return;
                             }
                             data = in.readAllBytes();
                         }

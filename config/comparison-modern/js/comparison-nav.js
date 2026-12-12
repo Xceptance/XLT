@@ -672,9 +672,9 @@
   function buildComparisonCellData(delta, fmtFn, unit, polarity, viewMode, opts) {
     opts = opts || {};
     var u = unit ? " " + unit : "";
-    var deadband = opts.deadband !== undefined ? opts.deadband : (polarity === "lower" ? 1.0 : 1.0);
     var isEvent = Boolean(opts.isEvent) || polarity === "warn";
     var isError = Boolean(opts.isError) || polarity === "error";
+    var deadband = opts.deadband !== undefined ? opts.deadband : (isError ? 0 : 1.0);
     var preferAbsPill = Boolean(opts.absPill);
 
     if (!delta || delta.status === "empty") {
@@ -950,7 +950,9 @@
       if (c.target > 0) decls.push("--cmp-target-w:" + Math.ceil(c.target) + "px");
       if (c.pill > 0) decls.push("--cmp-pill-w:" + Math.ceil(c.pill) + "px");
       if (decls.length) {
-        rules.push('table[data-cmp-align-id="' + uid + '"] tr:not(.drawer-row)>td:nth-child(' + colPos + "){" + decls.join(";") + "}");
+        var ruleCss = decls.join(";");
+        rules.push('table[data-cmp-align-id="' + uid + '"]>tbody>tr:not(.drawer-row)>td:nth-child(' + colPos + "){" + ruleCss + "}");
+        rules.push('table[data-cmp-align-id="' + uid + '"]>tfoot>tr>td:nth-child(' + colPos + "){" + ruleCss + "}");
       }
     });
     return rules.join("\n");
@@ -1135,7 +1137,8 @@
     };
 
     var runLabels = runs.map(function (r, idx) {
-      var tag = idx === baseIdx ? " [A]" : (idx === targetIdx ? " [B]" : "");
+      var tag = (idx === baseIdx && idx === targetIdx) ? " [A/B]"
+        : (idx === baseIdx ? " [A]" : (idx === targetIdx ? " [B]" : ""));
       var name = useHeadline
         ? (r && (r.commentHeadline || r.name) || ("Run " + (idx + 1)))
         : (r && r.name || ("Run " + (idx + 1)));
@@ -1198,6 +1201,7 @@
           name: "__min_base__",
           type: "line",
           stack: "mm",
+          stackStrategy: "all",
           yAxisIndex: 0,
           data: minVals,
           symbol: "none",
@@ -1210,6 +1214,7 @@
           name: "Min–Max",
           type: "line",
           stack: "mm",
+          stackStrategy: "all",
           yAxisIndex: 0,
           data: bandSpan,
           symbol: "none",
@@ -1277,7 +1282,7 @@
     }
 
     // 4. Median (only when P50 is not already configured in percentiles)
-    var hasP50 = sortedPcts.indexOf("50") !== -1;
+    var hasP50 = sortedPcts.some(function (p) { return Number(p) === 50; });
     var hasMedian = !hasP50 && hasAny(medianVals);
     var medianActive = hasMedian && resolveSeriesActive("median", true);
     if (hasMedian) {

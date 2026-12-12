@@ -142,7 +142,7 @@ thead {
 }
 
 tfoot {
-    display: table-footer-group;
+    display: table-row-group;
 }
 
 th, td {
@@ -174,10 +174,40 @@ td.number, td.value, th.number {
 td.key {
     font-weight: 500;
     text-align: left;
+    word-wrap: break-word;
 }
 
 td.text {
     text-align: left;
+    word-wrap: break-word;
+}
+
+td.error {
+    color: #c82333;
+    font-weight: 600;
+}
+
+td.event {
+    color: #b45309;
+    font-weight: 600;
+}
+
+.apdex-excellent    { background-color: rgb(110,160,110) !important; color: #ffffff; }
+.apdex-good         { background-color: rgb(154,189,154) !important; }
+.apdex-fair         { background-color: #e0b669          !important; }
+.apdex-poor         { background-color: rgb(217,161,161) !important; }
+.apdex-unacceptable { background-color: rgb(200,120,120) !important; color: #ffffff; }
+
+.label-chip {
+    display: inline-block;
+    padding: 0 3px;
+    margin: 1px 2px 1px 0;
+    font-size: 6.5pt;
+    line-height: 1.3;
+    border: 1px solid #cbd5e1;
+    border-radius: 2px;
+    background-color: #f1f5f9;
+    color: #334155;
 }
 
 tr:nth-child(even) td {
@@ -188,7 +218,8 @@ tr:nth-child(even) td.colgroup1 {
     background-color: #f0f4f8;
 }
 
-tr.totals td {
+tr.totals td,
+tr.totals td.colgroup1 {
     font-weight: bold;
     background-color: #e5edf5;
     border-top: 1.5px solid #2f4782;
@@ -296,7 +327,7 @@ td.no-data, p.no-data {
     border: 1px solid #f5c6cb;
     border-radius: 2px;
     color: #721c24;
-    font-family: monospace;
+    font-family: 'Roboto', monospace;
     font-size: 7pt;
     white-space: pre-wrap;
     word-wrap: break-word;
@@ -490,8 +521,13 @@ td.no-data, p.no-data {
     vertical-align: top;
 }
 
+/* Code & Preformatted */
+code, pre {
+    font-family: 'Roboto', monospace;
+}
+
 /* Hide interactive components */
-input, button, form, .filter, .clear-input, .c-tabs-nav, .backlink, .no-print, .more, .more-show, .more-hide, a.cluetip {
+input, button, form, .filter, .clear-input, .c-tabs-nav, .backlink, .no-print, .more, .more-show, .more-hide, a.cluetip, .cluetip-data {
     display: none;
 }
 

@@ -2312,7 +2312,7 @@
         catBar.hidden = false;
         var labelCounts = new Map();
         tableItems.forEach(function (it) {
-          var seen = {};
+          var seen = Object.create(null);
           (it.labels || []).forEach(function (lbl) {
             if (!seen[lbl]) {
               seen[lbl] = true;

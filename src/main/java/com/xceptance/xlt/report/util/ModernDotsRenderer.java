@@ -249,6 +249,7 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
+            final Ellipse2D.Double dot = new Ellipse2D.Double();
             int lastLevel = -1;
             for (int i = 0; i < count; i++)
             {
@@ -285,7 +286,8 @@ final class ModernDotsRenderer extends AbstractXYItemRenderer
                 }
                 final double size = CROWDING_SIZES[level];
                 final double half = size * 0.5;
-                g2.fill(new Ellipse2D.Double(cx - half, cy - half, size, size));
+                dot.setFrame(cx - half, cy - half, size, size);
+                g2.fill(dot);
             }
         }
         finally

@@ -163,8 +163,8 @@ final class ModernSplitRangeAxis extends NumberAxis
     ModernSplitRangeAxis(final String label, final double splitValue, final double upperMax)
     {
         super(label);
-        this.splitValue = Math.max(1.0, splitValue);
-        this.upperMax = Math.max(this.splitValue * 1.5, upperMax);
+        this.splitValue = (Double.isFinite(splitValue) && splitValue >= 1.0) ? splitValue : 1.0;
+        this.upperMax = (Double.isFinite(upperMax) && upperMax > this.splitValue * 1.5) ? upperMax : (this.splitValue * 1.5);
         this.logUpperSpan = Math.log(this.upperMax / this.splitValue);
         this.unitSuffix = extractUnitSuffix(label);
 
@@ -217,7 +217,7 @@ final class ModernSplitRangeAxis extends NumberAxis
 
         final double yTearBottom = yBottom - lowerPx;
         final double yTearTop = yTearBottom - tearPx;
-        final double upperUsableBottom = Math.max(yTop + 1.0, yTearTop - UPPER_BOTTOM_CUSHION_PX);
+        final double upperUsableBottom = Math.min(yTearTop, Math.max(yTop + 1.0, yTearTop - UPPER_BOTTOM_CUSHION_PX));
         final double upperUsableHeight = Math.max(1.0, upperUsableBottom - yTop);
 
         return new SplitLayout(yTop, yTearTop, yTearBottom, yBottom, lowerPx, tearPx, upperPx, upperUsableBottom, upperUsableHeight);
@@ -405,8 +405,8 @@ final class ModernSplitRangeAxis extends NumberAxis
             return chosen;
         }
 
-        final int minDecade = (int) Math.floor(Math.log10(Math.max(1.0, splitValue)));
-        final int maxDecade = (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)));
+        final int minDecade = Math.max(0, (int) Math.floor(Math.log10(Math.max(1.0, splitValue))));
+        final int maxDecade = Math.min(308, Math.max(minDecade, (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)))));
         final double minVal = splitValue * 1.12;
         final double maxVal = upperMax * 0.90;
 
@@ -449,8 +449,8 @@ final class ModernSplitRangeAxis extends NumberAxis
             occupiedYs.add(valueToJava2D(v, dataArea, edge));
         }
 
-        final int minDecade = (int) Math.floor(Math.log10(Math.max(1.0, splitValue)));
-        final int maxDecade = (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)));
+        final int minDecade = Math.max(0, (int) Math.floor(Math.log10(Math.max(1.0, splitValue))));
+        final int maxDecade = Math.min(308, Math.max(minDecade, (int) Math.ceil(Math.log10(Math.max(1.0, upperMax)))));
         final double minVal = splitValue * 1.04;
         final double maxVal = upperMax * 0.97;
 

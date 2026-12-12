@@ -958,6 +958,10 @@ public final class JFreeChartUtils
             {
                 totalCount += adjustPercentilePool(item, pooledBins, 1);
             }
+            else if (item.getValue() != null && java.lang.Double.isFinite(item.getValue().doubleValue()))
+            {
+                totalCount += adjustPercentilePool(item, pooledBins, 1);
+            }
         }
         if (totalCount <= 0L)
         {
@@ -1135,28 +1139,29 @@ public final class JFreeChartUtils
                                         final String rangeAxisTitle, final boolean showDots, final boolean isRuntimePlot,
                                         final ChartScale chartScale, final int cappingValue)
     {
-        final boolean densityMode = modernChartStyle && showDots && modernChartValueDisplay == ChartValueDisplay.DENSITY;
-        final MovingAverageConfiguration effectiveMaConfig = (modernChartStyle && showDots)
-                                                                                            ? ((movingAverageConfig != null)
-                                                                                                                             ? movingAverageConfig
-                                                                                                                             : inferMovingAverageConfig(movingAverageSeries))
-                                                                                            : null;
+        final boolean modern = modernChartStyle;
+        final boolean densityMode = modern && showDots && modernChartValueDisplay == ChartValueDisplay.DENSITY;
+        final MovingAverageConfiguration effectiveMaConfig = (modern && showDots)
+                                                                                    ? ((movingAverageConfig != null)
+                                                                                                                     ? movingAverageConfig
+                                                                                                                     : inferMovingAverageConfig(movingAverageSeries))
+                                                                                    : null;
         final double[] activePcts = modernRuntimePercentiles;
-        final MovingPercentileResult runtimePctResult = (modernChartStyle && showDots && isRuntimePlot)
-                                                                                                        ? computeMovingPercentiles(series,
-                                                                                                                                   effectiveMaConfig,
-                                                                                                                                   activePcts,
-                                                                                                                                   densityMode)
-                                                                                                        : null;
+        final MovingPercentileResult runtimePctResult = (modern && showDots && isRuntimePlot)
+                                                                                                ? computeMovingPercentiles(series,
+                                                                                                                           effectiveMaConfig,
+                                                                                                                           activePcts,
+                                                                                                                           densityMode)
+                                                                                                : null;
 
         // Automatically activate split linear + log-compressed outlier axis when extreme outliers compress modern linear runtime plots
-        final ModernSplitRangeAxis splitAxis = (modernChartStyle && showDots && isRuntimePlot && chartScale == ChartScale.LINEAR &&
+        final ModernSplitRangeAxis splitAxis = (modern && showDots && isRuntimePlot && chartScale == ChartScale.LINEAR &&
                                                 cappingValue <= 0 && modernOutlierSplitRatio > 0.0)
-                                                                                                    ? computeAutoSplitAxis(series,
-                                                                                                                           movingAverageSeries,
-                                                                                                                           runtimePctResult,
-                                                                                                                           rangeAxisTitle)
-                                                                                                    : null;
+                                                                                            ? computeAutoSplitAxis(series,
+                                                                                                                   movingAverageSeries,
+                                                                                                                   runtimePctResult,
+                                                                                                                   rangeAxisTitle)
+                                                                                            : null;
 
         // Build non-mutating adjusted copies for logarithmic axes so shared TimeSeries remain thread-safe across tasks
         final TimeSeries effectiveSeries = (chartScale == ChartScale.LOGARITHMIC) ? adjustSeriesForLogarithmicAxes(series) : series;
@@ -1178,7 +1183,7 @@ public final class JFreeChartUtils
             plot = new XYPlot(null, domainAxis, rangeAxis, null);
         }
 
-        if (modernChartStyle && showDots && densityMode)
+        if (modern && showDots && densityMode)
         {
             int nextSlot = 0;
 
@@ -1253,7 +1258,7 @@ public final class JFreeChartUtils
                 plot.setDataset(nextSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
             }
         }
-        else if (modernChartStyle && showDots)
+        else if (modern && showDots)
         {
             int nextSlot = 0;
 
@@ -1323,7 +1328,7 @@ public final class JFreeChartUtils
             final XYLineAndShapeRenderer lineRenderer = createLineRenderer(lineColor);
             lineRenderer.setSeriesVisibleInLegend(0, !showDots);
 
-            final int lineSlot = (modernChartStyle && effectiveMovingAverageSeries == null && !showDots) ? 0 : 2;
+            final int lineSlot = (modern && effectiveMovingAverageSeries == null && !showDots) ? 0 : 2;
             plot.setRenderer(lineSlot, lineRenderer);
             plot.setDataset(lineSlot, new MinMaxTimeSeriesCollection(effectiveSeries));
         }
@@ -1510,13 +1515,27 @@ public final class JFreeChartUtils
         final long[] times = new long[n];
         final double[] values = new double[n];
         final long[] weights = new long[n];
+        boolean allNonNegative = true;
 
         for (int i = 0; i < n; i++)
         {
             final TimeSeriesDataItem item = series.getDataItem(i);
             times[i] = item.getPeriod().getFirstMillisecond();
-            values[i] = item.getValue() != null ? item.getValue().doubleValue() : 0.0;
-            weights[i] = extractSampleWeight(item);
+            final double v = item.getValue() != null ? item.getValue().doubleValue() : 0.0;
+            if (java.lang.Double.isFinite(v))
+            {
+                values[i] = v;
+                weights[i] = extractSampleWeight(item);
+                if (v < 0.0)
+                {
+                    allNonNegative = false;
+                }
+            }
+            else
+            {
+                values[i] = 0.0;
+                weights[i] = 0L;
+            }
         }
 
         final long halfWindowMs = computeHalfWindowMs(times, movingAverageConfig);
@@ -1537,18 +1556,28 @@ public final class JFreeChartUtils
             while (right + 1 < n && times[right + 1] <= tHi)
             {
                 right++;
-                weightedSum += values[right] * weights[right];
-                weightSum += weights[right];
+                if (weights[right] > 0L)
+                {
+                    weightedSum += values[right] * weights[right];
+                    weightSum += weights[right];
+                }
             }
 
             while (left < right && times[left] < tLo)
             {
-                weightedSum -= values[left] * weights[left];
-                weightSum -= weights[left];
+                if (weights[left] > 0L)
+                {
+                    weightedSum -= values[left] * weights[left];
+                    weightSum -= weights[left];
+                }
                 left++;
             }
 
-            final double avg = weightSum > 0L ? (weightedSum / weightSum) : values[i];
+            double avg = weightSum > 0L ? (weightedSum / weightSum) : (weights[i] > 0L ? values[i] : 0.0);
+            if (allNonNegative && avg < 0.0)
+            {
+                avg = 0.0;
+            }
             result.add(series.getTimePeriod(i), avg);
         }
 
@@ -1759,7 +1788,8 @@ public final class JFreeChartUtils
         if (hasDoubleMinMax)
         {
             computeDoubleSeriesBand(series, times, halfWindowMs, minT, maxT, p25, p75);
-            return new MovingPercentileResult(pctSeries, highestPct, coreP95, upperThresholds, lowerThresholds, p25, p75,
+            Arrays.fill(upperThresholds, java.lang.Double.POSITIVE_INFINITY);
+            return new MovingPercentileResult(new TimeSeries[0], 0.0, coreP95, upperThresholds, lowerThresholds, p25, p75,
                                               highVolumeDensity);
         }
 
@@ -1918,6 +1948,37 @@ public final class JFreeChartUtils
                                                 final long maxT, final double[] p25, final double[] p75)
     {
         final int n = times.length;
+        // Pre-extract finite sample arrays once so the sliding-window loop avoids O(n * window) item/array cloning
+        final double[][] bucketValues = new double[n][];
+        for (int k = 0; k < n; k++)
+        {
+            final TimeSeriesDataItem item = series.getDataItem(k);
+            if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+            {
+                final double[] raw = doubleItem.getMinMaxValue().getDisplayValues();
+                int f = 0;
+                for (final double v : raw)
+                {
+                    if (java.lang.Double.isFinite(v))
+                    {
+                        raw[f++] = v;
+                    }
+                }
+                bucketValues[k] = (f == raw.length) ? raw : Arrays.copyOf(raw, f);
+            }
+            else if (item.getValue() != null && java.lang.Double.isFinite(item.getValue().doubleValue()))
+            {
+                bucketValues[k] = new double[]
+                    {
+                        item.getValue().doubleValue()
+                    };
+            }
+            else
+            {
+                bucketValues[k] = new double[0];
+            }
+        }
+
         int left = 0;
         int right = -1;
         double[] scratch = new double[64];
@@ -1940,33 +2001,15 @@ public final class JFreeChartUtils
             int count = 0;
             for (int k = left; k <= right; k++)
             {
-                final TimeSeriesDataItem item = series.getDataItem(k);
-                if (item instanceof DoubleMinMaxTimeSeriesDataItem doubleItem)
+                final double[] vals = bucketValues[k];
+                if (vals.length > 0)
                 {
-                    final double[] vals = doubleItem.getMinMaxValue().getDisplayValues();
                     if (count + vals.length > scratch.length)
                     {
                         scratch = Arrays.copyOf(scratch, Math.max(scratch.length * 2, count + vals.length));
                     }
-                    for (final double v : vals)
-                    {
-                        if (java.lang.Double.isFinite(v))
-                        {
-                            scratch[count++] = v;
-                        }
-                    }
-                }
-                else if (item.getValue() != null)
-                {
-                    final double v = item.getValue().doubleValue();
-                    if (java.lang.Double.isFinite(v))
-                    {
-                        if (count + 1 > scratch.length)
-                        {
-                            scratch = Arrays.copyOf(scratch, scratch.length * 2);
-                        }
-                        scratch[count++] = v;
-                    }
+                    System.arraycopy(vals, 0, scratch, count, vals.length);
+                    count += vals.length;
                 }
             }
 
@@ -2424,7 +2467,7 @@ public final class JFreeChartUtils
     static BufferedImage renderChart(final JFreeChart chart, final int chartWidth, final int chartHeight)
     {
         final boolean modern = modernChartStyle;
-        final XltChartTheme theme = getActiveChartTheme();
+        final XltChartTheme theme = getActiveChartTheme(modern);
 
         // first of all apply the active XLT chart theme to the chart
         theme.apply(chart);
@@ -2501,7 +2544,12 @@ public final class JFreeChartUtils
 
     private static XltChartTheme getActiveChartTheme()
     {
-        return modernChartStyle ? MODERN_CHART_THEME : DEFAULT_CHART_THEME;
+        return getActiveChartTheme(modernChartStyle);
+    }
+
+    private static XltChartTheme getActiveChartTheme(final boolean modern)
+    {
+        return modern ? MODERN_CHART_THEME : DEFAULT_CHART_THEME;
     }
 
     /**
@@ -2935,7 +2983,16 @@ public final class JFreeChartUtils
                 final float labelX = (float) (x + 5.5);
 
                 // Exact total label aligned with the cumulative curve endpoint
-                final String totalText = ModernErrorRateAxis.formatTotalCount(totalErrors);
+                String totalText = ModernErrorRateAxis.formatTotalCount(totalErrors);
+                final double availW = dataArea.getWidth() - 6.5;
+                if (valFm.stringWidth(totalText) > availW && totalErrors >= 10_000L)
+                {
+                    totalText = String.format(Locale.US, "%.1fk", totalErrors / 1_000.0).replace(".0k", "k");
+                    if (valFm.stringWidth(totalText) > availW)
+                    {
+                        totalText = Math.round(totalErrors / 1_000.0) + "k";
+                    }
+                }
                 final double totalBaseline = Math.max(yTop + valFm.getAscent(), yTotal + (valFm.getAscent() - valFm.getDescent()) * 0.5);
                 g2.setPaint(MODERN_COLOR_ERROR_AVG);
                 g2.drawString(totalText, labelX, (float) totalBaseline);
@@ -2954,10 +3011,14 @@ public final class JFreeChartUtils
                     }
                 }
 
-                // Baseline "0" label kept cleanly inside dataArea
-                g2.setFont(valueFont);
-                g2.setPaint(MODERN_COLOR_ERROR_AVG);
-                g2.drawString("0", labelX, (float) (yBottom - 1.0));
+                // Baseline "0" label kept cleanly inside dataArea when vertical clearance allows
+                final double zeroBaseline = yBottom - 1.0;
+                if (totalBaseline + 2.0 < zeroBaseline - valFm.getAscent())
+                {
+                    g2.setFont(valueFont);
+                    g2.setPaint(MODERN_COLOR_ERROR_AVG);
+                    g2.drawString("0", labelX, (float) zeroBaseline);
+                }
             }
             finally
             {
@@ -3178,6 +3239,7 @@ public final class JFreeChartUtils
             }
             else if (item.getValue() != null && java.lang.Double.isFinite(item.getValue().doubleValue()))
             {
+                adjustPercentilePool(item, pooledBins, 1);
                 globalMin = Math.min(globalMin, item.getValue().doubleValue());
             }
             final double bucketMax = extractBucketMax(item);
@@ -3187,7 +3249,8 @@ public final class JFreeChartUtils
             }
         }
 
-        if (totalSamples < MIN_SPLIT_TOTAL_SAMPLES || populatedBuckets < MIN_SPLIT_POPULATED_BUCKETS || globalMax < MIN_SPLIT_GLOBAL_MAX)
+        if (globalMin < 0.0 || totalSamples < MIN_SPLIT_TOTAL_SAMPLES || populatedBuckets < MIN_SPLIT_POPULATED_BUCKETS
+            || globalMax < MIN_SPLIT_GLOBAL_MAX)
         {
             return null;
         }

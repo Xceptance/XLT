@@ -3,6 +3,7 @@
 
     <xsl:template name="scorecard-summary">
         <xsl:param name="scorecardXmlUrl" select="''" />
+        <xsl:param name="pageBreak" select="'false'" />
         <xsl:variable name="docUrl">
             <xsl:choose>
                 <xsl:when test="string-length($scorecardXmlUrl) &gt; 0">
@@ -15,6 +16,9 @@
         </xsl:variable>
         <xsl:variable name="scorecardDoc" select="document($docUrl, /)" />
         <xsl:if test="$scorecardDoc/scorecard/outcome">
+            <xsl:if test="string($pageBreak) = 'true'">
+                <div class="page-break"></div>
+            </xsl:if>
             <xsl:variable name="scorecard" select="$scorecardDoc/scorecard" />
             <xsl:variable name="outcome" select="$scorecard/outcome" />
             <xsl:variable name="config" select="$scorecard/configuration" />
@@ -65,8 +69,17 @@
                                     The test achieved <b><xsl:value-of select="$outcome/@points" /></b> of <b><xsl:value-of select="$outcome/@totalPoints" /></b> points
                                     (<b><xsl:value-of select="$outcome/@pointsPercentage" />%</b>).
                                 </xsl:if>
-                                <xsl:if test="$ratingDef">
-                                    <xsl:text> </xsl:text>Rating: <b><xsl:value-of select="$ratingDef/@name" /></b>
+                                <xsl:if test="string-length($ratingId) &gt; 0 or $ratingDef">
+                                    <xsl:text> </xsl:text>Rating: <b>
+                                        <xsl:choose>
+                                            <xsl:when test="string-length($ratingDef/@name) &gt; 0">
+                                                <xsl:value-of select="$ratingDef/@name" />
+                                            </xsl:when>
+                                            <xsl:otherwise>
+                                                <xsl:value-of select="$ratingId" />
+                                            </xsl:otherwise>
+                                        </xsl:choose>
+                                    </b>
                                     <xsl:if test="string-length($ratingDef/description) &gt; 0">
                                         - <i><xsl:value-of select="$ratingDef/description" /></i>
                                     </xsl:if>
@@ -121,7 +134,7 @@
                         </xsl:if>
 
                         <!-- Failed Rules Section -->
-                        <xsl:variable name="failedRules" select="$outcome/groups/group/rules/rule[result = 'FAILED' or @testFailed = 'true']" />
+                        <xsl:variable name="failedRules" select="$outcome/groups/group/rules/rule[result = 'FAILED' or result = 'ERROR' or @testFailed = 'true']" />
                         <xsl:choose>
                             <xsl:when test="count($failedRules) &gt; 0">
                                 <h3>Failed Rules (<xsl:value-of select="count($failedRules)" />)</h3>
@@ -162,7 +175,11 @@
                                                     </xsl:choose>
                                                 </td>
                                                 <td class="value" style="text-align: center;">
-                                                    <span class="scorecard-badge failed">FAILED</span>
+                                                    <xsl:variable name="ruleRes" select="result" />
+                                                    <xsl:variable name="ruleResLower" select="translate($ruleRes, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')" />
+                                                    <span class="scorecard-badge {$ruleResLower}">
+                                                        <xsl:value-of select="$ruleRes" />
+                                                    </span>
                                                 </td>
                                                 <td class="value text">
                                                     <xsl:choose>

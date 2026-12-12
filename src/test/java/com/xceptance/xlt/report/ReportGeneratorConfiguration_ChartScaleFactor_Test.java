@@ -98,6 +98,7 @@ public class ReportGeneratorConfiguration_ChartScaleFactor_Test extends ReportGe
                 JUnitParamsUtils.wrapParams("abc"),
                 JUnitParamsUtils.wrapParams("NaN"),
                 JUnitParamsUtils.wrapParams("Infinity"),
+                JUnitParamsUtils.wrapParams("200"),
                 JUnitParamsUtils.wrapParams("")
             };
     }

@@ -1021,3 +1021,131 @@ test("comparison-workbench.js: empty filter shows 'No matching item', xlt-cmp-ch
   assert.equal(wbName.textContent, "No matching item");
   assert.equal(wbBadge.hidden, true);
 });
+
+test("Phase 3 & 4 fixes: safeHref allowFile, sanitizeRichHtml DOM clobbering, zero-error HTTP KPI, +Inf sort, P50 dedup, negative Min-Max stack, regression classification", () => {
+  // 1. safeHref blocks file: by default, permits when allowFile: true
+  const utilSandbox = createSandbox();
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), utilSandbox.context);
+  const UI = utilSandbox.window.XLT_UI;
+  assert.equal(UI.safeHref("file:///C:/results/dump/index.html", ""), "");
+  assert.equal(UI.safeHref("file:///C:/results/dump/index.html", "", { allowFile: true }), "file:///C:/results/dump/index.html");
+  assert.equal(UI.safeHref("javascript:alert(1)", "", { allowFile: true }), "");
+
+  // 2. sanitizeRichHtml strips id attributes and <plaintext>/<xmp> in both DOMParser and fallback regex modes
+  const dirty = '<div id="sec-kpis" onclick="evil()">hi</div><plaintext>swallow';
+  const cleaned = UI.sanitizeRichHtml(dirty);
+  assert.doesNotMatch(cleaned, /id="sec-kpis"/i);
+  assert.doesNotMatch(cleaned, /onclick=/i);
+  assert.doesNotMatch(cleaned, /<plaintext/i);
+
+  // 3. Negative Min-Max trajectory band uses stackStrategy: "all" and P50 dedup skips Median
+  const { context: navCtx, window: navWin } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "trend",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      runs: [{ idx: 0, name: "R1" }, { idx: 1, name: "R2" }],
+      testReportConfig: { runtimePercentiles: ["50", "95"] }
+    }
+  });
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), navCtx);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), navCtx);
+  navWin.XLT_CMP.setTrajectorySelection({ minmax: true, median: true });
+  const traj = navWin.XLT_CMP.buildTrajectoryConfig({
+    runs: [{ idx: 0, name: "R1" }, { idx: 1, name: "R2" }],
+    runMetrics: [
+      { min: -10, mean: 5, median: 4, max: 20, percentiles: { "50": 4, "95": 18 } },
+      { min: -5, mean: 8, median: 7, max: 25, percentiles: { "50": 7, "95": 22 } }
+    ],
+    pcts: ["50", "95"],
+    valueUnit: ""
+  });
+  const capturedOpt = traj.echartOption;
+  const mmBase = capturedOpt.series.find((s) => s.name === "__min_base__");
+  const mmBand = capturedOpt.series.find((s) => s.name === "Min–Max");
+  assert.equal(mmBase.stackStrategy, "all");
+  assert.equal(mmBand.stackStrategy, "all");
+  assert.equal(capturedOpt.series.some((s) => s.name === "Median"), false);
+
+  // 4. Healthy zero-error run renders "0" instead of "—" in Network HTTP Errors KPI
+  const netKpis = createMockElement("div", { id: "net-kpis" });
+  const netSub = createMockElement("div", { id: "net-subtitle" });
+  const { context: netCtx } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "diff",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      runs: [
+        { idx: 0, name: "R1", hits: 1000, bytesSent: 5000, bytesReceived: 20000, durationSec: 60 },
+        { idx: 1, name: "R2", hits: 1200, bytesSent: 6000, bytesReceived: 24000, durationSec: 60 }
+      ]
+    },
+    XLT_NETWORK: {
+      available: true,
+      responseCodes: [{ code: "200", statusText: "OK", runs: [1000, 1200] }],
+      requestMethods: [],
+      contentTypes: [],
+      hosts: []
+    },
+    elementsById: {
+      "net-kpis": netKpis,
+      "net-subtitle": netSub
+    }
+  });
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), netCtx);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), netCtx);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-pages.js"), netCtx);
+  netCtx.window.XltComparisonPages.init("network");
+  netCtx.document.dispatchEvent({ type: "DOMContentLoaded" });
+  assert.match(netKpis.innerHTML, /HTTP Errors \(4xx\/5xx\)[\s\S]*?<span class="cmp-kpi-curr">0<\/span>/);
+  assert.match(netKpis.innerHTML, /from 0/);
+
+  // 5. Workbench regression status does not misclassify +400% latency spike with errors 2->1 as "improved"
+  const wbElements = {
+    "wb-name": createMockElement("span", { id: "wb-name" }),
+    "wb-badge": createMockElement("span", { id: "wb-badge" }),
+    "wb-counter": createMockElement("span", { id: "wb-counter" }),
+    "wb-prev": createMockElement("button", { id: "wb-prev" }),
+    "wb-next": createMockElement("button", { id: "wb-next" }),
+    "wb-kpis": createMockElement("div", { id: "wb-kpis" }),
+    "wb-tabs": createMockElement("div", { id: "wb-tabs" }),
+    "cmp-table-controls": createMockElement("div", { id: "cmp-table-controls" }),
+    "dir-filter-input": createMockElement("input", { id: "dir-filter-input" })
+  };
+  const wbThead = createMockElement("thead");
+  const wbTbody = createMockElement("tbody");
+  const wbTfoot = createMockElement("tfoot");
+  const wbTable = createMockElement("table", { id: "dir-table", children: [wbThead, wbTbody, wbTfoot] });
+  wbTable.tHead = wbThead;
+  wbTable.tBodies = [wbTbody];
+  wbTable.tFoot = wbTfoot;
+  wbElements["dir-table"] = wbTable;
+  const { context: wbCtx, window: wbWin } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "diff",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      runs: [{ idx: 0, name: "R1" }, { idx: 1, name: "R2" }],
+      testReportConfig: { runtimePercentiles: ["50", "95"] }
+    },
+    elementsById: wbElements,
+    queryMap: { "#dir-table thead": [wbThead], "#dir-table tbody": [wbTbody], "#dir-table tfoot": [wbTfoot] }
+  });
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), wbCtx);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), wbCtx);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-workbench.js"), wbCtx);
+  wbWin.XltComparisonWorkbench.init({
+    badgeLabel: "REQ",
+    items: [
+      { key: "SlowSpike", name: "SlowSpike", runs: [{ count: 100, rate: 1, cph: 3600, errors: 2, mean: 100, median: 90, min: 10, max: 200, percentiles: { "50": 90, "95": 180 } }, { count: 100, rate: 1, cph: 3600, errors: 1, mean: 500, median: 450, min: 10, max: 900, percentiles: { "50": 450, "95": 800 } }] }
+    ]
+  });
+  assert.doesNotMatch(wbThead.innerHTML, />Median</);
+  const regBtn = wbElements["cmp-table-controls"].querySelector('[data-status-filter="regressed"]');
+  if (regBtn) {
+    assert.match(regBtn.textContent || "", /\(1\)/);
+  }
+});

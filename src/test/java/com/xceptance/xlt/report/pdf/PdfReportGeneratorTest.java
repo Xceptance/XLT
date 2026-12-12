@@ -29,8 +29,12 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.Assert;
 import org.junit.Before;
@@ -97,7 +101,7 @@ public class PdfReportGeneratorTest extends ReportGeneratorConfigurationTestBase
         g.setColor(Color.BLUE);
         g.drawString("Transaction Overview Chart", 50, 50);
         g.dispose();
-        ImageIO.write(img, "webp", new File(txChartDir, "Transactions.webp"));
+        ImageIO.write(img, "webp", new File(txChartDir, "All Transactions.webp"));
 
         // Define expected output PDF file location
         final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
@@ -125,6 +129,9 @@ public class PdfReportGeneratorTest extends ReportGeneratorConfigurationTestBase
             Assert.assertEquals(5, read);
             Assert.assertEquals("%PDF-", new String(header));
         }
+
+        // Verify the transcoded WebP chart image was actually embedded in the PDF
+        Assert.assertTrue("Expected at least 1 embedded PDImageXObject from WebP chart", countEmbeddedImages(outputPdfFile) >= 1);
     }
 
     /**
@@ -483,7 +490,104 @@ public class PdfReportGeneratorTest extends ReportGeneratorConfigurationTestBase
                               text.contains("Latency target \u2264 250 ms \u2014 steady run"));
             Assert.assertFalse("Expected no WinAnsi '#' substitution in PDF text",
                                text.contains("Latency target # 250 ms"));
+            Assert.assertEquals("Expected zero embedded images when chartsEnabled=false", 0, countEmbeddedImages(doc));
         }
+    }
+
+    @Test
+    public void testGeneratePdfReport_PlainCommentAndHtml5MarkdownAndStringChartsFalse() throws Exception
+    {
+        final File targetDir = tempFolder.newFolder("report-output-html5-comments");
+        final File txChartDir = new File(targetDir, "charts/transactions");
+        final File agentChartDir = new File(targetDir, "charts/agents/All Agents");
+        txChartDir.mkdirs();
+        agentChartDir.mkdirs();
+        final BufferedImage img = new BufferedImage(200, 100, BufferedImage.TYPE_INT_RGB);
+        ImageIO.write(img, "webp", new File(txChartDir, "All Transactions.webp"));
+        ImageIO.write(img, "webp", new File(agentChartDir, "CpuUsage.webp"));
+
+        String xmlContent = FileUtils.readFileToString(sampleXmlFile, StandardCharsets.UTF_8);
+        final String commentXml = "<comments>"
+                                  + "<string>Checkout &amp; Cart baseline \u2014 target &lt; 500ms</string>"
+                                  + "<string>&lt;p&gt;First&lt;br&gt;Second&amp;nbsp;line&lt;hr&gt;&lt;/p&gt;</string>"
+                                  + "</comments>";
+        xmlContent = xmlContent.replace("</configuration>", commentXml + "</configuration>");
+        final File customXml = new File(targetDir, "testreport.xml");
+        FileUtils.writeStringToFile(customXml, xmlContent, StandardCharsets.UTF_8);
+
+        final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+        final Map<String, Object> parameters = new HashMap<>();
+        parameters.put("productName", "XLT");
+        parameters.put("productVersion", "10.0.0");
+        parameters.put("productUrl", "https://www.xceptance.com");
+        parameters.put("scorecardPresent", "false");
+        parameters.put("pdfReportPresent", "true");
+        parameters.put("chartsEnabled", "false");
+        parameters.put("agentChartsEnabled", "true");
+
+        PdfReportGenerator.generatePdfReport(customXml, targetDir, styleSheetFile, outputPdfFile, parameters);
+        Assert.assertTrue("PDF must succeed with raw &, <, <br>, <hr>, &nbsp; in comments", outputPdfFile.length() > 0);
+
+        try (PDDocument doc = PDDocument.load(outputPdfFile))
+        {
+            final String text = new PDFTextStripper().getText(doc);
+            Assert.assertTrue("Plain comment must survive rendering", text.contains("Checkout & Cart baseline"));
+            Assert.assertEquals("String 'false' for chartsEnabled must suppress all charts including Agent Summary",
+                                0, countEmbeddedImages(doc));
+        }
+    }
+
+    @Test
+    public void testGeneratePdfReport_FailureLeavesNoZeroByteDestinationFile() throws Exception
+    {
+        final File targetDir = tempFolder.newFolder("report-output-failure");
+        final File missingXml = new File(targetDir, "missing.xml");
+        final File brokenXsl = new File(targetDir, "broken.xsl");
+        Files.writeString(missingXml.toPath(), "<testreport/>", StandardCharsets.UTF_8);
+        Files.writeString(brokenXsl.toPath(),
+                          "<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>"
+                                              + "<xsl:template match='/'><xsl:message terminate='yes'>fail</xsl:message></xsl:template>"
+                                              + "</xsl:stylesheet>",
+                          StandardCharsets.UTF_8);
+        final File outputPdfFile = new File(targetDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+
+        try
+        {
+            PdfReportGenerator.generatePdfReport(missingXml, targetDir, brokenXsl, outputPdfFile, Map.of());
+            Assert.fail("Expected PDF rendering failure on minimal non-HTML root");
+        }
+        catch (final Exception expected)
+        {
+            Assert.assertFalse("Failed PDF generation must not leave a 0-byte destination file", outputPdfFile.exists());
+        }
+    }
+
+    private static int countEmbeddedImages(final File pdfFile) throws Exception
+    {
+        try (PDDocument doc = PDDocument.load(pdfFile))
+        {
+            return countEmbeddedImages(doc);
+        }
+    }
+
+    private static int countEmbeddedImages(final PDDocument doc) throws Exception
+    {
+        int count = 0;
+        for (final PDPage page : doc.getPages())
+        {
+            final PDResources resources = page.getResources();
+            if (resources != null)
+            {
+                for (final COSName name : resources.getXObjectNames())
+                {
+                    if (resources.getXObject(name) instanceof PDImageXObject)
+                    {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
     }
 
     private static Map<?, ?> readJsGlobalMap(final File jsFile, final ObjectMapper mapper) throws Exception

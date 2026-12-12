@@ -8,13 +8,21 @@
         <xsl:param name="name"/>
         <xsl:param name="element"/>
         <xsl:param name="link"/>
+        <xsl:param name="showLinks" select="'true'"/>
 
         <tr>
             <!-- name -->
             <td class="key">
-                <a href="{$link}.html">
-                    <xsl:value-of select="$name"/>
-                </a>
+                <xsl:choose>
+                    <xsl:when test="string($showLinks) = 'true'">
+                        <a href="{$link}.html">
+                            <xsl:value-of select="$name"/>
+                        </a>
+                    </xsl:when>
+                    <xsl:otherwise>
+                        <xsl:value-of select="$name"/>
+                    </xsl:otherwise>
+                </xsl:choose>
             </td>
 
             <!-- count -->

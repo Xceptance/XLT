@@ -2,6 +2,7 @@
 <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
 
     <xsl:template name="summary">
+        <xsl:param name="showLinks" select="'true'"/>
 
         <div class="section" id="summary">
             <xsl:call-template name="headline-summary"/>
@@ -70,21 +71,25 @@
                                 <xsl:with-param name="name" select="'Transactions'"/>
                                 <xsl:with-param name="link" select="'transactions'"/>
                                 <xsl:with-param name="element" select="summary/transactions"/>
+                                <xsl:with-param name="showLinks" select="$showLinks"/>
                             </xsl:call-template>
                             <xsl:call-template name="summary-timer-row">
                                 <xsl:with-param name="name" select="'Actions'"/>
                                 <xsl:with-param name="link" select="'actions'"/>
                                 <xsl:with-param name="element" select="summary/actions"/>
+                                <xsl:with-param name="showLinks" select="$showLinks"/>
                             </xsl:call-template>
                             <xsl:call-template name="summary-timer-row">
                                 <xsl:with-param name="name" select="'Requests'"/>
                                 <xsl:with-param name="link" select="'requests'"/>
                                 <xsl:with-param name="element" select="summary/requests"/>
+                                <xsl:with-param name="showLinks" select="$showLinks"/>
                             </xsl:call-template>
                             <xsl:call-template name="summary-timer-row">
                                 <xsl:with-param name="name" select="'Custom Timers'"/>
                                 <xsl:with-param name="link" select="'custom-timers'"/>
                                 <xsl:with-param name="element" select="summary/customTimers"/>
+                                <xsl:with-param name="showLinks" select="$showLinks"/>
                             </xsl:call-template>
                         </tbody>
                     </table>

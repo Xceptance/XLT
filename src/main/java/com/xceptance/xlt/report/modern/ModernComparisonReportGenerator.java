@@ -70,6 +70,8 @@ public class ModernComparisonReportGenerator
 
     private static final List<String> SUMMARY_TIERS = List.of("transactions", "actions", "requests", "customTimers", "pageLoadTimings");
 
+    private static final String AGGREGATE_ITEM_KEY = "\u0000__aggregate__";
+
     private static final List<String> WEB_VITAL_METRICS = List.of("lcp", "cls", "inp", "fcp", "fid", "ttfb");
 
     private static final List<String> SHARED_JS_ASSETS = List.of("theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
@@ -408,7 +410,8 @@ public class ModernComparisonReportGenerator
             final long durationSec = ModernReportGenerator.childLong(generalEl, "duration", 0L);
             final long startTimeMs = parseFlexibleTimestampMs(startTimeStr);
             final long endTimeMs = parseFlexibleTimestampMs(endTimeStr);
-            final long effDurationSec = durationSec > 0 ? durationSec : Math.max(0L, (endTimeMs - startTimeMs) / 1000L);
+            final long effDurationSec = durationSec > 0 ? durationSec
+                : (startTimeMs > 0L && endTimeMs > startTimeMs ? (endTimeMs - startTimeMs) / 1000L : 0L);
 
             final List<String> comments = ModernReportGenerator.readStringList(
                 ModernReportGenerator.firstChildElement(configEl, "comments"), "string");
@@ -606,7 +609,7 @@ public class ModernComparisonReportGenerator
 
         final String name = ModernReportGenerator.nonBlankOrDefault(
             ModernReportGenerator.childText(tierEl, "name", fallbackAggName), fallbackAggName);
-        final ItemAccumulator acc = itemMap.computeIfAbsent(name, k -> new ItemAccumulator(name, true, runCount));
+        final ItemAccumulator acc = itemMap.computeIfAbsent(AGGREGATE_ITEM_KEY, k -> new ItemAccumulator(name, true, runCount));
         acc.runs.set(runIdx, runMetrics);
     }
 

@@ -648,10 +648,10 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         chartsWidth = getIntProperty(PROP_CHARTS_WIDTH, 900);
         if (uiMode == UiMode.MODERN)
         {
-            chartsHeight = getStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
+            chartsHeight = getNonEmptyStringProperty(PROP_CHARTS_MODERN_HEIGHT, null) != null
                            ? getIntProperty(PROP_CHARTS_MODERN_HEIGHT, 400)
                            : getIntProperty(PROP_CHARTS_HEIGHT, 400);
-            chartsCompressionFactor = (float) (getStringProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR, null) != null
+            chartsCompressionFactor = (float) (getNonEmptyStringProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR, null) != null
                                                ? getDoubleProperty(PROP_CHARTS_MODERN_COMPRESSION_FACTOR, 0.5)
                                                : getDoubleProperty(PROP_CHARTS_COMPRESSION_FACTOR, 0.5));
         }
@@ -839,9 +839,9 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         try
         {
             final double factor = getDoubleProperty(PROP_CHARTS_SCALE_FACTOR, JFreeChartUtils.DEFAULT_MODERN_CHART_SCALE_FACTOR);
-            if (!Double.isFinite(factor) || factor < 1.0)
+            if (!Double.isFinite(factor) || factor < 1.0 || factor > 8.0)
             {
-                throw new IllegalArgumentException(String.format("Value '%s' must be a finite number >= 1.0", factor));
+                throw new IllegalArgumentException(String.format("Value '%s' must be a finite number between 1.0 and 8.0", factor));
             }
             return factor;
         }

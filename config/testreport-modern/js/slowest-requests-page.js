@@ -187,7 +187,7 @@
         tr.className = "wb-row";
         tr.tabIndex = 0;
 
-        var statusCls = r.status >= 500 ? "cell-err" : r.status >= 400 ? "cell-warn" : "";
+        var statusCls = (r.status === 0 || r.status >= 500) ? "cell-err" : r.status >= 400 ? "cell-warn" : "";
         var urlStr = String(r.url || "");
         var shortUrl = urlStr.length > 58 ? urlStr.slice(0, 58) + "…" : urlStr;
         var reqHref = "requests.html?item=" + encodeURIComponent(r.name || "");
@@ -286,7 +286,8 @@
           basePct: basePctVal,
           tr: tr,
           drawerTr: drawerTr,
-          blob: ((r.name || "") + " " + (r.method || "") + " " + (r.status || "") + " " + (r.usedIp || "") + " " + urlStr + " " + (r.requestId || "")).toLowerCase()
+          btn: btn,
+          blob: ((r.name || "") + " " + (r.method || "") + " " + (r.status !== undefined && r.status !== null ? String(r.status) : "") + " " + (r.usedIp || "") + " " + urlStr + " " + (r.requestId || "")).toLowerCase()
         });
       });
       tbody.innerHTML = "";
@@ -318,7 +319,13 @@
         var show = chipOk && textOk;
         rec.tr.hidden = !show;
         // Collapse drawer when its parent row is filtered out
-        if (!show) rec.drawerTr.hidden = true;
+        if (!show) {
+          rec.drawerTr.hidden = true;
+          if (rec.btn) {
+            rec.btn.setAttribute("aria-expanded", "false");
+            rec.btn.textContent = "▸";
+          }
+        }
         if (show) visibleCount++;
       });
 

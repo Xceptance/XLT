@@ -71,7 +71,7 @@
     var rgCfg = cfg.reportGeneratorConfig || {};
 
     // Bucket properties by top-level prefix (combining all com.xceptance.* properties into one chip)
-    var prefixCounts = {};
+    var prefixCounts = Object.create(null);
     props.forEach(function (p) {
       var k = String(p.name || "");
       var pref = k.indexOf("com.xceptance") === 0 ? "com.xceptance" : (k.split(".")[0] || "other");

@@ -21,10 +21,10 @@ Redistributed Dependencies
 
 XLT depends on and ships with the following Java libraries (and their dependencies), JavaScript libraries and fonts.
 
-activation
+angus-activation / jakarta.activation
 
-  * License: Common Development and Distribution License 1.1
-  * Homepage: https://github.com/javaee/activation
+  * License: Eclipse Distribution License 1.0
+  * Homepage: https://eclipse-ee4j.github.io/angus-activation/
   * More information in folder: doc/3rd-party-licenses/activation
 
 aws-java-sdk-ec2

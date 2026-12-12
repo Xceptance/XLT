@@ -93,8 +93,8 @@
 
     var totalEvents = 0;
     var totalDropped = 0;
-    var scenariosMap = {};
-    var byNameMap = {};
+    var scenariosMap = Object.create(null);
+    var byNameMap = Object.create(null);
 
     // Aggregate per-scenario event records by event category name
     eventsData.forEach(function (ev) {
@@ -105,7 +105,7 @@
       if (ev.testCase) scenariosMap[ev.testCase] = true;
       var nm = ev.name || "Event";
       if (!byNameMap[nm]) {
-        byNameMap[nm] = { name: nm, totalCount: 0, droppedCount: 0, groupCount: 0, scenarios: {} };
+        byNameMap[nm] = { name: nm, totalCount: 0, droppedCount: 0, groupCount: 0, scenarios: Object.create(null) };
       }
       byNameMap[nm].totalCount += cnt;
       byNameMap[nm].droppedCount += drp;
@@ -352,7 +352,10 @@
       Array.prototype.forEach.call(container.querySelectorAll('[hidden="until-found"]'), function (el) {
         el.removeAttribute("hidden");
         var btn = container.querySelector('[aria-controls="' + el.id + '"]');
-        if (btn) btn.setAttribute("aria-expanded", "true");
+        if (btn) {
+          btn.setAttribute("aria-expanded", "true");
+          btn.textContent = "▲ Hide Messages";
+        }
       });
     }
   });

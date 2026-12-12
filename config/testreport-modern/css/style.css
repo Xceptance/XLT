@@ -4809,11 +4809,33 @@ html.dark-theme .info-tip-popover {
     --bg-app: #ffffff !important;
     --bg-surface: #ffffff !important;
     --bg-subtle: #f4f4f5 !important;
+    --bg-hover: #eaedf2 !important;
+    --bg-active-row: #ebf1f7 !important;
     --text-primary: #18181b !important;
     --text-secondary: #3f3f46 !important;
     --text-muted: #52525b !important;
     --border-subtle: #d4d4d8 !important;
     --border-medium: #a1a1aa !important;
+    --brand-blue: #1e3a68 !important;
+    --status-pass-bg: #dcfce7 !important;
+    --status-pass-border: #86efac !important;
+    --status-pass-text: #166534 !important;
+    --success-bg: #dcfce7 !important;
+    --success-border: #86efac !important;
+    --success-text: #166534 !important;
+    --status-warn-bg: #fef3c7 !important;
+    --status-warn-border: #fcd34d !important;
+    --status-warn-text: #92400e !important;
+    --warning: #92400e !important;
+    --warning-bg: #fef3c7 !important;
+    --warning-border: #fcd34d !important;
+    --warning-text: #92400e !important;
+    --status-fail-bg: #fee2e2 !important;
+    --status-fail-border: #fca5a5 !important;
+    --status-fail-text: #991b1b !important;
+    --danger-bg: #fee2e2 !important;
+    --danger-border: #fca5a5 !important;
+    --danger-text: #991b1b !important;
   }
   body {
     background: #ffffff !important;

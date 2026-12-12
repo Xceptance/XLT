@@ -80,7 +80,8 @@
     var hasApdex = Boolean(config.showApdex) && items.some(function (it) {
       return (it.runs || []).some(function (r) { return r && r.apdex != null; });
     });
-    var hasMedian = items.some(function (it) {
+    var hasP50 = pcts.some(function (p) { return Number(p) === 50; });
+    var hasMedian = !hasP50 && items.some(function (it) {
       return (it.runs || []).some(function (r) { return r && r.median != null; });
     });
     var hasEvents = Boolean(config.showEvents) && caps.hasCounts !== false;
@@ -429,7 +430,7 @@
       if (polarity === "neutral") return "flat";
       var meanUp = dMean.status === "both" && ((dMean.isInf && dMean.abs > 0) || (!dMean.isInf && dMean.rel >= 1.0));
       var meanDown = dMean.status === "both" && ((dMean.isInf && dMean.abs < 0) || (!dMean.isInf && dMean.rel <= -1.0));
-      if (errUp || (meanUp && !errDown)) return "regressed";
+      if (errUp || meanUp) return "regressed";
       if (meanDown || errDown) return "improved";
       return "flat";
     }
@@ -990,7 +991,8 @@
           '<table class="cmp-subtable"><thead><tr><th>Run</th><th>1/s</th><th>Mean</th>' + pctHead + "<th>Min–Max</th>" + (showErrors ? "<th>Errors</th>" : "") + "</tr></thead><tbody>" +
           runs.map(function (run, idx) {
             var rm = item.runs && item.runs[idx];
-            var tag = idx === st.baseIdx ? " [A]" : (idx === st.targetIdx ? " [B]" : "");
+            var tag = (idx === st.baseIdx && idx === st.targetIdx) ? " [A/B]"
+              : (idx === st.baseIdx ? " [A]" : (idx === st.targetIdx ? " [B]" : ""));
             if (!rm) {
               return "<tr><td>#" + (idx + 1) + " " + esc(run.name) + tag + '</td><td colspan="' + missingColspan + '" class="cell-muted">Not present</td></tr>';
             }
@@ -1167,11 +1169,19 @@
             u.searchParams.set("view", st.viewMode);
             u.searchParams.set("sortBasis", st.sortBasis);
             if (uiState.selectedKey) u.searchParams.set("item", uiState.selectedKey);
+            else u.searchParams.delete("item");
             var href = u.toString();
             if (window.history && window.history.replaceState) window.history.replaceState(null, "", href);
-            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(href);
-            linkBtn.setAttribute("data-copied", "");
-            setTimeout(function () { linkBtn.removeAttribute("data-copied"); }, 1400);
+            var markCopied = function (ok) {
+              if (!ok) return;
+              linkBtn.setAttribute("data-copied", "");
+              setTimeout(function () { linkBtn.removeAttribute("data-copied"); }, 1400);
+            };
+            if (UI.copyTextToClipboard) {
+              Promise.resolve(UI.copyTextToClipboard(href)).then(markCopied, function () {});
+            } else if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(href).then(function () { markCopied(true); }, function () {});
+            }
           } catch (_) { /* ignore */ }
         });
       }
@@ -1450,7 +1460,7 @@
         var cats = ["Min", "Mean"];
         var valsA = [rA.min != null ? rA.min : null, rA.mean != null ? rA.mean : null];
         var valsB = [rB.min != null ? rB.min : null, rB.mean != null ? rB.mean : null];
-        if (rA.median != null || rB.median != null) {
+        if (!hasP50 && (rA.median != null || rB.median != null)) {
           cats.push("Median");
           valsA.push(rA.median != null ? rA.median : null);
           valsB.push(rB.median != null ? rB.median : null);
@@ -1499,7 +1509,8 @@
       }
 
       var runLabels = runs.map(function (r, i) {
-        var tag = i === st.baseIdx ? " [A]" : (i === st.targetIdx ? " [B]" : "");
+        var tag = (i === st.baseIdx && i === st.targetIdx) ? " [A/B]"
+          : (i === st.baseIdx ? " [A]" : (i === st.targetIdx ? " [B]" : ""));
         return "#" + (i + 1) + " " + (r.name || ("Run " + (i + 1))) + tag;
       });
       var runAxisLabels = runs.map(function (_, i) {

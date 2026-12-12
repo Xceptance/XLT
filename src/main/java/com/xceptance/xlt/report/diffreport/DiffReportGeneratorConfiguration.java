@@ -117,7 +117,7 @@ public class DiffReportGeneratorConfiguration extends AbstractConfiguration
         reportsRootDirectory = reportsRootDir;
 
         uiMode = getEnumProperty(UiMode.class, PROP_UI_MODE, UiMode.MODERN);
-        final String rawLinkToReports = getStringProperty(PROP_LINK_TO_REPORTS, null);
+        final String rawLinkToReports = getNonEmptyStringProperty(PROP_LINK_TO_REPORTS, null);
         linkToReports = rawLinkToReports != null
                         ? ModernComparisonReportGenerator.parseLinkToReportsOptionValue(rawLinkToReports)
                         : false;

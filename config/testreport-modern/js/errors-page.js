@@ -133,7 +133,7 @@
         candidate = p + cleanDir.replace(/^\/+/, "").replace(/\/+$/, "") + "/index.html";
       }
     }
-    var safe = UI.safeHref ? UI.safeHref(candidate, "") : candidate;
+    var safe = UI.safeHref ? UI.safeHref(candidate, "", { allowFile: true }) : candidate;
     return safe || null;
   }
 
@@ -467,7 +467,7 @@
     });
 
     // Pre-index first incident row ID by normalized error message for progressive anchor hrefs
-    var firstIncidentIdByMsg = {};
+    var firstIncidentIdByMsg = Object.create(null);
     incidents.forEach(function (inc, idx) {
       var msgKey = normalizeErrorMsg(inc.message);
       if (!firstIncidentIdByMsg[msgKey]) {
@@ -478,7 +478,7 @@
     // 3. Overview by Error Message Table (group client-side if generator omitted overviewByMessage)
     var overviewRows = Array.isArray(raw.overviewByMessage) ? raw.overviewByMessage : null;
     if (!overviewRows) {
-      var byMsg = {};
+      var byMsg = Object.create(null);
       incidents.forEach(function (inc) {
         var msg = normalizeErrorMsg(inc.message);
         if (!byMsg[msg]) {

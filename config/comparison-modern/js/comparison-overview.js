@@ -226,7 +226,7 @@
     var txCphA = tierVal(baseRun, "transactions", "cph");
     var txCphB = tierVal(targetRun, "transactions", "cph");
     var txSub = txCphB != null
-      ? fmtInt(txCphA) + " → " + fmtInt(txCphB) + " /h"
+      ? (txCphA != null ? fmtInt(txCphA) : "—") + " → " + fmtInt(txCphB) + " /h"
       : "Completed scenarios/s";
     var card1 = renderKpiCardHtml("Transaction Rate", txRateA, txRateB, function (n) { return fmtDec(n, 1); }, "tx/s", "higher", txSub);
 
@@ -628,7 +628,7 @@
           rank: score + Math.abs(absErr) * 5
         });
       } else if (hasMeanReg || absErr > 0) {
-        var useErr = absErr > 0 && !isInfReg && rel < 5.0;
+        var useErr = absErr > 0 && (!hasMeanReg || (!isInfReg && rel < 5.0));
         regressions.push({
           type: b.type,
           href: b.href,

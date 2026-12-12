@@ -214,7 +214,7 @@ public class DoubleMinMaxValue
             }
             exactValues = new double[SampleCountHistogram.EXACT_CAPACITY];
             exactCounts = new int[SampleCountHistogram.EXACT_CAPACITY];
-            if (minimum <= sample)
+            if (Double.compare(minimum, sample) <= 0)
             {
                 exactValues[0] = minimum;
                 exactCounts[0] = valueCount;

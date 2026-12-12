@@ -233,8 +233,10 @@ final class ModernSplitXYPlot extends XYPlot
             double ty = topBase + macro + fiberTop;
             double by = botBase + macro + fiberBot;
 
-            ty = Math.clamp(ty, tearTopLim, tearBotLim - minGap);
-            by = Math.clamp(by, ty + minGap, tearBotLim);
+            final double tyMax = Math.max(tearTopLim, tearBotLim - minGap);
+            ty = Math.clamp(ty, tearTopLim, tyMax);
+            final double byMin = Math.min(ty + minGap, tearBotLim);
+            by = Math.clamp(by, byMin, tearBotLim);
 
             xs[i] = x;
             topYs[i] = ty;

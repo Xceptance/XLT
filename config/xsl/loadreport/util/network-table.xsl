@@ -28,7 +28,14 @@
             <tbody>
                 <tr>
                     <xsl:variable name="requestsTotal" select="$rootNode/hits"/>
-                    <xsl:variable name="requestsPerSecond" select="$rootNode/hits div $rootNode/duration"/>
+                    <xsl:variable name="requestsPerSecond">
+                        <xsl:choose>
+                            <xsl:when test="$rootNode/duration &gt; 0">
+                                <xsl:value-of select="$rootNode/hits div $rootNode/duration"/>
+                            </xsl:when>
+                            <xsl:otherwise>0</xsl:otherwise>
+                        </xsl:choose>
+                    </xsl:variable>
                     <td class="key">
                         Requests
                     </td>
@@ -50,7 +57,14 @@
                 </tr>
                 <tr>
                     <xsl:variable name="bytesSentTotal" select="$rootNode/bytesSent"/>
-                    <xsl:variable name="bytesSentPerSecond" select="$rootNode/bytesSent div $rootNode/duration"/>
+                    <xsl:variable name="bytesSentPerSecond">
+                        <xsl:choose>
+                            <xsl:when test="$rootNode/duration &gt; 0">
+                                <xsl:value-of select="$rootNode/bytesSent div $rootNode/duration"/>
+                            </xsl:when>
+                            <xsl:otherwise>0</xsl:otherwise>
+                        </xsl:choose>
+                    </xsl:variable>
                     <td class="key">
                         Bytes Sent
                     </td>
@@ -82,7 +96,14 @@
                 </tr>
                 <tr>
                     <xsl:variable name="bytesReceivedTotal" select="$rootNode/bytesReceived"/>
-                    <xsl:variable name="bytesReceivedPerSecond" select="$rootNode/bytesReceived div $rootNode/duration"/>
+                    <xsl:variable name="bytesReceivedPerSecond">
+                        <xsl:choose>
+                            <xsl:when test="$rootNode/duration &gt; 0">
+                                <xsl:value-of select="$rootNode/bytesReceived div $rootNode/duration"/>
+                            </xsl:when>
+                            <xsl:otherwise>0</xsl:otherwise>
+                        </xsl:choose>
+                    </xsl:variable>
                     <td class="key">
                         Bytes Received
                     </td>

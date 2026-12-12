@@ -1865,4 +1865,65 @@ public class JFreeChartUtilsTest
                 MovingAverageConfiguration.createTimeConfig(Integer.MAX_VALUE)          // max value
             };
     }
+
+    @Test
+    public void testModernChartEdgeCases_PlainAutoSplitNullRendererZeroNegZeroAndNaNMovingAvg()
+    {
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+        JFreeChartUtils.setModernChartValueDisplay(ChartValueDisplay.DOTS);
+        JFreeChartUtils.setModernOutlierSplitRatio(4.0);
+
+        // 1. Plain TimeSeries auto-split must populate pooledBins and respect bimodal 15% tail guard
+        final TimeSeries plainBimodal = new TimeSeries("PlainBimodal");
+        final long baseMs = 1_700_000_000_000L;
+        for (int i = 0; i < 60; i++)
+        {
+            // 20% extreme values (bimodal): must NOT activate split axis once pooledBins is populated
+            final double val = (i % 5 == 0) ? 10_000.0 : 50.0;
+            plainBimodal.add(new Second(new Date(baseMs + i * 1000L)), val);
+        }
+        final TimeSeries plainMa = JFreeChartUtils.createMovingAverageTimeSeries(plainBimodal,
+                                                                                 MovingAverageConfiguration.createPercentageConfig(5));
+        final XYPlot bimodalPlot = JFreeChartUtils.createLinePlot(plainBimodal, plainMa,
+                                                                  MovingAverageConfiguration.createPercentageConfig(5),
+                                                                  JFreeChartUtils.createTimeAxis(baseMs, baseMs + 60_000L),
+                                                                  "Runtime [ms]", true, true, ChartScale.LINEAR, -1);
+        Assert.assertFalse("Plain TimeSeries with 20% tail must NOT activate split axis",
+                           bimodalPlot.getRangeAxis() instanceof ModernSplitRangeAxis);
+
+        // 2. XltChartTheme(true) on XYPlot with null renderer(0) must not throw NPE when drawing
+        final XYPlot nullRenderer0Plot = new XYPlot(null, new org.jfree.chart.axis.DateAxis(), new NumberAxis("Y"), null);
+        nullRenderer0Plot.setDataset(1, new TimeSeriesCollection(plainBimodal));
+        nullRenderer0Plot.setRenderer(1, new ModernDotsRenderer("Dots"));
+        final JFreeChart nullR0Chart = JFreeChartUtils.createChart("Null Renderer 0", nullRenderer0Plot);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(nullR0Chart, 400, 200));
+
+        // 3. DoubleMinMaxValue exact ordering with 0.0 followed by -0.0 must not overflow exactSize
+        final DoubleMinMaxValue dmm = new DoubleMinMaxValue(0.0);
+        dmm.updateValue(-0.0);
+        dmm.updateValue(-0.0);
+        dmm.updateValue(1.5);
+        Assert.assertTrue("0.0 / -0.0 must stay in exact mode without overflowing exactSize", dmm.getDisplayValues().length <= 4);
+
+        // 4. SampleCountHistogram.countAbove must not count exact integer bin b == threshold as above
+        final long[] bins = new long[SampleCountHistogram.BIN_COUNT];
+        bins[10] = 100L; // exact 10ms samples
+        Assert.assertEquals(0L, SampleCountHistogram.countAbove(bins, 10.0));
+        Assert.assertEquals(100L, SampleCountHistogram.countAbove(bins, 9.0));
+
+        // 5. createCenteredMovingAverageTimeSeries must skip NaN instead of poisoning remaining points
+        final TimeSeries withNan = new TimeSeries("WithNaN");
+        withNan.add(new Second(new Date(baseMs)), 10.0);
+        withNan.add(new Second(new Date(baseMs + 1000L)), java.lang.Double.NaN);
+        withNan.add(new Second(new Date(baseMs + 2000L)), 30.0);
+        withNan.add(new Second(new Date(baseMs + 3000L)), 40.0);
+        final TimeSeries centeredMa = JFreeChartUtils.createCenteredMovingAverageTimeSeries(withNan,
+                                                                                            MovingAverageConfiguration.createTimeConfig(2));
+        for (int i = 0; i < centeredMa.getItemCount(); i++)
+        {
+            Assert.assertTrue("Centered MA must stay finite at index " + i,
+                              java.lang.Double.isFinite(centeredMa.getValue(i).doubleValue()));
+        }
+    }
 }

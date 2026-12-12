@@ -584,20 +584,25 @@
 
   /**
    * Sanitizes a dynamic URL for safe use in `<a href="...">`, rejecting dangerous schemes
-   * (`javascript:`, `data:`, `vbscript:`, `file:`) and unknown URI schemes while allowing
-   * relative report paths and `http://`, `https://`, `mailto:` links.
+   * (`javascript:`, `data:`, `vbscript:`, and `file:` unless `opts.allowFile` is true) and
+   * unknown URI schemes while allowing relative report paths and `http://`, `https://`, `mailto:` links.
    *
    * @param {*} rawUrl Candidate URL value.
    * @param {string} [fallback="#"] Fallback returned when `rawUrl` is empty or unsafe.
+   * @param {{ allowFile?: boolean }} [opts] Optional flags (`allowFile` permits `file://` links).
    * @returns {string} Validated URL string or `fallback`.
    */
-  function safeHref(rawUrl, fallback) {
+  function safeHref(rawUrl, fallback, opts) {
     var fb = fallback !== undefined ? fallback : "#";
+    var allowFile = Boolean(opts && opts.allowFile);
     var trimmed = String(rawUrl == null ? "" : rawUrl).trim();
     if (!trimmed) return fb;
     var compact = trimmed.replace(/[\u0000-\u0020]+/g, "");
-    if (/^(?:javascript|data|vbscript|file):/i.test(compact)) {
+    if (/^(?:javascript|data|vbscript):/i.test(compact)) {
       return fb;
+    }
+    if (/^file:/i.test(compact)) {
+      return allowFile ? trimmed : fb;
     }
     if (/^(?:\.\.?\/|\/(?![\/\\])|#|\?)/.test(trimmed)) {
       return trimmed;
@@ -622,7 +627,8 @@
     link: true, meta: true, base: true, form: true, input: true,
     button: true, textarea: true, select: true, option: true,
     template: true, noscript: true, audio: true, video: true,
-    source: true, track: true, canvas: true, portal: true
+    source: true, track: true, canvas: true, portal: true,
+    plaintext: true, xmp: true, noembed: true, noframes: true
   };
 
   var URL_RICH_ATTRS = {
@@ -671,6 +677,7 @@
               var lowerName = aName.toLowerCase();
               if (
                 lowerName.indexOf("on") === 0 ||
+                lowerName === "id" ||
                 lowerName === "style" ||
                 lowerName === "srcdoc" ||
                 lowerName === "formaction"
@@ -698,10 +705,10 @@
 
     return str
       .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/<\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|template|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
-      .replace(/<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|link|meta|base|form|input|button|textarea|select|option|template|noscript|portal)\b[^>]*>/gi, "")
-      .replace(/\s+(?:on[a-z0-9_-]+|style|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-      .replace(/\s+(href|src|action|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, function (_m, attr, dq, sq, uq) {
+      .replace(/<\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|template|noscript|audio|video|canvas|plaintext|xmp|noembed|noframes)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+      .replace(/<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|svg|math|style|link|meta|base|form|input|button|textarea|select|option|template|noscript|audio|video|source|track|canvas|portal|plaintext|xmp|noembed|noframes)\b[^>]*>/gi, "")
+      .replace(/\s+(?:on[a-z0-9_-]+|id|style|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s+(href|src|action|xlink:href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, function (_m, attr, dq, sq, uq) {
         var val = dq !== undefined ? dq : (sq !== undefined ? sq : uq);
         var clean = safeHref(val, "");
         return clean ? " " + attr + '="' + esc(clean) + '"' : "";

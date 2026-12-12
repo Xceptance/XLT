@@ -318,8 +318,8 @@ public class ReportGenerator
             // create the html report
             transformReport(xmlReport, outputDir, scorecardXml != null);
 
-            // create the report's Scorecard HTML (if evaluation took place)
-            if (scorecardXml != null)
+            // create the report's Scorecard HTML (if evaluation took place; modern UI already handled it in transformReport)
+            if (scorecardXml != null && !config.isModernUi())
             {
                 transformScorecard(scorecardXml);
             }
@@ -823,6 +823,12 @@ public class ReportGenerator
      */
     public void createPdfReport(final File inputXmlFile, final File outputDir, final boolean scorecardPresent) throws Exception
     {
+        createPdfReport(inputXmlFile, outputDir, scorecardPresent, config.shouldChartsGenerated(), config.agentChartsEnabled());
+    }
+
+    private void createPdfReport(final File inputXmlFile, final File outputDir, final boolean scorecardPresent,
+                                 final boolean chartsEnabled, final boolean agentChartsEnabled) throws Exception
+    {
         XltLogger.reportLogger.info(Console.horizontalBar());
         XltLogger.reportLogger.info(Console.startSection("Creating PDF Report..."));
 
@@ -836,8 +842,8 @@ public class ReportGenerator
         parameters.put("productUrl", ProductInformation.getProductInformation().getProductURL());
         parameters.put("scorecardPresent", Boolean.valueOf(scorecardPresent));
         parameters.put("pdfReportPresent", Boolean.TRUE);
-        parameters.put("chartsEnabled", Boolean.valueOf(config.shouldChartsGenerated()));
-        parameters.put("agentChartsEnabled", Boolean.valueOf(config.agentChartsEnabled()));
+        parameters.put("chartsEnabled", Boolean.valueOf(chartsEnabled));
+        parameters.put("agentChartsEnabled", Boolean.valueOf(agentChartsEnabled));
 
         if (scorecardPresent)
         {
@@ -896,6 +902,16 @@ public class ReportGenerator
         if (scorecardXml != null)
         {
             transformScorecard(scorecardXml, true);
+        }
+
+        // regenerate the PDF report if one already exists or PDF generation is enabled
+        final File existingPdf = new File(outputDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+        if (config.isPdfReportEnabled() || (existingPdf.isFile() && existingPdf.length() > 0L))
+        {
+            final File chartsDir = new File(outputDir, "charts");
+            final boolean chartsOnDisk = chartsDir.isDirectory() && new File(chartsDir, "ConcurrentUsers.webp").isFile();
+            final boolean agentChartsOnDisk = chartsOnDisk && new File(chartsDir, "agents/All Agents/CpuUsage.webp").isFile();
+            createPdfReport(xmlReport, outputDir, scorecardXml != null, chartsOnDisk, agentChartsOnDisk);
         }
 
         // output the path to the report either as file path (Win) or as clickable file URL
@@ -1043,7 +1059,9 @@ public class ReportGenerator
             try
             {
                 final File modernResourcesDir = new File(config.getConfigDirectory(), XltConstants.MODERN_REPORT_RESOURCES_PATH);
-                final boolean pdfReportExpected = !fromUpdateScorecard && config.isPdfReportEnabled();
+                final File existingPdf = new File(outputDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
+                final boolean pdfReportExpected = (!fromUpdateScorecard && config.isPdfReportEnabled())
+                                                  || (existingPdf.isFile() && existingPdf.length() > 0L);
                 new ModernReportGenerator().updateScorecardBundles(inputXmlFile, outputDir, modernResourcesDir, pdfReportExpected);
             }
             finally
@@ -1091,9 +1109,10 @@ public class ReportGenerator
         parameters.put("productUrl", ProductInformation.getProductInformation().getProductURL());
         parameters.put("projectName", projectName);
         parameters.put("scorecardPresent", Boolean.TRUE);
+        final File existingPdf = new File(outputDir, PdfReportGenerator.DEFAULT_PDF_FILENAME);
         parameters.put("pdfReportPresent",
                        Boolean.valueOf((!fromUpdateScorecard && config.isPdfReportEnabled())
-                                       || new File(outputDir, PdfReportGenerator.DEFAULT_PDF_FILENAME).isFile()));
+                                       || (existingPdf.isFile() && existingPdf.length() > 0L)));
         parameters.put("xtcOrganization", organization);
         parameters.put("xtcProject", project);
         parameters.put("xtcLoadTestId", loadTestId);

@@ -273,7 +273,7 @@
         });
         logsTbody.innerHTML = sortedLogs.map(function (lg, idx) {
           var name = lg.name || lg.fileName || String(lg);
-          var rawHref = lg.href || lg.path || ("custom_data_logs/" + encodeURIComponent(name));
+          var rawHref = lg.href || (lg.path ? String(lg.path).split("/").map(encodeURIComponent).join("/") : ("custom_data_logs/" + encodeURIComponent(name)));
           var href = window.XLT_UI.safeHref ? window.XLT_UI.safeHref(rawHref, "#") : rawHref;
           var sizeVal = lg.sizeBytes !== undefined ? Number(lg.sizeBytes) || 0 : 0;
           var sizeTxt = lg.sizeBytes !== undefined ? fmtBytes(lg.sizeBytes) : (lg.size || "—");

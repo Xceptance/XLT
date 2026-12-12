@@ -47,7 +47,7 @@
                         </tbody>
                     </table>
                 </div>
-                <xsl:if test="$showCharts = true() or $showCharts = 'true'">
+                <xsl:if test="string($showCharts) = 'true'">
                     <div class="charts">
                         <div class="chart">
                             <img>

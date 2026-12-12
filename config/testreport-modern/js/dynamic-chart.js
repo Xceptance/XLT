@@ -507,6 +507,22 @@
           dataZoomSelectActive: true
         });
       });
+      var syncingBand = false;
+      chart.on("legendselectchanged", function (ev) {
+        if (syncingBand || !ev || ev.name !== "Min–Max Band" || !ev.selected) return;
+        var bandOn = Boolean(ev.selected["Min–Max Band"]);
+        if (Boolean(ev.selected["MinBase"]) !== bandOn) {
+          syncingBand = true;
+          try {
+            chart.dispatchAction({
+              type: bandOn ? "legendSelect" : "legendUnSelect",
+              name: "MinBase"
+            });
+          } finally {
+            syncingBand = false;
+          }
+        }
+      });
       if (typeof ResizeObserver !== "undefined") {
         var ro = new ResizeObserver(function () {
           if (instances.get(container) === chart && (typeof chart.isDisposed !== "function" || !chart.isDisposed())) {
@@ -633,17 +649,20 @@
             var hh = String(d.getUTCHours()).padStart(2, "0");
             var mm = String(d.getUTCMinutes()).padStart(2, "0");
             var ss = String(d.getUTCSeconds()).padStart(2, "0");
-            var meanV = "-", minV = "-", rateV = "-";
+            var meanV = "-", minV = "-", rateV = "-", hasBand = false;
             params.forEach(function (p) {
               if (p.seriesName === meanSeriesName) meanV = Number(p.value[1]).toLocaleString();
-              if (p.seriesName === "MinBase") minV = Number(p.value[1]).toLocaleString();
+              if (p.seriesName === "MinBase") {
+                minV = Number(p.value[1]).toLocaleString();
+                hasBand = true;
+              }
               if (p.seriesName === "Count/s") rateV = Number(p.value[1]).toLocaleString();
             });
             var maxV = maxLookup[ts] !== undefined ? Number(maxLookup[ts]).toLocaleString() : "-";
             return (
               "<strong>" + esc(hh + ":" + mm + ":" + ss + " " + tzLabel) + "</strong><br/>" +
               "Mean: <strong>" + esc(meanV + unitSuffix) + "</strong><br/>" +
-              "Range: <strong>" + esc(minV + " – " + maxV + unitSuffix) + "</strong><br/>" +
+              (hasBand ? ("Range: <strong>" + esc(minV + " – " + maxV + unitSuffix) + "</strong><br/>") : "") +
               "Throughput: <strong>" + esc(rateV) + " /s</strong>"
             );
           }

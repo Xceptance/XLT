@@ -105,18 +105,20 @@
         <!-- General Info -->
         <xsl:call-template name="general">
             <xsl:with-param name="rootNode" select="general" />
-            <xsl:with-param name="showCharts" select="$chartsEnabled = true() or $chartsEnabled = 'true'" />
+            <xsl:with-param name="showCharts" select="string($chartsEnabled) = 'true'" />
         </xsl:call-template>
 
         <!-- Agent Summary -->
-        <xsl:if test="count(agents/*) &gt; 0">
+        <xsl:if test="count(agents/*) &gt; 0 and string($chartsEnabled) = 'true' and string($agentChartsEnabled) = 'true'">
             <xsl:call-template name="agent-summary">
                 <xsl:with-param name="rootNode" select="agents" />
             </xsl:call-template>
         </xsl:if>
 
         <!-- Timer Summary -->
-        <xsl:call-template name="summary"/>
+        <xsl:call-template name="summary">
+            <xsl:with-param name="showLinks" select="'false'"/>
+        </xsl:call-template>
 
         <!-- Network Summary -->
         <xsl:call-template name="network-summary">
@@ -124,10 +126,10 @@
         </xsl:call-template>
 
         <!-- Scorecard Summary (if present) -->
-        <xsl:if test="$scorecardPresent = true() or $scorecardPresent = 'true'">
-            <div class="page-break"></div>
+        <xsl:if test="string($scorecardPresent) = 'true'">
             <xsl:call-template name="scorecard-summary">
                 <xsl:with-param name="scorecardXmlUrl" select="$scorecardXmlUrl" />
+                <xsl:with-param name="pageBreak" select="'true'" />
             </xsl:call-template>
         </xsl:if>
 
@@ -137,7 +139,7 @@
             <div class="section" id="transactions-section">
                 <h2>Transactions</h2>
                 <xsl:call-template name="description-transaction-summary"/>
-                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                <xsl:if test="string($chartsEnabled) = 'true'">
                     <div class="chart-container">
                         <img src="charts/transactions/All%20Transactions.webp" alt="Transactions Overview Chart" />
                     </div>
@@ -158,7 +160,7 @@
             <div class="section" id="actions-section">
                 <h2>Actions</h2>
                 <xsl:call-template name="description-action-summary"/>
-                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                <xsl:if test="string($chartsEnabled) = 'true'">
                     <div class="chart-container">
                         <img src="charts/actions/All%20Actions.webp" alt="Actions Overview Chart" />
                     </div>
@@ -179,7 +181,7 @@
             <div class="section" id="requests-section">
                 <h2>Requests</h2>
                 <xsl:call-template name="description-request-summary"/>
-                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                <xsl:if test="string($chartsEnabled) = 'true'">
                     <div class="chart-container">
                         <img src="charts/requests/All%20Requests.webp" alt="Requests Overview Chart" />
                     </div>
@@ -201,7 +203,7 @@
             <div class="section" id="custom-timers-section">
                 <h2>Custom Timers</h2>
                 <xsl:call-template name="description-custom-timer-summary"/>
-                <xsl:if test="$chartsEnabled = true() or $chartsEnabled = 'true'">
+                <xsl:if test="string($chartsEnabled) = 'true'">
                     <div class="chart-container">
                         <img src="charts/custom/All%20Custom%20Timers.webp" alt="Custom Timers Overview Chart" />
                     </div>
@@ -253,7 +255,14 @@
                             <tr>
                                 <td class="value text"><xsl:value-of select="message" /></td>
                                 <td class="value number"><xsl:value-of select="format-number($errorCountByMessage, '#,##0')" /></td>
-                                <td class="value number"><xsl:value-of select="format-number($errorCountByMessage div $totalErrorCount, '#0.0%')" /></td>
+                                <td class="value number">
+                                    <xsl:choose>
+                                        <xsl:when test="$totalErrorCount &gt; 0">
+                                            <xsl:value-of select="format-number($errorCountByMessage div $totalErrorCount, '#0.0%')" />
+                                        </xsl:when>
+                                        <xsl:otherwise>0.0%</xsl:otherwise>
+                                    </xsl:choose>
+                                </td>
                             </tr>
                         </xsl:for-each>
                     </tbody>
@@ -305,7 +314,14 @@
                                 <td class="value text"><xsl:value-of select="name"/></td>
                                 <td class="value number"><xsl:value-of select="format-number($eventCountByName, '#,##0')"/></td>
                                 <td class="value number"><xsl:value-of select="format-number($eventDroppedCountByName, '#,##0')"/></td>
-                                <td class="value number"><xsl:value-of select="format-number($eventCountByName div $totalEventCount, '#0.0%')"/></td>
+                                <td class="value number">
+                                    <xsl:choose>
+                                        <xsl:when test="$totalEventCount &gt; 0">
+                                            <xsl:value-of select="format-number($eventCountByName div $totalEventCount, '#0.0%')"/>
+                                        </xsl:when>
+                                        <xsl:otherwise>0.0%</xsl:otherwise>
+                                    </xsl:choose>
+                                </td>
                             </tr>
                         </xsl:for-each>
                     </tbody>

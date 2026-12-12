@@ -418,7 +418,14 @@ final class SampleCountHistogram
             {
                 continue;
             }
-            if (BIN_LOW[b] > threshold)
+            if (b < 32)
+            {
+                if ((double) b > threshold)
+                {
+                    above += c;
+                }
+            }
+            else if (BIN_LOW[b] > threshold)
             {
                 above += c;
             }

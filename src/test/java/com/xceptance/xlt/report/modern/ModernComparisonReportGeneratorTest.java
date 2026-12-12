@@ -980,4 +980,52 @@ public class ModernComparisonReportGeneratorTest
         assertTrue("Expected plain inequality preserved without tag stripping, got: " + plain,
                    plain.contains("Plain check: latency < 250 ms & throughput > 40/s"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testAggregateSummaryDoesNotCollideWithRegularTimerNamedAllTransactions() throws Exception
+    {
+        final File run1Dir = tempFolder.newFolder("agg-collide-run-1");
+        final File run2Dir = tempFolder.newFolder("agg-collide-run-2");
+        final File outDir = tempFolder.newFolder("agg-collide-out");
+
+        final String xml1 = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration><projectName>P</projectName></configuration>
+              <general><startTime>2026-08-31 12:00:00 UTC</startTime><endTime>2026-08-31 12:01:00 UTC</endTime><duration>60</duration></general>
+              <summary>
+                <transactions><name>All Transactions</name><count>100</count><mean>200</mean><min>10</min><max>500</max></transactions>
+              </summary>
+              <transactions>
+                <transaction><name>All Transactions</name><count>5</count><mean>999</mean><min>900</min><max>1100</max></transaction>
+              </transactions>
+            </testreport>
+            """;
+        final String xml2 = xml1.replace("<count>100</count><mean>200</mean>", "<count>120</count><mean>210</mean>");
+        final File f1 = new File(run1Dir, "testreport.xml");
+        final File f2 = new File(run2Dir, "testreport.xml");
+        Files.writeString(f1.toPath(), xml1, StandardCharsets.UTF_8);
+        Files.writeString(f2.toPath(), xml2, StandardCharsets.UTF_8);
+        final Document doc1 = ModernReportGenerator.parseXmlDocument(f1);
+        final Document doc2 = ModernReportGenerator.parseXmlDocument(f2);
+
+        new ModernComparisonReportGenerator().generateFromTestReports(
+            "diff",
+            "P",
+            List.of(
+                new ModernComparisonReportGenerator.RunInput("run-1", run1Dir, doc1),
+                new ModernComparisonReportGenerator.RunInput("run-2", run2Dir, doc2)),
+            new File("config"),
+            outDir,
+            false);
+
+        final Map<String, Object> txBundle = readJsBundle(new File(outDir, "js/transactions-data.js"), "XLT_TRANSACTIONS");
+        final List<Map<String, Object>> items = (List<Map<String, Object>>) txBundle.get("items");
+        assertEquals("Expected separate aggregate item and regular item despite identical names", 2, items.size());
+        assertEquals(Boolean.TRUE, items.get(0).get("isAggregate"));
+        assertEquals(100, ((Number) ((List<Map<String, Object>>) items.get(0).get("runs")).get(0).get("count")).intValue());
+        assertEquals(Boolean.FALSE, items.get(1).get("isAggregate"));
+        assertEquals(5, ((Number) ((List<Map<String, Object>>) items.get(1).get("runs")).get(0).get("count")).intValue());
+    }
 }

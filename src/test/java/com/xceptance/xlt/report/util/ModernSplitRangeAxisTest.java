@@ -579,5 +579,21 @@ public class ModernSplitRangeAxisTest
             }
         }
         Assert.assertTrue("1-item DENSITY series must render visible IQR capsule pixels", painted > 0);
+
+        // 4. Compact height drawPaperTear must not throw Math.clamp IllegalArgumentException,
+        // and non-finite upperMax must not hang tick generation
+        final ModernSplitRangeAxis infAxis = new ModernSplitRangeAxis("Runtime [ms]", 100.0, Double.POSITIVE_INFINITY);
+        Assert.assertTrue(Double.isFinite(infAxis.getUpperMax()));
+        final ModernSplitXYPlot compactPlot = new ModernSplitXYPlot(singleDs, new org.jfree.chart.axis.DateAxis(), linAxis, null, true);
+        final BufferedImage tinyImg = new BufferedImage(120, 24, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D tinyG2 = tinyImg.createGraphics();
+        try
+        {
+            compactPlot.draw(tinyG2, new Rectangle2D.Double(0, 0, 120, 24), null, null, null);
+        }
+        finally
+        {
+            tinyG2.dispose();
+        }
     }
 }

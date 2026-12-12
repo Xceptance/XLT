@@ -198,7 +198,7 @@
           var d = CMP.calcDelta(rA[m.key], rB[m.key]);
           var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: 2.0 });
           var sortVal = st.viewMode === "pct"
-            ? (Number.isFinite(d.rel) ? String(d.rel) : (d.status === "added" ? "1e12" : (d.status === "removed" ? "-1e12" : "")))
+            ? (Number.isFinite(d.rel) ? String(d.rel) : (d.isInf ? (d.abs > 0 ? "1e11" : "-1e11") : (d.status === "added" ? "1e12" : (d.status === "removed" ? "-1e12" : ""))))
             : (d.valB !== null ? String(d.valB) : "");
           return '<td class="col-num" data-val="' + esc(sortVal) + '" title="' + esc(cd.title) + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
         }).join("");
@@ -587,7 +587,7 @@
     }
 
     function sumHttpErrorsForRun(runIdx) {
-      if (!net.available || !errorCodeRows.length) return null;
+      if (!net.available || !responseCodes.length) return null;
       var sum = 0;
       errorCodeRows.forEach(function (rc) {
         sum += Number((rc.runs && rc.runs[runIdx]) || 0);
@@ -597,7 +597,8 @@
 
     function buildRunLabels(st) {
       return runs.map(function (r, idx) {
-        var tag = idx === st.baseIdx ? " [A]" : (idx === st.targetIdx ? " [B]" : "");
+        var tag = (idx === st.baseIdx && idx === st.targetIdx) ? " [A/B]"
+          : (idx === st.baseIdx ? " [A]" : (idx === st.targetIdx ? " [B]" : ""));
         return "#" + (idx + 1) + " " + (r.commentHeadline || r.name || ("Run " + (idx + 1))) + tag;
       });
     }
@@ -1367,7 +1368,7 @@
         var cd = CMP.buildComparisonCellData(d, fmtInt, "", "neutral", st.viewMode, {});
         var lbl = labelFn(r);
         var sortNum = st.viewMode === "pct"
-          ? (Number.isFinite(d.rel) ? d.rel : (d.status === "added" ? 1e12 : (d.status === "removed" ? -1e12 : 0)))
+          ? (Number.isFinite(d.rel) ? d.rel : (d.isInf ? (d.abs > 0 ? 1e11 : -1e11) : (d.status === "added" ? 1e12 : (d.status === "removed" ? -1e12 : 0))))
           : cB;
         return (
           "<tr>" +
@@ -1592,7 +1593,9 @@
 
       if (!filtered.length) {
         propBody.innerHTML = '<tr><td colspan="4" class="cmp-empty-panel">' +
-          (diffTotal === 0 ? "All test properties match identically between Baseline (A) and Target (B)." : "No properties match the active filter.") +
+          (props.length > 0 && !hasQuery && diffTotal === 0
+            ? "All test properties match identically between Baseline (A) and Target (B)."
+            : (props.length === 0 ? "No test properties recorded." : "No properties match the active filter.")) +
           "</td></tr>";
         return;
       }

@@ -1321,6 +1321,109 @@ public class ModernReportGeneratorTest
                      reqBundle1, reqBundle2);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testScorecardNamedSelectorsRefIdBlankErrorAndEffectiveChartDimensions() throws Exception
+    {
+        final File reportDir = tempFolder.newFolder("rgcfg-and-scorecard-refid");
+        final String testXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration>
+                <projectName>CfgDimTest</projectName>
+                <reportGeneratorConfiguration>
+                  <timeZoneLabel>UTC</timeZoneLabel>
+                  <timeZoneOffset>0</timeZoneOffset>
+                  <chartWidth>1200</chartWidth>
+                  <chartHeight>520</chartHeight>
+                </reportGeneratorConfiguration>
+                <properties>
+                  <property name="com.xceptance.xlt.reportgenerator.charts.width" value="777"/>
+                  <property name="com.xceptance.xlt.reportgenerator.charts.height" value="333"/>
+                </properties>
+              </configuration>
+              <general>
+                <startTime>2026-08-31 12:00:00 UTC</startTime>
+                <endTime>2026-08-31 12:01:00 UTC</endTime>
+                <duration>60</duration>
+              </general>
+              <summary/>
+              <transactions/>
+              <actions/>
+              <requests/>
+            </testreport>
+            """;
+        final String scorecardXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <scorecard>
+              <configuration>
+                <selectors>
+                  <selector id="sel1">//transactions/transaction/mean</selector>
+                </selectors>
+                <rules>
+                  <rule id="r1" name="Mean Rule" enabled="true" failsTest="true">
+                    <checks>
+                      <check>
+                        <selector ref-id="sel1"/>
+                        <condition>&lt;= 500</condition>
+                      </check>
+                    </checks>
+                  </rule>
+                </rules>
+                <groups>
+                  <group id="g1" name="Core" enabled="true"/>
+                </groups>
+              </configuration>
+              <outcome testFailed="false" points="0" totalPoints="10" pointsPercentage="0">
+                <groups>
+                  <group ref-id="g1" points="0" totalPoints="10">
+                    <result>PASSED</result>
+                    <rules>
+                      <rule ref-id="r1">
+                        <result>PASSED</result>
+                        <value>120</value>
+                      </rule>
+                    </rules>
+                  </group>
+                </groups>
+              </outcome>
+            </scorecard>
+            """;
+        final File xmlFile = new File(reportDir, "testreport.xml");
+        final File scFile = new File(reportDir, "scorecard.xml");
+        Files.writeString(xmlFile.toPath(), testXml, StandardCharsets.UTF_8);
+        Files.writeString(scFile.toPath(), scorecardXml, StandardCharsets.UTF_8);
+
+        final ModernReportGenerator generator = new ModernReportGenerator();
+        generator.generateReportBundles(xmlFile, reportDir, scFile, false);
+
+        final Map<String, Object> cfgBundle = readJsBundle(new File(reportDir, "js/config-data.js"), "XLT_CONFIG");
+        final Map<String, Object> rgCfg = (Map<String, Object>) cfgBundle.get("reportGeneratorConfig");
+        assertEquals(1200, ((Number) rgCfg.get("chartWidth")).intValue());
+        assertEquals(520, ((Number) rgCfg.get("chartHeight")).intValue());
+
+        final Map<String, Object> scBundle = readJsBundle(new File(reportDir, "js/scorecard-data.js"), "XLT_SCORECARD");
+        final List<Map<String, Object>> rules = (List<Map<String, Object>>) scBundle.get("rules");
+        assertEquals(1, rules.size());
+        assertEquals(List.of("//transactions/transaction/mean"), rules.get(0).get("selectors"));
+
+        // Blank <error><message/></error> must still report verdict ERROR instead of PASSED
+        final String blankErrSc = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <scorecard>
+              <configuration/>
+              <outcome testFailed="false" points="0" totalPoints="0" pointsPercentage="0">
+                <error><message/><log>IO failure</log></error>
+              </outcome>
+            </scorecard>
+            """;
+        Files.writeString(scFile.toPath(), blankErrSc, StandardCharsets.UTF_8);
+        generator.updateScorecardBundles(scFile, reportDir, null, false);
+        final Map<String, Object> errScBundle = readJsBundle(new File(reportDir, "js/scorecard-data.js"), "XLT_SCORECARD");
+        assertEquals("ERROR", errScBundle.get("result"));
+        assertEquals("IO failure", errScBundle.get("errorMessage"));
+    }
+
     private static String escapeXmlText(final String raw)
     {
         return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
