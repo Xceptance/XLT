@@ -1077,6 +1077,7 @@ html.dark-theme .report-context-bar {
 }
 
 .chart-workbench {
+  container: workbench / inline-size;
   position: sticky;
   inset-block-start: var(--header-height);
   z-index: 90;
@@ -1092,7 +1093,7 @@ html.dark-theme .report-context-bar {
 
 .workbench-header {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 244px minmax(360px, 1.5fr);
+  grid-template-columns: minmax(180px, 1fr) 244px minmax(340px, 1.6fr);
   align-items: center;
   gap: 14px;
   padding: 11px 18px;
@@ -1105,12 +1106,6 @@ html.dark-theme .report-context-bar {
   border-end-start-radius: var(--radius-md);
   border-end-end-radius: var(--radius-md);
   border-block-end: none;
-}
-@media (max-width: 1240px) {
-  .workbench-header {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
 }
 
 .workbench-title-area,
@@ -1309,14 +1304,17 @@ html.dark-theme .method-delete {
   align-items: center;
   justify-content: flex-end;
   gap: 14px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
 }
 
 .wb-kpis {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-inline-size: 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1343,6 +1341,8 @@ html.dark-theme .method-delete {
   font-weight: 800;
   color: var(--text-primary);
   white-space: nowrap;
+  padding-block: 1px;
+  border: 1px solid transparent;
 }
 
 .wb-kpi-val.highlight-cph {
@@ -1362,6 +1362,7 @@ html.dark-theme .wb-kpi-val.highlight-cph {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
   padding-inline-start: 10px;
   border-inline-start: 1px solid var(--border-subtle);
 }
@@ -1458,12 +1459,18 @@ html.dark-theme .wb-kpi-val.highlight-cph {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.workbench-tabs-bar > .info-tip-wrap,
+.wb-tabs-bar > .info-tip-wrap {
+  flex-shrink: 0;
 }
 .wb-tabs {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   flex-wrap: nowrap;
   overflow-x: auto;
   max-inline-size: 100%;
@@ -1558,10 +1565,84 @@ html.dark-theme .wb-kpi-val.highlight-cph {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 1000px) {
+@container workbench (inline-size <= 1180px) {
+  .workbench-header {
+    grid-template-columns: 244px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title title controls"
+      "pager kpis  kpis";
+    gap: 10px 14px;
+  }
+  .workbench-title-area,
+  .wb-title-area {
+    grid-area: title;
+  }
+  .workbench-pager,
+  .wb-pager {
+    grid-area: pager;
+    justify-self: start;
+  }
+  .workbench-right-col,
+  .wb-right {
+    display: contents;
+  }
+  .wb-kpis {
+    grid-area: kpis;
+    justify-self: end;
+    justify-content: flex-end;
+    gap: 8px 14px;
+  }
+  .wb-controls {
+    grid-area: controls;
+    justify-self: end;
+    padding-inline-start: 0;
+    border-inline-start: none;
+  }
+}
+@container workbench (inline-size <= 960px) {
   .workbench-footnote,
   .wb-footnote {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container workbench (inline-size <= 720px) {
+  .workbench-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title controls"
+      "pager pager"
+      "kpis  kpis";
+    gap: 10px 12px;
+    padding: 10px 14px;
+  }
+  .workbench-pager,
+  .wb-pager {
+    inline-size: 100%;
+    justify-self: stretch;
+    justify-content: space-between;
+  }
+  .pager-badge,
+  .pager-counter {
+    inline-size: auto;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .wb-kpis {
+    justify-self: stretch;
+    justify-content: flex-start;
+    gap: 8px 16px;
+  }
+  .wb-kpi-item {
+    align-items: flex-start;
+  }
+  .workbench-body {
+    padding: 10px 14px 14px;
+  }
+}
+@container workbench (inline-size <= 560px) {
+  .workbench-footnote,
+  .wb-footnote {
+    grid-template-columns: 1fr;
   }
 }
 .fn-group {
@@ -4900,6 +4981,26 @@ html.dark-theme .info-tip-popover {
   .stream-sticky-header {
     position: static !important;
     break-inside: avoid;
+  }
+  .workbench-header {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "title kpis" !important;
+  }
+  .workbench-title-area,
+  .wb-title-area {
+    grid-area: title !important;
+  }
+  .workbench-right-col,
+  .wb-right {
+    display: contents !important;
+  }
+  .wb-kpis {
+    grid-area: kpis !important;
+    justify-self: end !important;
+    justify-content: flex-end !important;
+  }
+  .wb-kpi-item {
+    align-items: flex-end !important;
   }
   .main-content {
     max-inline-size: 100% !important;
