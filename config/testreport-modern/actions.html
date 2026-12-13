@@ -325,7 +325,7 @@
           { key: "rate", label: "1/s", group: "Counts", agg: "sum", render: function (it) { return fmtDec(it.rate, 2); } },
           { key: "cph", label: "1/h", group: "Counts", agg: "sum", render: function (it) { return fmtInt(it.cph); } },
           { key: "errors", label: "Errors", group: "Errors", agg: "sum", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtInt(it.errors); } },
-          { key: "errPct", label: "%", group: "Errors", agg: "errPct", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtDec(it.errPct, 3) + "%"; } },
+          { key: "errPct", label: "%", group: "Errors", agg: "errPct", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtDec(it.errPct, 2) + "%"; } },
           { key: "mean", label: "Mean", group: "Runtime [ms]", altGroup: true, agg: "weightedMean", render: function (it) { return fmtInt(it.mean); } },
           { key: "min", label: "Min", group: "Runtime [ms]", altGroup: true, agg: "min", render: function (it) { return fmtInt(it.min); } },
           { key: "max", label: "Max", group: "Runtime [ms]", altGroup: true, agg: "max", render: function (it) { return fmtInt(it.max); } },

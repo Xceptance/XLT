@@ -1839,7 +1839,7 @@ html.dark-theme .method-delete {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 14px;
   background: var(--brand-blue-subtle);
   color: var(--brand-blue);
   border: 1px solid var(--brand-blue-border);
@@ -1866,7 +1866,7 @@ html.dark-theme .label-chip {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 14px;
   background: var(--bg-subtle);
   color: var(--text-secondary);
   border: 1px solid var(--border-medium);
@@ -1910,6 +1910,10 @@ th.col-labels > button.th-sort-btn {
 .data-table thead th.col-text,
 .data-table td.col-text {
   text-align: start;
+}
+
+.data-table td.col-spark {
+  line-height: 0;
 }
 
 .data-table td.col-spark.has-spark-jump {
@@ -1996,14 +2000,22 @@ th:not([aria-sort]) .sort-icon::before {
 }
 
 .data-table tbody td {
-  padding: 6px 10px;
-  line-height: 1.35;
+  padding: 7px 10px 5px;
+  line-height: 16px;
   border-block-end: 1px solid var(--border-subtle);
   border-inline-end: none;
   text-align: end;
   font-weight: 400;
   color: var(--text-primary);
   vertical-align: middle;
+}
+.data-table tbody td.col-spark,
+.data-table tbody td.col-apdex,
+.data-table tbody td.col-labels {
+  padding-block: 6px;
+}
+.data-table tbody tr.wb-row td {
+  block-size: 32px;
 }
 .data-table tbody td.col-num {
   font-family: var(--font-table);
@@ -4599,6 +4611,7 @@ html.dark-theme .btn-copy-markdown[data-failed] {
 .data-table tbody tr.wb-row td.colorized {
   font-variant-numeric: tabular-nums;
   font-weight: inherit;
+  border-block-end-color: rgba(15, 23, 42, 0.10);
 }
 .data-table tbody tr.wb-row td.colorized.colorized-p,
 .data-table tbody tr.wb-row:hover td.colorized.colorized-p,
@@ -4612,10 +4625,10 @@ html.dark-theme .btn-copy-markdown[data-failed] {
   background-color: color-mix(in srgb, #f28b8b var(--colorize-pct, 0%), var(--bg-surface));
   color: color-mix(in srgb, #450a0a var(--colorize-pct, 0%), var(--text-primary));
 }
-.data-table tbody tr.wb-row.is-selected td.colorized {
-  box-shadow: inset 0 1px 0 var(--brand-blue-border), inset 0 -1px 0 var(--brand-blue-border);
-}
 
+html.dark-theme .data-table tbody tr.wb-row td.colorized {
+  border-block-end-color: rgba(255, 255, 255, 0.08);
+}
 html.dark-theme .data-table tbody tr.wb-row td.colorized.colorized-p,
 html.dark-theme .data-table tbody tr.wb-row:hover td.colorized.colorized-p,
 html.dark-theme .data-table tbody tr.wb-row.is-selected td.colorized.colorized-p {
@@ -4643,8 +4656,10 @@ html.dark-theme .data-table tbody tr.wb-row.is-selected td.colorized.colorized-n
   font-family: var(--font-table);
   font-weight: inherit;
   font-size: 11.5px;
+  line-height: 14px;
   font-variant-numeric: tabular-nums;
   border: 1px solid transparent;
+  vertical-align: middle;
   white-space: nowrap;
 }
 .apdex-pill:has(.apdex-thresh) {
