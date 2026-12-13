@@ -2306,8 +2306,10 @@ public final class JFreeChartUtils
     }
 
     /**
-     * Creates a boundary-symmetric, sample-count-weighted centered moving average time series so ramps exhibit zero lag
-     * and start/end edges stay smooth.
+     * Creates a sample-count-weighted centered moving average time series with zero phase lag on ramps and smooth,
+     * spike-free start/end edges. Uses a clamped {@code [t - H, t + H]} window throughout (never shrinking to a single
+     * raw point at the edges) and applies a range-clamped weighted local linear fit in the boundary zones so linear
+     * ramps remain unbiased while single-bucket edge noise is smoothed out.
      *
      * @param series
      *            the source series
@@ -2369,9 +2371,8 @@ public final class JFreeChartUtils
 
         for (int i = 0; i < n; i++)
         {
-            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
-            final long tLo = times[i] - rMs;
-            final long tHi = times[i] + rMs;
+            final long tLo = Math.max(minT, times[i] - halfWindowMs);
+            final long tHi = Math.min(maxT, times[i] + halfWindowMs);
 
             while (right + 1 < n && times[right + 1] <= tHi)
             {
@@ -2393,7 +2394,25 @@ public final class JFreeChartUtils
                 left++;
             }
 
-            double avg = weightSum > 0L ? (weightedSum / weightSum) : (weights[i] > 0L ? values[i] : 0.0);
+            double avg;
+            if (weightSum > 0L)
+            {
+                final double yMean = weightedSum / weightSum;
+                final boolean inBoundaryZone = halfWindowMs > 0L && (times[i] - minT < halfWindowMs || maxT - times[i] < halfWindowMs);
+                if (inBoundaryZone && right > left)
+                {
+                    avg = evaluateWeightedLocalLinear(times, values, weights, left, right, minT, times[i], yMean);
+                }
+                else
+                {
+                    avg = yMean;
+                }
+            }
+            else
+            {
+                avg = weights[i] > 0L ? values[i] : 0.0;
+            }
+
             if (allNonNegative && avg < 0.0)
             {
                 avg = 0.0;
@@ -2402,6 +2421,159 @@ public final class JFreeChartUtils
         }
 
         return result;
+    }
+
+    /**
+     * Evaluates a sample-count-weighted local linear fit over {@code [left, right]} at {@code targetTime}, using a
+     * single Tukey-biweight robust reweighting step (when at least 5 finite points are present) so single-bucket edge
+     * spikes cannot leverage the boundary slope while linear ramps remain unbiased. The result is clamped to the
+     * window's finite {@code [min, max]} range.
+     */
+    private static double evaluateWeightedLocalLinear(final long[] times, final double[] values, final long[] weights, final int left,
+                                                      final int right, final long minT, final long targetTime, final double fallbackMean)
+    {
+        double sumW = 0.0;
+        double sumWX = 0.0;
+        double sumWY = 0.0;
+        double winMin = java.lang.Double.POSITIVE_INFINITY;
+        double winMax = java.lang.Double.NEGATIVE_INFINITY;
+        int finiteCount = 0;
+
+        for (int k = left; k <= right; k++)
+        {
+            final long w = weights[k];
+            if (w <= 0L)
+            {
+                continue;
+            }
+            final double x = (times[k] - minT) * 1.0e-3;
+            final double y = values[k];
+            sumW += w;
+            sumWX += w * x;
+            sumWY += w * y;
+            finiteCount++;
+            if (y < winMin)
+            {
+                winMin = y;
+            }
+            if (y > winMax)
+            {
+                winMax = y;
+            }
+        }
+
+        if (sumW <= 0.0 || !java.lang.Double.isFinite(winMin))
+        {
+            return fallbackMean;
+        }
+
+        final double xMean = sumWX / sumW;
+        final double yMean = sumWY / sumW;
+        final double targetX = (targetTime - minT) * 1.0e-3;
+        if (Math.abs(targetX - xMean) <= 1.0e-9)
+        {
+            return yMean;
+        }
+
+        double sxx = 0.0;
+        double sxy = 0.0;
+        for (int k = left; k <= right; k++)
+        {
+            final long w = weights[k];
+            if (w <= 0L)
+            {
+                continue;
+            }
+            final double dx = (times[k] - minT) * 1.0e-3 - xMean;
+            sxx += w * dx * dx;
+            sxy += w * dx * (values[k] - yMean);
+        }
+
+        if (sxx <= 1.0e-12)
+        {
+            return yMean;
+        }
+
+        double slope = sxy / sxx;
+        double est = yMean + slope * (targetX - xMean);
+
+        // One-step Tukey biweight IRLS refinement suppresses high-leverage single-point spikes at the boundary
+        if (finiteCount >= 5)
+        {
+            final double[] absRes = new double[finiteCount];
+            int idx = 0;
+            for (int k = left; k <= right; k++)
+            {
+                if (weights[k] > 0L)
+                {
+                    final double x = (times[k] - minT) * 1.0e-3;
+                    absRes[idx++] = Math.abs(values[k] - (yMean + slope * (x - xMean)));
+                }
+            }
+            Arrays.sort(absRes);
+            final double mad = absRes[finiteCount / 2];
+            final double scale = Math.max(1.4826 * mad, 0.02 * (winMax - winMin));
+            if (scale > 1.0e-9)
+            {
+                final double cutoff = 4.685 * scale;
+                double rSumW = 0.0;
+                double rSumWX = 0.0;
+                double rSumWY = 0.0;
+                for (int k = left; k <= right; k++)
+                {
+                    final long w = weights[k];
+                    if (w <= 0L)
+                    {
+                        continue;
+                    }
+                    final double x = (times[k] - minT) * 1.0e-3;
+                    final double u = Math.abs(values[k] - (yMean + slope * (x - xMean))) / cutoff;
+                    if (u < 1.0)
+                    {
+                        final double t = 1.0 - u * u;
+                        final double rw = w * t * t;
+                        rSumW += rw;
+                        rSumWX += rw * x;
+                        rSumWY += rw * values[k];
+                    }
+                }
+                if (rSumW > 0.0)
+                {
+                    final double rxMean = rSumWX / rSumW;
+                    final double ryMean = rSumWY / rSumW;
+                    double rSxx = 0.0;
+                    double rSxy = 0.0;
+                    for (int k = left; k <= right; k++)
+                    {
+                        final long w = weights[k];
+                        if (w <= 0L)
+                        {
+                            continue;
+                        }
+                        final double x = (times[k] - minT) * 1.0e-3;
+                        final double u = Math.abs(values[k] - (yMean + slope * (x - xMean))) / cutoff;
+                        if (u < 1.0)
+                        {
+                            final double t = 1.0 - u * u;
+                            final double rw = w * t * t;
+                            final double dx = x - rxMean;
+                            rSxx += rw * dx * dx;
+                            rSxy += rw * dx * (values[k] - ryMean);
+                        }
+                    }
+                    if (rSxx > 1.0e-12)
+                    {
+                        est = ryMean + (rSxy / rSxx) * (targetX - rxMean);
+                    }
+                    else
+                    {
+                        est = ryMean;
+                    }
+                }
+            }
+        }
+
+        return Math.max(winMin, Math.min(winMax, est));
     }
 
     private static long extractSampleWeight(final TimeSeriesDataItem item)
@@ -2626,9 +2798,8 @@ public final class JFreeChartUtils
 
         for (int i = 0; i < n; i++)
         {
-            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
-            final long tLo = times[i] - rMs;
-            final long tHi = times[i] + rMs;
+            final long tLo = Math.max(minT, times[i] - halfWindowMs);
+            final long tHi = Math.min(maxT, times[i] + halfWindowMs);
 
             while (right + 1 < n && times[right + 1] <= tHi)
             {
@@ -2805,9 +2976,8 @@ public final class JFreeChartUtils
 
         for (int i = 0; i < n; i++)
         {
-            final long rMs = Math.min(halfWindowMs, Math.min(times[i] - minT, maxT - times[i]));
-            final long tLo = times[i] - rMs;
-            final long tHi = times[i] + rMs;
+            final long tLo = Math.max(minT, times[i] - halfWindowMs);
+            final long tHi = Math.min(maxT, times[i] + halfWindowMs);
 
             while (right + 1 < n && times[right + 1] <= tHi)
             {

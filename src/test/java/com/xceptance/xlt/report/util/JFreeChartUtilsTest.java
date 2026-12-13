@@ -2221,4 +2221,44 @@ public class JFreeChartUtilsTest
         Assert.assertEquals("Bytes", classicChart.getXYPlot().getRangeAxis().getLabel());
         Assert.assertNotNull(JFreeChartUtils.renderChart(classicChart, 900, 300));
     }
+
+    @Test
+    public void testCenteredMovingAverage_SmoothsEdgeSpikesWithoutRampLag()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final TimeSeries noisyFlat = new TimeSeries("Runtime");
+        final int n = 200;
+        for (int i = 0; i < n; i++)
+        {
+            // Flat 140 ms signal with extreme single-point spikes at the exact start and end boundaries
+            final int val = (i == 0) ? 400 : (i == n - 1) ? 40 : 140;
+            noisyFlat.add(new IntMinMaxTimeSeriesDataItem(new Second(new Date(baseMs + i * 5_000L)), new IntMinMaxValue(val)));
+        }
+
+        final TimeSeries ma5 = JFreeChartUtils.createCenteredMovingAverageTimeSeries(noisyFlat,
+                                                                                     MovingAverageConfiguration.createPercentageConfig(10));
+        Assert.assertEquals(n, ma5.getItemCount());
+
+        // Start & end must NOT snap to the single-point boundary spikes (400 / 40)
+        final double startVal = ma5.getValue(0).doubleValue();
+        final double endVal = ma5.getValue(n - 1).doubleValue();
+        Assert.assertTrue("Start edge should smooth away single-point 400 spike, was " + startVal, startVal < 220.0 && startVal > 120.0);
+        Assert.assertTrue("End edge should smooth away single-point 40 drop, was " + endVal, endVal > 100.0 && endVal < 160.0);
+
+        // Step near edge must stay clamped to [min, max] (no undershoot below 100)
+        final TimeSeries stepSeries = new TimeSeries("Step");
+        for (int i = 0; i < 40; i++)
+        {
+            final int val = i < 3 ? 100 : 500;
+            stepSeries.add(new IntMinMaxTimeSeriesDataItem(new Second(new Date(baseMs + i * 1_000L)), new IntMinMaxValue(val)));
+        }
+        final TimeSeries stepMa = JFreeChartUtils.createCenteredMovingAverageTimeSeries(stepSeries,
+                                                                                        MovingAverageConfiguration.createTimeConfig(10));
+        for (int i = 0; i < stepMa.getItemCount(); i++)
+        {
+            final double v = stepMa.getValue(i).doubleValue();
+            Assert.assertTrue("Step MA must never undershoot window min 100, was " + v + " at " + i, v >= 100.0 - 1e-6);
+            Assert.assertTrue("Step MA must never overshoot window max 500, was " + v + " at " + i, v <= 500.0 + 1e-6);
+        }
+    }
 }
