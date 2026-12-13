@@ -2051,4 +2051,81 @@ public class JFreeChartUtilsTest
                                                                                                baseMs, endMs);
         Assert.assertNotNull(JFreeChartUtils.renderChart(emptyChart, 900, 400));
     }
+
+    @Test
+    public void testModernAverageLineChart_DashedReferencesSortedLegendAndEmptySafe()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final long endMs = baseMs + 600_000L;
+
+        final TimeSeries values = new TimeSeries("Runtime");
+        final TimeSeries avg5 = new TimeSeries("Runtime Average (5%)");
+        final TimeSeries avg2 = new TimeSeries("Runtime Average (2%)");
+        final TimeSeries avg10 = new TimeSeries("Runtime Average (10%)");
+        for (int i = 0; i < 60; i++)
+        {
+            final Second sec = new Second(new Date(baseMs + i * 10_000L));
+            final double v = 142.0 + Math.sin(i * 0.4) * 12.0;
+            values.add(sec, v);
+            avg5.add(sec, 142.0 + Math.sin(i * 0.4) * 5.0);
+            avg2.add(sec, 142.0 + Math.sin(i * 0.4) * 9.0);
+            avg10.add(sec, 142.0 + Math.sin(i * 0.4) * 2.5);
+        }
+
+        // Unit extraction and value formatting helpers
+        Assert.assertEquals("ms", JFreeChartUtils.extractBracketUnit("Runtime [ms]"));
+        Assert.assertEquals("MB", JFreeChartUtils.extractBracketUnit("Memory [MB]"));
+        Assert.assertEquals("", JFreeChartUtils.extractBracketUnit("Count"));
+        Assert.assertEquals("142 ms", JFreeChartUtils.formatReferenceBadgeValue(142.4, "ms"));
+        Assert.assertEquals("1,250 ms", JFreeChartUtils.formatReferenceBadgeValue(1250.0, "ms"));
+        Assert.assertEquals("14.5 ms", JFreeChartUtils.formatReferenceBadgeValue(14.5, "ms"));
+        Assert.assertEquals("0.42", JFreeChartUtils.formatReferenceBadgeValue(0.42, ""));
+
+        // Modern mode: sorted legend (2%, 5%, 10%, Mean, Median), dashed reference strokes, and clean render
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final JFreeChart modernChart = JFreeChartUtils.createAverageLineChart("Runtime", "AccountFlyout_XHR_US", "Runtime [ms]", values,
+                                                                              avg5, 100.0, 142.3, baseMs, endMs, List.of(avg2, avg10));
+        final XYPlot modernPlot = (XYPlot) modernChart.getPlot();
+        Assert.assertTrue("Modern averages chart should use ModernAverageReferencePlot",
+                          modernPlot instanceof JFreeChartUtils.ModernAverageReferencePlot);
+        Assert.assertEquals(3, modernPlot.getDatasetCount());
+        Assert.assertTrue("Primary average renderer should be ModernHaloLineRenderer",
+                          modernPlot.getRenderer(0) instanceof ModernHaloLineRenderer);
+
+        final org.jfree.chart.LegendItemCollection legend = modernPlot.getLegendItems();
+        Assert.assertEquals(5, legend.getItemCount());
+        Assert.assertEquals("Runtime Average (2%)", legend.get(0).getLabel());
+        Assert.assertEquals("Runtime Average (5%)", legend.get(1).getLabel());
+        Assert.assertEquals("Runtime Average (10%)", legend.get(2).getLabel());
+        Assert.assertEquals("Runtime Mean", legend.get(3).getLabel());
+        Assert.assertEquals("Runtime Median", legend.get(4).getLabel());
+        Assert.assertNotNull("Mean legend stroke must be dashed", ((java.awt.BasicStroke) legend.get(3).getLineStroke()).getDashArray());
+        Assert.assertNotNull("Median legend stroke must be dashed", ((java.awt.BasicStroke) legend.get(4).getLineStroke()).getDashArray());
+        Assert.assertNotNull(JFreeChartUtils.renderChart(modernChart, 900, 400));
+
+        // Close Mean & Median collision avoidance render check
+        final JFreeChart closeChart = JFreeChartUtils.createAverageLineChart("Runtime", "CloseRefs", "Runtime [ms]", values, avg5, 141.0,
+                                                                             142.0, baseMs, endMs, List.of(avg2, avg10));
+        Assert.assertNotNull(JFreeChartUtils.renderChart(closeChart, 900, 400));
+
+        // Empty series safety check
+        final JFreeChart emptyModern = JFreeChartUtils.createAverageLineChart("Runtime", "Empty", "Runtime [ms]", new TimeSeries("Runtime"),
+                                                                              new TimeSeries("Runtime Average (5%)"), 0.0, 0.0, baseMs,
+                                                                              endMs, null);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(emptyModern, 900, 400));
+
+        // Classic mode remains unchanged (single dataset, classic ordering)
+        JFreeChartUtils.setModernChartStyle(false);
+        final JFreeChart classicChart = JFreeChartUtils.createAverageLineChart("Runtime", "Classic", "Runtime [ms]", values, avg5, 100.0,
+                                                                               142.3, baseMs, endMs, List.of(avg2, avg10));
+        final XYPlot classicPlot = (XYPlot) classicChart.getPlot();
+        Assert.assertFalse(classicPlot instanceof JFreeChartUtils.ModernAverageReferencePlot);
+        Assert.assertEquals(1, classicPlot.getDatasetCount());
+        Assert.assertEquals("Runtime Average (5%)", classicPlot.getDataset(0).getSeriesKey(0));
+        Assert.assertEquals("Runtime Median", classicPlot.getDataset(0).getSeriesKey(1));
+        Assert.assertEquals("Runtime Mean", classicPlot.getDataset(0).getSeriesKey(2));
+        Assert.assertNotNull(JFreeChartUtils.renderChart(classicChart, 900, 300));
+    }
 }

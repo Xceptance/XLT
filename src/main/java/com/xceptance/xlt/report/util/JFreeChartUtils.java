@@ -21,6 +21,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.Rectangle2D.Double;
@@ -29,9 +30,12 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -71,6 +75,7 @@ import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
 import org.jfree.chart.title.Title;
 import org.jfree.chart.ui.Size2D;
 import org.jfree.data.Range;
+import org.jfree.data.time.FixedMillisecond;
 import org.jfree.data.time.RegularTimePeriod;
 import org.jfree.data.time.Second;
 import org.jfree.data.time.TimeSeries;
@@ -595,6 +600,12 @@ public final class JFreeChartUtils
                                                     final double mean, final long startTime, final long endTime,
                                                     final List<TimeSeries> additionalAverageValueSeriesList)
     {
+        if (modernChartStyle)
+        {
+            return createModernAverageLineChart(seriesName, chartTitle, yAxisTitle, valueSeries, averageValueSeries, median, mean,
+                                                startTime, endTime, additionalAverageValueSeriesList);
+        }
+
         final TimeSeries medianSeries = new TimeSeries(seriesName + " Median");
         final TimeSeries meanSeries = new TimeSeries(seriesName + " Mean");
 
@@ -637,6 +648,461 @@ public final class JFreeChartUtils
         axis.setStandardTickUnits(NumberAxis.createStandardTickUnits());
 
         return chart;
+    }
+
+    private static final Color[] MODERN_ADDITIONAL_AVERAGE_COLORS =
+        {
+            new Color(0x10B981), // emerald-500
+            new Color(0xF59E0B), // amber-500
+            new Color(0x8B5CF6), // violet-500
+            new Color(0x06B6D4), // cyan-500
+            new Color(0xF43F5E)  // rose-500
+        };
+
+    private static final Color MODERN_AVG_MEAN_COLOR = new Color(0x0284C7); // sky-600
+
+    private static final Color MODERN_AVG_MEAN_TEXT_COLOR = new Color(0x0369A1); // sky-700
+
+    private static final Color MODERN_AVG_MEDIAN_COLOR = new Color(0x475569); // slate-600
+
+    private static final Color MODERN_AVG_MEDIAN_TEXT_COLOR = new Color(0x334155); // slate-700
+
+    private static final BasicStroke MODERN_AVG_PRIMARY_STROKE = new BasicStroke(1.85f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+
+    private static final BasicStroke MODERN_AVG_SECONDARY_STROKE = new BasicStroke(1.15f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+
+    private static final BasicStroke MODERN_AVG_SECONDARY_LEGEND_STROKE = new BasicStroke(1.25f, BasicStroke.CAP_ROUND,
+                                                                                          BasicStroke.JOIN_ROUND);
+
+    private static final BasicStroke MODERN_AVG_MEAN_STROKE = new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10.0f,
+                                                                              new float[] { 6.0f, 4.0f }, 0.0f);
+
+    private static final BasicStroke MODERN_AVG_MEDIAN_STROKE = new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10.0f,
+                                                                                new float[] { 3.0f, 3.0f }, 0.0f);
+
+    private static final Line2D MODERN_AVG_LEGEND_LINE = new Line2D.Double(-9.0, 0.0, 9.0, 0.0);
+
+    private static final Pattern MOVING_AVG_WINDOW_PATTERN = Pattern.compile("\\((\\d+(?:\\.\\d+)?)\\s*(%|ms|s|m|h)\\)\\s*$");
+
+    private static final Pattern BRACKET_UNIT_PATTERN = Pattern.compile("\\[([^\\]]+)\\]");
+
+    /**
+     * Modern-style moving averages chart: highlights the primary common moving average on top with a subtle halo,
+     * softens additional moving averages behind it, renders static Mean and Median benchmarks as dashed reference
+     * lines with right-edge value pills, and orders the legend logically (moving averages ascending, then Mean/Median).
+     */
+    private static JFreeChart createModernAverageLineChart(final String seriesName, final String chartTitle, final String yAxisTitle,
+                                                           final TimeSeries valueSeries, final TimeSeries averageValueSeries,
+                                                           final double median, final double mean, final long startTime,
+                                                           final long endTime, final List<TimeSeries> additionalAverageValueSeriesList)
+    {
+        final String meanLabel = seriesName + " Mean";
+        final String medianLabel = seriesName + " Median";
+
+        final TimeSeries meanSeries = new TimeSeries(meanLabel);
+        final TimeSeries medianSeries = new TimeSeries(medianLabel);
+
+        final int count = valueSeries != null ? valueSeries.getItemCount() : 0;
+        final boolean hasSummaryRefs = count > 1;
+        if (hasSummaryRefs)
+        {
+            final RegularTimePeriod refStart;
+            final RegularTimePeriod refEnd;
+            if (endTime > startTime)
+            {
+                refStart = new FixedMillisecond(startTime);
+                refEnd = new FixedMillisecond(endTime);
+            }
+            else
+            {
+                refStart = valueSeries.getDataItem(0).getPeriod();
+                refEnd = valueSeries.getDataItem(count - 1).getPeriod();
+            }
+
+            meanSeries.add(refStart, mean);
+            meanSeries.add(refEnd, mean);
+
+            medianSeries.add(refStart, median);
+            medianSeries.add(refEnd, median);
+        }
+
+        final DateAxis timeAxis = createTimeAxis(startTime, endTime);
+        final NumberAxis rangeAxis = createNumberAxis(yAxisTitle);
+        rangeAxis.setAutoRangeIncludesZero(false);
+        rangeAxis.setStandardTickUnits(NumberAxis.createStandardTickUnits());
+
+        final String unit = extractBracketUnit(yAxisTitle);
+        final ModernAverageReferencePlot plot = new ModernAverageReferencePlot(timeAxis, rangeAxis, hasSummaryRefs, mean, median, unit);
+        plot.setDatasetRenderingOrder(DatasetRenderingOrder.REVERSE);
+
+        int slot = 0;
+
+        // Collect legend entries for moving averages so we can sort them logically (e.g. 2%, 5%, 10%)
+        final List<AverageLegendEntry> movingAvgEntries = new ArrayList<>();
+
+        // Layer 0 (front): Primary moving average with subtle white halo
+        if (averageValueSeries != null)
+        {
+            final ModernHaloLineRenderer primaryRenderer = new ModernHaloLineRenderer(MODERN_COLOR_MOVING_AVERAGE, 255, 1.85f,
+                                                                                      MODERN_CURVE_HALO, 2.8f);
+            plot.setDataset(slot, new TimeSeriesCollection(averageValueSeries));
+            plot.setRenderer(slot, primaryRenderer);
+            slot++;
+
+            final String key = averageValueSeries.getKey() != null ? averageValueSeries.getKey().toString() : seriesName + " Average";
+            movingAvgEntries.add(new AverageLegendEntry(key, MODERN_COLOR_MOVING_AVERAGE, MODERN_AVG_PRIMARY_STROKE, 0));
+        }
+
+        // Layer 1 (middle): Additional moving averages, slightly thinner and softer so primary stands out
+        if (additionalAverageValueSeriesList != null && !additionalAverageValueSeriesList.isEmpty())
+        {
+            final int maxAdditional = Math.min(additionalAverageValueSeriesList.size(), XltConstants.REPORT_CHART_MAX_ADDITIONAL_AVERAGES);
+            final TimeSeriesCollection additionalCollection = new TimeSeriesCollection();
+            final XYLineAndShapeRenderer additionalRenderer = new XYLineAndShapeRenderer(true, false);
+            additionalRenderer.setLegendLine(MODERN_AVG_LEGEND_LINE);
+
+            for (int i = 0; i < maxAdditional; i++)
+            {
+                final TimeSeries extraSeries = additionalAverageValueSeriesList.get(i);
+                if (extraSeries == null)
+                {
+                    continue;
+                }
+                final int seriesIdx = additionalCollection.getSeriesCount();
+                additionalCollection.addSeries(extraSeries);
+
+                final Color baseColor = MODERN_ADDITIONAL_AVERAGE_COLORS[i % MODERN_ADDITIONAL_AVERAGE_COLORS.length];
+                final Color softPlotColor = new Color(baseColor.getRed(), baseColor.getGreen(), baseColor.getBlue(), 180);
+                additionalRenderer.setSeriesPaint(seriesIdx, softPlotColor);
+                additionalRenderer.setSeriesStroke(seriesIdx, MODERN_AVG_SECONDARY_STROKE);
+
+                final String key = extraSeries.getKey() != null ? extraSeries.getKey().toString() : (seriesName + " Average " + (i + 1));
+                movingAvgEntries.add(new AverageLegendEntry(key, baseColor, MODERN_AVG_SECONDARY_LEGEND_STROKE, i + 1));
+            }
+
+            if (additionalCollection.getSeriesCount() > 0)
+            {
+                plot.setDataset(slot, additionalCollection);
+                plot.setRenderer(slot, additionalRenderer);
+                slot++;
+            }
+        }
+
+        // Layer 2 (back): Subtle dashed Mean & Median static reference benchmarks
+        final TimeSeriesCollection refCollection = new TimeSeriesCollection();
+        refCollection.addSeries(meanSeries);
+        refCollection.addSeries(medianSeries);
+
+        final XYLineAndShapeRenderer refRenderer = new XYLineAndShapeRenderer(true, false);
+        refRenderer.setLegendLine(MODERN_AVG_LEGEND_LINE);
+        refRenderer.setSeriesPaint(0, new Color(MODERN_AVG_MEAN_COLOR.getRed(), MODERN_AVG_MEAN_COLOR.getGreen(),
+                                                MODERN_AVG_MEAN_COLOR.getBlue(), 175));
+        refRenderer.setSeriesStroke(0, MODERN_AVG_MEAN_STROKE);
+        refRenderer.setSeriesPaint(1, new Color(MODERN_AVG_MEDIAN_COLOR.getRed(), MODERN_AVG_MEDIAN_COLOR.getGreen(),
+                                                MODERN_AVG_MEDIAN_COLOR.getBlue(), 175));
+        refRenderer.setSeriesStroke(1, MODERN_AVG_MEDIAN_STROKE);
+
+        plot.setDataset(slot, refCollection);
+        plot.setRenderer(slot, refRenderer);
+
+        // Sort moving average legend items by window size (e.g. 2%, 5%, 10%, then time windows), followed by Mean & Median
+        movingAvgEntries.sort(Comparator.comparingInt(AverageLegendEntry::sortGroup)
+                                        .thenComparingDouble(AverageLegendEntry::sortValue)
+                                        .thenComparingInt(AverageLegendEntry::originalOrder));
+
+        final LegendItemCollection legendItems = new LegendItemCollection();
+        for (final AverageLegendEntry entry : movingAvgEntries)
+        {
+            legendItems.add(createLineLegendItem(entry.label, entry.color, entry.stroke));
+        }
+        legendItems.add(createLineLegendItem(meanLabel, MODERN_AVG_MEAN_COLOR, MODERN_AVG_MEAN_STROKE));
+        legendItems.add(createLineLegendItem(medianLabel, MODERN_AVG_MEDIAN_COLOR, MODERN_AVG_MEDIAN_STROKE));
+        plot.setFixedLegendItems(legendItems);
+
+        return createChart(chartTitle, plot);
+    }
+
+    private static LegendItem createLineLegendItem(final String label, final Color color, final BasicStroke stroke)
+    {
+        return new LegendItem(label, label, null, null, false, MODERN_AVG_LEGEND_LINE, false, color, false, color, stroke, true,
+                              MODERN_AVG_LEGEND_LINE, stroke, color);
+    }
+
+    static String extractBracketUnit(final String axisTitle)
+    {
+        if (axisTitle == null || axisTitle.isBlank())
+        {
+            return "";
+        }
+        final Matcher matcher = BRACKET_UNIT_PATTERN.matcher(axisTitle);
+        String unit = "";
+        while (matcher.find())
+        {
+            unit = matcher.group(1).trim();
+        }
+        return unit;
+    }
+
+    static String formatReferenceBadgeValue(final double value, final String unit)
+    {
+        final double abs = Math.abs(value);
+        final DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(Locale.US);
+        final DecimalFormat fmt;
+        if (abs >= 100.0 || abs == 0.0)
+        {
+            fmt = new DecimalFormat("#,##0", symbols);
+        }
+        else if (abs >= 10.0)
+        {
+            fmt = new DecimalFormat("#,##0.#", symbols);
+        }
+        else
+        {
+            fmt = new DecimalFormat("0.##", symbols);
+        }
+        final String formatted = fmt.format(abs == 0.0 ? 0.0 : value);
+        return (unit != null && !unit.isEmpty()) ? (formatted + " " + unit) : formatted;
+    }
+
+    private static final class AverageLegendEntry
+    {
+        final String label;
+
+        final Color color;
+
+        final BasicStroke stroke;
+
+        final int originalOrder;
+
+        final int sortGroup;
+
+        final double sortValue;
+
+        AverageLegendEntry(final String label, final Color color, final BasicStroke stroke, final int originalOrder)
+        {
+            this.label = label;
+            this.color = color;
+            this.stroke = stroke;
+            this.originalOrder = originalOrder;
+
+            final Matcher m = label != null ? MOVING_AVG_WINDOW_PATTERN.matcher(label) : null;
+            if (m != null && m.find())
+            {
+                final double v = java.lang.Double.parseDouble(m.group(1));
+                final String unit = m.group(2);
+                if ("%".equals(unit))
+                {
+                    this.sortGroup = 0;
+                    this.sortValue = v;
+                }
+                else
+                {
+                    this.sortGroup = 1;
+                    this.sortValue = switch (unit)
+                    {
+                        case "ms" -> v * 0.001;
+                        case "s" -> v;
+                        case "m" -> v * 60.0;
+                        case "h" -> v * 3600.0;
+                        default -> v;
+                    };
+                }
+            }
+            else
+            {
+                this.sortGroup = 2;
+                this.sortValue = originalOrder;
+            }
+        }
+
+        int sortGroup()
+        {
+            return sortGroup;
+        }
+
+        double sortValue()
+        {
+            return sortValue;
+        }
+
+        int originalOrder()
+        {
+            return originalOrder;
+        }
+    }
+
+    /**
+     * Modern {@link XYPlot} subclass for Moving Averages charts that paints compact right-edge value pills
+     * ({@code Mean ...}, {@code Median ...}) aligned with the static reference lines, with collision avoidance
+     * when Mean and Median are close together.
+     */
+    static final class ModernAverageReferencePlot extends XYPlot
+    {
+        private static final long serialVersionUID = 1L;
+
+        private static final Color PILL_BG = new Color(255, 255, 255, 232);
+
+        private final boolean showReferenceLabels;
+
+        private final double meanValue;
+
+        private final double medianValue;
+
+        private final String unit;
+
+        ModernAverageReferencePlot(final ValueAxis domainAxis, final ValueAxis rangeAxis, final boolean showReferenceLabels,
+                                   final double meanValue, final double medianValue, final String unit)
+        {
+            super(null, domainAxis, rangeAxis, null);
+            this.showReferenceLabels = showReferenceLabels;
+            this.meanValue = meanValue;
+            this.medianValue = medianValue;
+            this.unit = unit != null ? unit : "";
+        }
+
+        @Override
+        public void drawAnnotations(final Graphics2D g2, final Rectangle2D dataArea, final org.jfree.chart.plot.PlotRenderingInfo info)
+        {
+            super.drawAnnotations(g2, dataArea, info);
+            if (!showReferenceLabels || dataArea == null || dataArea.getWidth() < 80.0 || dataArea.getHeight() < 36.0)
+            {
+                return;
+            }
+            final ValueAxis rangeAxis = getRangeAxis();
+            if (rangeAxis == null)
+            {
+                return;
+            }
+
+            final boolean hasMean = java.lang.Double.isFinite(meanValue);
+            final boolean hasMedian = java.lang.Double.isFinite(medianValue);
+            if (!hasMean && !hasMedian)
+            {
+                return;
+            }
+
+            final Object prevAa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+            final Object prevTextAa = g2.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
+            final java.awt.Stroke prevStroke = g2.getStroke();
+            final Font prevFont = g2.getFont();
+            try
+            {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+                final Font badgeFont = MODERN_CHART_THEME.getSmallFont().deriveFont(Font.BOLD, 9.5f);
+                g2.setFont(badgeFont);
+                final FontMetrics fm = g2.getFontMetrics();
+                final double pillHeight = fm.getAscent() + fm.getDescent() + 4.0;
+                final double halfH = pillHeight * 0.5;
+                final double minCenterY = dataArea.getMinY() + halfH + 2.0;
+                final double maxCenterY = dataArea.getMaxY() - halfH - 2.0;
+                final double minGap = pillHeight + 3.0;
+
+                final List<RefPill> pills = new ArrayList<>(2);
+                if (hasMean)
+                {
+                    final double rawY = rangeAxis.valueToJava2D(meanValue, dataArea, getRangeAxisEdge());
+                    pills.add(new RefPill("Mean " + formatReferenceBadgeValue(meanValue, unit), rawY, MODERN_AVG_MEAN_TEXT_COLOR,
+                                          MODERN_AVG_MEAN_COLOR));
+                }
+                if (hasMedian)
+                {
+                    final double rawY = rangeAxis.valueToJava2D(medianValue, dataArea, getRangeAxisEdge());
+                    pills.add(new RefPill("Median " + formatReferenceBadgeValue(medianValue, unit), rawY, MODERN_AVG_MEDIAN_TEXT_COLOR,
+                                          MODERN_AVG_MEDIAN_COLOR));
+                }
+
+                // Clamp individual targets first, then resolve overlap between the two pills cleanly
+                for (final RefPill p : pills)
+                {
+                    p.centerY = Math.max(minCenterY, Math.min(maxCenterY, p.rawY));
+                }
+                if (pills.size() == 2)
+                {
+                    pills.sort(Comparator.comparingDouble(p -> p.rawY));
+                    final RefPill top = pills.get(0);
+                    final RefPill bottom = pills.get(1);
+                    if (bottom.centerY - top.centerY < minGap)
+                    {
+                        final double mid = (top.centerY + bottom.centerY) * 0.5;
+                        top.centerY = mid - minGap * 0.5;
+                        bottom.centerY = mid + minGap * 0.5;
+
+                        if (top.centerY < minCenterY)
+                        {
+                            top.centerY = minCenterY;
+                            bottom.centerY = Math.min(maxCenterY, top.centerY + minGap);
+                        }
+                        else if (bottom.centerY > maxCenterY)
+                        {
+                            bottom.centerY = maxCenterY;
+                            top.centerY = Math.max(minCenterY, bottom.centerY - minGap);
+                        }
+                    }
+                }
+
+                final double padX = 5.5;
+                final double rightX = dataArea.getMaxX() - 6.0;
+                final BasicStroke borderStroke = new BasicStroke(0.8f);
+
+                for (final RefPill p : pills)
+                {
+                    final int textW = fm.stringWidth(p.text);
+                    final double pillW = textW + padX * 2.0;
+                    final double pillX = rightX - pillW;
+                    final double pillY = p.centerY - halfH;
+
+                    final RoundRectangle2D pill = new RoundRectangle2D.Double(pillX, pillY, pillW, pillHeight, 6.0, 6.0);
+                    g2.setPaint(PILL_BG);
+                    g2.fill(pill);
+
+                    g2.setPaint(new Color(p.borderColor.getRed(), p.borderColor.getGreen(), p.borderColor.getBlue(), 120));
+                    g2.setStroke(borderStroke);
+                    g2.draw(pill);
+
+                    final float textX = (float) (pillX + padX);
+                    final float textY = (float) (pillY + (pillHeight - fm.getHeight()) * 0.5 + fm.getAscent());
+                    g2.setPaint(p.textColor);
+                    g2.drawString(p.text, textX, textY);
+                }
+            }
+            finally
+            {
+                g2.setFont(prevFont);
+                g2.setStroke(prevStroke);
+                if (prevAa != null)
+                {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAa);
+                }
+                if (prevTextAa != null)
+                {
+                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, prevTextAa);
+                }
+            }
+        }
+
+        private static final class RefPill
+        {
+            final String text;
+
+            final double rawY;
+
+            final Color textColor;
+
+            final Color borderColor;
+
+            double centerY;
+
+            RefPill(final String text, final double rawY, final Color textColor, final Color borderColor)
+            {
+                this.text = text;
+                this.rawY = rawY;
+                this.textColor = textColor;
+                this.borderColor = borderColor;
+                this.centerY = rawY;
+            }
+        }
     }
 
     /**
