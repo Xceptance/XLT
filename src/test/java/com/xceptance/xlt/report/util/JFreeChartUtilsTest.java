@@ -2128,4 +2128,97 @@ public class JFreeChartUtilsTest
         Assert.assertEquals("Runtime Mean", classicPlot.getDataset(0).getSeriesKey(2));
         Assert.assertNotNull(JFreeChartUtils.renderChart(classicChart, 900, 300));
     }
+
+    @Test
+    public void testResponseSizeChart_MarginalHistogramAutoUnitsAndClassicFallback()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final long endMs = baseMs + 60_000L;
+        final MovingAverageConfiguration maCfg = MovingAverageConfiguration.createPercentageConfig(5);
+
+        // Unit selection thresholds
+        Assert.assertEquals("Response Size [B]", JFreeChartUtils.selectByteScale(0).axisTitle);
+        Assert.assertEquals("Response Size [B]", JFreeChartUtils.selectByteScale(3_650).axisTitle);
+        Assert.assertEquals("Response Size [B]", JFreeChartUtils.selectByteScale(10_239).axisTitle);
+        Assert.assertEquals("Response Size [KB]", JFreeChartUtils.selectByteScale(10_240).axisTitle);
+        Assert.assertEquals("Response Size [KB]", JFreeChartUtils.selectByteScale(250_000).axisTitle);
+        Assert.assertEquals("Response Size [MB]", JFreeChartUtils.selectByteScale(1_048_576).axisTitle);
+        Assert.assertEquals("Response Size [GB]", JFreeChartUtils.selectByteScale(1_073_741_824L).axisTitle);
+
+        // Build multi-modal byte series (1,150 B / 2,410 B / 3,650 B)
+        final IntMinMaxValueSet smallSet = new IntMinMaxValueSet(100);
+        final FixedSizeHistogramValueSet smallHist = new FixedSizeHistogramValueSet(100);
+        final int[] modes =
+            {
+                1150, 1150, 1150, 2410, 2410, 3650
+            };
+        for (int i = 0; i < 60; i++)
+        {
+            final int sz = modes[i % modes.length];
+            smallSet.addOrUpdateValue(baseMs + i * 1000L, sz);
+            smallHist.addValue(sz);
+        }
+        final TimeSeries smallSeries = JFreeChartUtils.toMinMaxTimeSeries(smallSet, "Response Size");
+        final XYIntervalSeries smallHistSeries = smallHist.toSeries("Distribution");
+
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final JFreeChart smallChart = JFreeChartUtils.createResponseSizeChart("AccountFlyout_XHR_US", smallSeries, smallHistSeries, baseMs,
+                                                                              endMs, maCfg);
+        Assert.assertTrue("Modern response size chart should use CombinedRangeXYPlot",
+                          smallChart.getPlot() instanceof CombinedRangeXYPlot);
+        final CombinedRangeXYPlot smallCombined = (CombinedRangeXYPlot) smallChart.getPlot();
+        Assert.assertEquals("Response Size [B]", smallCombined.getRangeAxis().getLabel());
+        Assert.assertEquals(2, smallCombined.getSubplots().size());
+        Assert.assertNotNull(JFreeChartUtils.renderChart(smallChart, 900, 400));
+
+        // KB-scaled payload (~250 KB)
+        final IntMinMaxValueSet kbSet = new IntMinMaxValueSet(100);
+        final FixedSizeHistogramValueSet kbHist = new FixedSizeHistogramValueSet(100);
+        for (int i = 0; i < 60; i++)
+        {
+            final int sz = (i % 2 == 0) ? 120_000 : 260_000;
+            kbSet.addOrUpdateValue(baseMs + i * 1000L, sz);
+            kbHist.addValue(sz);
+        }
+        final JFreeChart kbChart = JFreeChartUtils.createResponseSizeChart("CatalogHTML",
+                                                                           JFreeChartUtils.toMinMaxTimeSeries(kbSet, "Response Size"),
+                                                                           kbHist.toSeries("Distribution"), baseMs, endMs, maCfg);
+        final CombinedRangeXYPlot kbCombined = (CombinedRangeXYPlot) kbChart.getPlot();
+        Assert.assertEquals("Response Size [KB]", kbCombined.getRangeAxis().getLabel());
+        Assert.assertTrue("KB axis upper bound should be scaled (~260 KB, not ~260,000 B)",
+                          kbCombined.getRangeAxis().getUpperBound() < 400.0);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(kbChart, 900, 400));
+
+        // MB-scaled payload (~2.4 MB)
+        final IntMinMaxValueSet mbSet = new IntMinMaxValueSet(100);
+        final FixedSizeHistogramValueSet mbHist = new FixedSizeHistogramValueSet(100);
+        for (int i = 0; i < 30; i++)
+        {
+            final int sz = 2_400_000 + (i % 3) * 100_000;
+            mbSet.addOrUpdateValue(baseMs + i * 2000L, sz);
+            mbHist.addValue(sz);
+        }
+        final JFreeChart mbChart = JFreeChartUtils.createResponseSizeChart("LargeAsset",
+                                                                           JFreeChartUtils.toMinMaxTimeSeries(mbSet, "Response Size"),
+                                                                           mbHist.toSeries("Distribution"), baseMs, endMs, maCfg);
+        final CombinedRangeXYPlot mbCombined = (CombinedRangeXYPlot) mbChart.getPlot();
+        Assert.assertEquals("Response Size [MB]", mbCombined.getRangeAxis().getLabel());
+        Assert.assertTrue("MB axis upper bound should be scaled (< 5 MB)", mbCombined.getRangeAxis().getUpperBound() < 5.0);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(mbChart, 900, 400));
+
+        // Empty series safety
+        final JFreeChart emptyChart = JFreeChartUtils.createResponseSizeChart("EmptyReq", new TimeSeries("Response Size"), null, baseMs,
+                                                                              endMs, maCfg);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(emptyChart, 900, 400));
+
+        // Classic fallback remains single XYPlot with "Bytes" label
+        JFreeChartUtils.setModernChartStyle(false);
+        final JFreeChart classicChart = JFreeChartUtils.createResponseSizeChart("ClassicReq", smallSeries, smallHistSeries, baseMs, endMs,
+                                                                                maCfg);
+        Assert.assertFalse(classicChart.getPlot() instanceof CombinedRangeXYPlot);
+        Assert.assertEquals("Bytes", classicChart.getXYPlot().getRangeAxis().getLabel());
+        Assert.assertNotNull(JFreeChartUtils.renderChart(classicChart, 900, 300));
+    }
 }

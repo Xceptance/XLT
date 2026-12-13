@@ -1702,6 +1702,170 @@ public final class JFreeChartUtils
         return createChart(chartTitle, linePlot);
     }
 
+    static final class ByteScale
+    {
+        static final ByteScale BYTES = new ByteScale(1.0, "Response Size [B]", true);
+
+        static final ByteScale KILOBYTES = new ByteScale(1024.0, "Response Size [KB]", false);
+
+        static final ByteScale MEGABYTES = new ByteScale(1024.0 * 1024.0, "Response Size [MB]", false);
+
+        static final ByteScale GIGABYTES = new ByteScale(1024.0 * 1024.0 * 1024.0, "Response Size [GB]", false);
+
+        final double divisor;
+
+        final String axisTitle;
+
+        final boolean integerTicks;
+
+        private ByteScale(final double divisor, final String axisTitle, final boolean integerTicks)
+        {
+            this.divisor = divisor;
+            this.axisTitle = axisTitle;
+            this.integerTicks = integerTicks;
+        }
+    }
+
+    static ByteScale selectByteScale(final double maxBytes)
+    {
+        if (maxBytes >= 1024.0 * 1024.0 * 1024.0)
+        {
+            return ByteScale.GIGABYTES;
+        }
+        if (maxBytes >= 1024.0 * 1024.0)
+        {
+            return ByteScale.MEGABYTES;
+        }
+        if (maxBytes >= 10.0 * 1024.0)
+        {
+            return ByteScale.KILOBYTES;
+        }
+        return ByteScale.BYTES;
+    }
+
+    /**
+     * Creates a request response size chart. In classic mode, renders the standard single-panel Bytes chart. In modern
+     * mode, auto-scales byte units ({@code B / KB / MB / GB}) for readability and adds a right-hand marginal
+     * distribution histogram synchronized to the same Y-axis so multi-modal payload sizes are immediately visible.
+     */
+    public static JFreeChart createResponseSizeChart(final String chartTitle, final TimeSeries responseSizeSeries,
+                                                     final XYIntervalSeries histogramSeries, final long startTime, final long endTime,
+                                                     final MovingAverageConfiguration movingAverageConfig)
+    {
+        if (!modernChartStyle)
+        {
+            return createLineChart(chartTitle, "Bytes", responseSizeSeries, startTime, endTime, true, movingAverageConfig);
+        }
+
+        final double maxBytes = findMaxByteValue(responseSizeSeries, histogramSeries);
+        final ByteScale scale = selectByteScale(maxBytes);
+
+        final TimeSeries scaledSeries = scale.divisor > 1.0 ? scaleTimeSeries(responseSizeSeries, scale.divisor) : responseSizeSeries;
+        final TimeSeries movingAvgSeries = createChartMovingAverageTimeSeries(scaledSeries, movingAverageConfig);
+        final XYIntervalSeries baseHist = histogramSeries != null ? histogramSeries : new XYIntervalSeries("Distribution");
+        final XYIntervalSeries scaledHist = scale.divisor > 1.0 ? scaleHistogramSeries(baseHist, scale.divisor) : baseHist;
+
+        final DateAxis timeAxis = createTimeAxis(startTime, endTime);
+        final XYPlot mainPlot = createLinePlot(scaledSeries, movingAvgSeries, movingAverageConfig, timeAxis, scale.axisTitle, true, false,
+                                               ChartScale.LINEAR, -1);
+        final NumberAxis rangeAxis = (NumberAxis) mainPlot.getRangeAxis();
+        rangeAxis.setStandardTickUnits(scale.integerTicks ? NumberAxis.createIntegerTickUnits() : NumberAxis.createStandardTickUnits());
+        if (maxBytes <= 0.0)
+        {
+            rangeAxis.setRange(0.0, 1.0);
+        }
+
+        final XYPlot histogramPlot = createHistogramPlot(scaledHist, rangeAxis, scaledSeries, ChartScale.LINEAR, -1);
+
+        final CombinedRangeXYPlot combinedPlot = new CombinedRangeXYPlot(rangeAxis);
+        combinedPlot.setGap(4);
+        combinedPlot.add(mainPlot, 15);
+        combinedPlot.add(histogramPlot, 1);
+
+        return createChart(chartTitle, combinedPlot);
+    }
+
+    private static double findMaxByteValue(final TimeSeries series, final XYIntervalSeries histogramSeries)
+    {
+        double max = 0.0;
+        if (series != null)
+        {
+            for (int i = 0; i < series.getItemCount(); i++)
+            {
+                final TimeSeriesDataItem item = series.getDataItem(i);
+                final double v;
+                if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+                {
+                    v = intItem.getMinMaxValue().getMaximumValue();
+                }
+                else if (item instanceof DoubleMinMaxTimeSeriesDataItem dblItem)
+                {
+                    v = dblItem.getMinMaxValue().getMaximumValue();
+                }
+                else
+                {
+                    final Number n = item.getValue();
+                    v = n != null ? n.doubleValue() : 0.0;
+                }
+                if (java.lang.Double.isFinite(v) && v > max)
+                {
+                    max = v;
+                }
+            }
+        }
+        if (histogramSeries != null)
+        {
+            for (int i = 0; i < histogramSeries.getItemCount(); i++)
+            {
+                final double yHigh = histogramSeries.getYHighValue(i);
+                if (java.lang.Double.isFinite(yHigh) && yHigh > max)
+                {
+                    max = yHigh;
+                }
+            }
+        }
+        return max;
+    }
+
+    private static TimeSeries scaleTimeSeries(final TimeSeries src, final double divisor)
+    {
+        if (src == null)
+        {
+            return null;
+        }
+        final TimeSeries scaled = new TimeSeries(src.getKey());
+        for (int i = 0; i < src.getItemCount(); i++)
+        {
+            final TimeSeriesDataItem item = src.getDataItem(i);
+            if (item instanceof IntMinMaxTimeSeriesDataItem intItem)
+            {
+                scaled.add(new DoubleMinMaxTimeSeriesDataItem(item.getPeriod(),
+                                                              DoubleMinMaxValue.scaledFrom(intItem.getMinMaxValue(), divisor)));
+            }
+            else if (item.getValue() != null)
+            {
+                scaled.add(item.getPeriod(), item.getValue().doubleValue() / divisor);
+            }
+        }
+        return scaled;
+    }
+
+    private static XYIntervalSeries scaleHistogramSeries(final XYIntervalSeries src, final double divisor)
+    {
+        final XYIntervalSeries scaled = new XYIntervalSeries(src.getKey());
+        for (int i = 0; i < src.getItemCount(); i++)
+        {
+            final double x = src.getX(i).doubleValue();
+            final double xLow = src.getXLowValue(i);
+            final double xHigh = src.getXHighValue(i);
+            final double y = src.getYValue(i) / divisor;
+            final double yLow = src.getYLowValue(i) / divisor;
+            final double yHigh = src.getYHighValue(i) / divisor;
+            scaled.add(x, xLow, xHigh, y, yLow, yHigh);
+        }
+        return scaled;
+    }
+
     /**
      * Creates a chart from the passed time series collection and gives it the specified title. Any time series in the
      * collection is added to the chart. The chart legend will show the series names.

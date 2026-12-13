@@ -44,6 +44,7 @@ import com.xceptance.xlt.api.report.AbstractReportProvider;
 import com.xceptance.xlt.api.util.XltCharBuffer;
 import com.xceptance.xlt.report.ReportGeneratorConfiguration;
 import com.xceptance.xlt.report.labelingrules.LabelingRuleProcessor;
+import com.xceptance.xlt.report.util.FixedSizeHistogramValueSet;
 import com.xceptance.xlt.report.util.HistogramValueSet;
 import com.xceptance.xlt.report.util.IntMinMaxValueSet;
 import com.xceptance.xlt.report.util.IntSummaryStatistics;
@@ -72,6 +73,11 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
      * The value set holding the bytes received.
      */
     private final IntMinMaxValueSet responseSizeValueSet;
+
+    /**
+     * The marginal distribution histogram value set for bytes received (used in modern mode).
+     */
+    private final FixedSizeHistogramValueSet responseSizeHistogramValueSet;
 
     /**
      * Using HyperLogLog algorithm for counting distinct urls. We use the 8 bit version which is the fastest.
@@ -214,9 +220,14 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
             countPerSegment = null;
         }
 
-        // setup response size value set
+        // setup response size value set and marginal distribution histogram (modern mode)
         final int minMaxValueSetSize = getChartWidth();
         responseSizeValueSet = new IntMinMaxValueSet(minMaxValueSetSize);
+        responseSizeHistogramValueSet = (JFreeChartUtils.isModernChartStyle() && config.shouldChartsGenerated())
+                                                                                                                  ? new FixedSizeHistogramValueSet(Math.max(60,
+                                                                                                                                                            getChartHeight()
+                                                                                                                                                                / 4))
+                                                                                                                  : null;
 
         // set capping parameters
         setChartCappingInfo(config.getRequestChartCappingInfo());
@@ -242,8 +253,11 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
                 public void run()
                 {
                     final TimeSeries responseSizeTimeSeries = JFreeChartUtils.toMinMaxTimeSeries(responseSizeValueSet, "Response Size");
+                    final XYIntervalSeries responseSizeHistogramSeries = responseSizeHistogramValueSet != null
+                                                                                                               ? responseSizeHistogramValueSet.toSeries("Distribution")
+                                                                                                               : null;
 
-                    createResponseSizeChart(getName(), responseSizeTimeSeries);
+                    createResponseSizeChart(getName(), responseSizeTimeSeries, responseSizeHistogramSeries);
                 }
             });
 
@@ -326,10 +340,18 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
         if (runTimeHistogramValueSet != null)
         {
             runTimeHistogramValueSet.addValue(runTime);
+        }
+        if (countPerSegment != null)
+        {
             countPerSegment.addValue(runTime);
         }
 
-        responseSizeValueSet.addOrUpdateValue(reqData.getEndTime(), reqData.getBytesReceived());
+        final int bytesReceived = reqData.getBytesReceived();
+        responseSizeValueSet.addOrUpdateValue(reqData.getEndTime(), bytesReceived);
+        if (responseSizeHistogramValueSet != null)
+        {
+            responseSizeHistogramValueSet.addValue(bytesReceived);
+        }
 
         if (countDistinctUrls)
         {
@@ -376,12 +398,28 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
      */
     protected void createResponseSizeChart(final String timerName, final TimeSeries timeSeries)
     {
+        createResponseSizeChart(timerName, timeSeries, null);
+    }
+
+    /**
+     * Creates a chart from the passed bytes received values and optional marginal distribution histogram. The chart's
+     * title and file name are derived from the specified timer name. The chart is generated to the charts directory.
+     *
+     * @param timerName
+     *            the name of the timer
+     * @param timeSeries
+     *            the value list
+     * @param histogramSeries
+     *            optional marginal distribution histogram series (used in modern mode)
+     */
+    protected void createResponseSizeChart(final String timerName, final TimeSeries timeSeries, final XYIntervalSeries histogramSeries)
+    {
         // System.out.println("Creating response size chart for timer '" + timerName + "' ... ");
 
         // final long start = TimerUtils.getTime();
 
-        final JFreeChart chart = JFreeChartUtils.createLineChart(timerName, "Bytes", timeSeries, getStartTime(), getEndTime(), true,
-                                                                 getCommonMovingAverageConfig());
+        final JFreeChart chart = JFreeChartUtils.createResponseSizeChart(timerName, timeSeries, histogramSeries, getStartTime(),
+                                                                         getEndTime(), getCommonMovingAverageConfig());
         JFreeChartUtils.saveChart(chart, timerName + "_ResponseSize", getChartDir(), getChartWidth(), getChartHeight());
 
         // System.out.printf("OK (%,d values, %,d ms)\n", timeSeries.getItemCount(), TimerUtils.getTime() - start);

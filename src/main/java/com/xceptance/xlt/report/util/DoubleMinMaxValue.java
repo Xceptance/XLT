@@ -57,12 +57,50 @@ public class DoubleMinMaxValue
      */
     public DoubleMinMaxValue(final double value)
     {
-        accumulatedValue = value;
-        maximum = value;
-        minimum = value;
-        valueCount = 1;
+        this.accumulatedValue = value;
+        this.maximum = value;
+        this.minimum = value;
+        this.valueCount = 1;
 
         valueSet.addValue(value);
+    }
+
+    private DoubleMinMaxValue(final double minimum, final double maximum, final double accumulatedValue, final int valueCount,
+                              final double[] scaledDisplayValues)
+    {
+        this.minimum = minimum;
+        this.maximum = maximum;
+        this.accumulatedValue = accumulatedValue;
+        this.valueCount = valueCount;
+
+        if (scaledDisplayValues != null && scaledDisplayValues.length > 0)
+        {
+            for (final double v : scaledDisplayValues)
+            {
+                valueSet.addValue(v);
+            }
+            if (Double.compare(minimum, maximum) != 0)
+            {
+                this.exactValues = scaledDisplayValues;
+                this.exactSize = scaledDisplayValues.length;
+            }
+        }
+    }
+
+    /**
+     * Creates a scaled {@link DoubleMinMaxValue} from an {@link IntMinMaxValue} by dividing all values by the given
+     * positive divisor while preserving exact display dot positions and bucket average.
+     */
+    static DoubleMinMaxValue scaledFrom(final IntMinMaxValue src, final double divisor)
+    {
+        final double[] srcDisplay = src.getDisplayValues();
+        final double[] scaledDisplay = new double[srcDisplay.length];
+        for (int i = 0; i < srcDisplay.length; i++)
+        {
+            scaledDisplay[i] = srcDisplay[i] / divisor;
+        }
+        return new DoubleMinMaxValue(src.getMinimumValue() / divisor, src.getMaximumValue() / divisor,
+                                     src.getAccumulatedValue() / divisor, src.getValueCount(), scaledDisplay);
     }
 
     /**
