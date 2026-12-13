@@ -329,6 +329,11 @@ public final class JFreeChartUtils
      */
     public static final Color MODERN_COLOR_ERROR_AVG = new Color(0x7F1D1D);
 
+    /**
+     * Deep amber-brown stroke color used for cumulative total event overlays in modern charts ({@code #92400E}).
+     */
+    public static final Color MODERN_COLOR_EVENT_TOTAL = new Color(0x92400E);
+
     private static final Color MODERN_ERR_AVG_HALO = new Color(255, 255, 255, 158);
 
     private static final Color MODERN_ZERO_ERR_BG = new Color(0xECFDF5);
@@ -2962,13 +2967,47 @@ public final class JFreeChartUtils
     public static long addCumulativeErrorTotalOverlay(final XYPlot errorPlot, final ValueSet errorValueSet, final int minMaxValueSetSize,
                                                       final long startTime, final long endTime, final boolean showRightAxis)
     {
-        if (!modernChartStyle || errorPlot == null || errorValueSet == null || errorValueSet.getValueCount() == 0L || startTime <= 0L ||
+        return addCumulativeTotalOverlay(errorPlot, errorValueSet, minMaxValueSetSize, startTime, endTime, showRightAxis, "Total Errors",
+                                         MODERN_COLOR_ERROR_AVG);
+    }
+
+    /**
+     * Overlays a crisp cumulative {@code Total Events} curve on a modern event bar plot, anchored to a secondary
+     * right-hand scale ranging from {@code 0} to the exact total event count.
+     *
+     * @param eventPlot
+     *            target event bar plot
+     * @param eventValueSet
+     *            raw per-second event count value set
+     * @param minMaxValueSetSize
+     *            bucket resolution size
+     * @param startTime
+     *            chart start time in ms
+     * @param endTime
+     *            chart end time in ms
+     * @param showRightAxis
+     *            whether to display the secondary right-hand axis directly on {@code eventPlot} ({@code false} when
+     *            paired with {@link #createEventTotalRightAxisPlot(long)} in combined histogram layouts)
+     * @return the cumulative total number of events overlaid, or {@code 0} if no overlay was added
+     */
+    public static long addCumulativeEventTotalOverlay(final XYPlot eventPlot, final ValueSet eventValueSet, final int minMaxValueSetSize,
+                                                      final long startTime, final long endTime, final boolean showRightAxis)
+    {
+        return addCumulativeTotalOverlay(eventPlot, eventValueSet, minMaxValueSetSize, startTime, endTime, showRightAxis, "Total Events",
+                                         MODERN_COLOR_EVENT_TOTAL);
+    }
+
+    private static long addCumulativeTotalOverlay(final XYPlot plot, final ValueSet countValueSet, final int minMaxValueSetSize,
+                                                  final long startTime, final long endTime, final boolean showRightAxis,
+                                                  final String labelPrefix, final Color lineColor)
+    {
+        if (!modernChartStyle || plot == null || countValueSet == null || countValueSet.getValueCount() == 0L || startTime <= 0L ||
             endTime < startTime || endTime == java.lang.Long.MAX_VALUE)
         {
             return 0L;
         }
 
-        final IntMinMaxValueSet alignedSet = errorValueSet.toMinMaxValueSet(minMaxValueSetSize, startTime, endTime);
+        final IntMinMaxValueSet alignedSet = countValueSet.toMinMaxValueSet(minMaxValueSetSize, startTime, endTime);
         if (alignedSet.getValueCount() == 0L)
         {
             return 0L;
@@ -2995,7 +3034,7 @@ public final class JFreeChartUtils
             return 0L;
         }
 
-        final String seriesLabel = "Total Errors (" + ModernErrorRateAxis.formatTotalCount(total) + ")";
+        final String seriesLabel = labelPrefix + " (" + ModernErrorRateAxis.formatTotalCount(total) + ")";
         final TimeSeries cumulativeSeries = new TimeSeries(seriesLabel);
         long running = 0L;
         long time = alignedSet.getFirstSecond();
@@ -3009,18 +3048,18 @@ public final class JFreeChartUtils
             time += scale * 1000L;
         }
 
-        final ModernErrorRateAxis rightAxis = new ModernErrorRateAxis(total, MODERN_COLOR_ERROR_AVG,
+        final ModernErrorRateAxis rightAxis = new ModernErrorRateAxis(total, lineColor,
                                                                       MODERN_CHART_THEME.getSmallFont().deriveFont(9.5f));
         if (!showRightAxis)
         {
             rightAxis.setVisible(false);
         }
 
-        errorPlot.setDataset(1, new TimeSeriesCollection(cumulativeSeries));
-        errorPlot.setRangeAxis(1, rightAxis);
-        errorPlot.mapDatasetToRangeAxis(1, 1);
-        errorPlot.setRenderer(1, new ModernHaloLineRenderer(MODERN_COLOR_ERROR_AVG, 1.15f, MODERN_ERR_AVG_HALO, 2.0f));
-        errorPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+        plot.setDataset(1, new TimeSeriesCollection(cumulativeSeries));
+        plot.setRangeAxis(1, rightAxis);
+        plot.mapDatasetToRangeAxis(1, 1);
+        plot.setRenderer(1, new ModernHaloLineRenderer(lineColor, 1.15f, MODERN_ERR_AVG_HALO, 2.0f));
+        plot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
         return total;
     }
 
@@ -3039,11 +3078,29 @@ public final class JFreeChartUtils
         {
             return createSpacerPlot();
         }
-        return new ModernRightTotalAxisPlot(totalErrors);
+        return new ModernRightTotalAxisPlot(totalErrors, MODERN_COLOR_ERROR_AVG);
     }
 
     /**
-     * Renders a crisp right-hand {@code 0 .. total} cumulative error axis aligned flush with the marginal histogram's
+     * Creates a lightweight right-hand axis companion plot that sits in the side-histogram spacer slot directly beside
+     * a combined chart's event subplot, displaying {@code 0} and the exact cumulative total event count aligned
+     * vertically with {@link #addCumulativeEventTotalOverlay}.
+     *
+     * @param totalEvents
+     *            cumulative total event count ({@code > 0})
+     * @return companion plot, or a blank spacer plot when {@code totalEvents <= 0} or modern style is inactive
+     */
+    public static XYPlot createEventTotalRightAxisPlot(final long totalEvents)
+    {
+        if (!modernChartStyle || totalEvents <= 0L)
+        {
+            return createSpacerPlot();
+        }
+        return new ModernRightTotalAxisPlot(totalEvents, MODERN_COLOR_EVENT_TOTAL);
+    }
+
+    /**
+     * Renders a crisp right-hand {@code 0 .. total} cumulative total axis aligned flush with the marginal histogram's
      * left spine in combined timer charts without shrinking the main runtime plot width.
      */
     private static final class ModernRightTotalAxisPlot extends XYPlot
@@ -3054,12 +3111,15 @@ public final class JFreeChartUtils
 
         private static final Color SUBLABEL_COLOR = new Color(0x64748B);
 
-        private final long totalErrors;
+        private final long totalCount;
 
-        private ModernRightTotalAxisPlot(final long totalErrors)
+        private final Color accentColor;
+
+        private ModernRightTotalAxisPlot(final long totalCount, final Color accentColor)
         {
             super();
-            this.totalErrors = totalErrors;
+            this.totalCount = totalCount;
+            this.accentColor = accentColor;
             setBackgroundAlpha(0.0f);
             setOutlineVisible(false);
             setDomainGridlinesVisible(false);
@@ -3105,18 +3165,18 @@ public final class JFreeChartUtils
                 final float labelX = (float) (x + 5.5);
 
                 // Exact total label aligned with the cumulative curve endpoint
-                String totalText = ModernErrorRateAxis.formatTotalCount(totalErrors);
+                String totalText = ModernErrorRateAxis.formatTotalCount(totalCount);
                 final double availW = dataArea.getWidth() - 6.5;
-                if (valFm.stringWidth(totalText) > availW && totalErrors >= 10_000L)
+                if (valFm.stringWidth(totalText) > availW && totalCount >= 10_000L)
                 {
-                    totalText = String.format(Locale.US, "%.1fk", totalErrors / 1_000.0).replace(".0k", "k");
+                    totalText = String.format(Locale.US, "%.1fk", totalCount / 1_000.0).replace(".0k", "k");
                     if (valFm.stringWidth(totalText) > availW)
                     {
-                        totalText = Math.round(totalErrors / 1_000.0) + "k";
+                        totalText = Math.round(totalCount / 1_000.0) + "k";
                     }
                 }
                 final double totalBaseline = Math.max(yTop + valFm.getAscent(), yTotal + (valFm.getAscent() - valFm.getDescent()) * 0.5);
-                g2.setPaint(MODERN_COLOR_ERROR_AVG);
+                g2.setPaint(accentColor);
                 g2.drawString(totalText, labelX, (float) totalBaseline);
 
                 // Subtle "total" caption tucked directly below the top number when vertical space allows
@@ -3138,7 +3198,7 @@ public final class JFreeChartUtils
                 if (totalBaseline + 2.0 < zeroBaseline - valFm.getAscent())
                 {
                     g2.setFont(valueFont);
-                    g2.setPaint(MODERN_COLOR_ERROR_AVG);
+                    g2.setPaint(accentColor);
                     g2.drawString("0", labelX, (float) zeroBaseline);
                 }
             }

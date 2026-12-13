@@ -81,6 +81,7 @@
     var eventsData = Array.isArray(raw) ? raw : (raw.items || []);
 
     var kpiGrid = document.getElementById("ev-kpi-grid");
+    var chartSec = document.getElementById("ev-chart-section");
     var summarySec = document.getElementById("ev-summary-section");
     var chartWrap = document.getElementById("ev-chart-wrap");
     var summaryTbody = document.querySelector("#events-summary-table tbody");
@@ -133,7 +134,7 @@
     if (kpiGrid) {
       kpiGrid.innerHTML =
         '<article class="kpi-card">' +
-          '<span class="kpi-label">Logged Test Events</span>' +
+          '<span class="kpi-label">Logged Events</span>' +
           '<div class="kpi-val' + (totalEvents > 0 ? ' cell-warn' : '') + '">' + fmtInt(totalEvents) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">events</span></div>' +
           '<div class="kpi-sub">Across <strong>' + fmtInt(uniqueScenarioCount) + " scenario(s)</strong> • <strong>" + fmtInt(eventsData.length) + " group(s)</strong></div>" +
         "</article>" +
@@ -156,23 +157,9 @@
         "</article>";
     }
 
-    if (chartWrap) {
-      if (meta.chartsGenerated === false) {
-        chartWrap.hidden = true;
-        if (chartWrap.parentElement) {
-          chartWrap.parentElement.style.gridTemplateColumns = "1fr";
-        }
-      } else {
-        chartWrap.hidden = false;
-        var evImg = chartWrap.querySelector("img[data-src]");
-        if (evImg && !evImg.getAttribute("src")) {
-          evImg.setAttribute("src", evImg.getAttribute("data-src"));
-        }
-      }
-    }
-
     // Empty State when 0 events
     if (!eventsData.length) {
+      if (chartSec) chartSec.hidden = true;
       if (summarySec) summarySec.hidden = true;
       if (filterBar) filterBar.hidden = true;
       if (container) {
@@ -182,6 +169,18 @@
           "</div></section>";
       }
       return;
+    }
+
+    if (chartSec) {
+      if (meta.chartsGenerated === false) {
+        chartSec.hidden = true;
+      } else {
+        chartSec.hidden = false;
+        var evImg = chartWrap ? chartWrap.querySelector("img[data-src]") : chartSec.querySelector("img[data-src]");
+        if (evImg && !evImg.getAttribute("src")) {
+          evImg.setAttribute("src", evImg.getAttribute("data-src"));
+        }
+      }
     }
 
     // 2. Summary Classification Table (orange warning theme across all event cells)

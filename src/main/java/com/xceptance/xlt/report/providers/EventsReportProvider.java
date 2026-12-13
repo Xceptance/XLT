@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.jfree.chart.JFreeChart;
+import org.jfree.chart.plot.XYPlot;
 import org.jfree.data.time.TimeSeries;
 import org.jfree.data.time.TimeSeriesCollection;
 
@@ -195,7 +196,7 @@ public class EventsReportProvider extends AbstractReportProvider
                                                                                                               getConfiguration().getChartEndTime(),
                                                                                                               "Events");
 
-                    createEventChart(eventsPerSecondTimeSeries);
+                    createEventChart(eventsPerSecondTimeSeries, minMaxValueSetSize);
                 }
             });
         }
@@ -229,7 +230,7 @@ public class EventsReportProvider extends AbstractReportProvider
      * @param eventsPerSecondTimeSeries
      *            the events
      */
-    private void createEventChart(final TimeSeries eventsPerSecondTimeSeries)
+    private void createEventChart(final TimeSeries eventsPerSecondTimeSeries, final int minMaxValueSetSize)
     {
         // System.out.println("Creating events chart ... ");
 
@@ -240,9 +241,16 @@ public class EventsReportProvider extends AbstractReportProvider
 
         // finally create and save the chart
         final ReportProviderConfiguration config = getConfiguration();
+        final boolean modern = JFreeChartUtils.isModernChartStyle();
+        final String yAxisTitle = modern ? String.valueOf(eventsPerSecondTimeSeries.getKey()) : "Events";
 
-        final JFreeChart chart = JFreeChartUtils.createBarChart("Events", events, "Events", JFreeChartUtils.COLOR_EVENT,
+        final JFreeChart chart = JFreeChartUtils.createBarChart("Events", events, yAxisTitle, JFreeChartUtils.COLOR_EVENT,
                                                                 config.getChartStartTime(), config.getChartEndTime());
+        if (modern)
+        {
+            JFreeChartUtils.addCumulativeEventTotalOverlay((XYPlot) chart.getPlot(), eventsPerSecondValueSet, minMaxValueSetSize,
+                                                           config.getChartStartTime(), config.getChartEndTime(), true);
+        }
 
         JFreeChartUtils.saveChart(chart, "Events", config.getChartDirectory(), config.getChartWidth(), config.getChartHeight());
 

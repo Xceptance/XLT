@@ -1984,4 +1984,35 @@ public class JFreeChartUtilsTest
             Assert.assertNotNull(JFreeChartUtils.renderChart(spikeChart, 900, 580));
         }
     }
+
+    @Test
+    public void testCumulativeEventTotalOverlayAndRightAxisCompanion()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final long endMs = baseMs + 60_000L;
+
+        final ValueSet eventCounts = new ValueSet();
+        eventCounts.addOrUpdateValue(baseMs + 5_000L, 3);
+        eventCounts.addOrUpdateValue(baseMs + 20_000L, 7);
+        eventCounts.addOrUpdateValue(baseMs + 45_000L, 5);
+
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final TimeSeries series = JFreeChartUtils.toAccumulatedBarTimeSeries(eventCounts, 900, baseMs, endMs, "Events");
+        final JFreeChart chart = JFreeChartUtils.createBarChart("Events", new TimeSeriesCollection(series), String.valueOf(series.getKey()),
+                                                                JFreeChartUtils.COLOR_EVENT, baseMs, endMs);
+        final XYPlot plot = (XYPlot) chart.getPlot();
+        final long total = JFreeChartUtils.addCumulativeEventTotalOverlay(plot, eventCounts, 900, baseMs, endMs, true);
+        Assert.assertEquals(15L, total);
+        Assert.assertNotNull(plot.getRangeAxis(1));
+        Assert.assertTrue(plot.getRangeAxis(1).isVisible());
+        Assert.assertEquals("Total Events (15)", plot.getDataset(1).getSeriesKey(0));
+        Assert.assertNotNull(JFreeChartUtils.renderChart(chart, 900, 400));
+
+        // Companion right-hand axis plot for combined transaction charts
+        final XYPlot rightPlot = JFreeChartUtils.createEventTotalRightAxisPlot(total);
+        Assert.assertNotNull(rightPlot);
+        Assert.assertNotNull(JFreeChartUtils.createEventTotalRightAxisPlot(0L));
+    }
 }

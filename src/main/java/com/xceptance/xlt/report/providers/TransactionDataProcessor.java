@@ -234,10 +234,19 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
             final String eventAxisTitle = modern ? String.valueOf(eventsPerSecondTimeSeries.getKey()) : "Events";
             final XYPlot eventPlot = JFreeChartUtils.createBarPlot(eventsPerSecondTimeSeriesCollection, null, eventAxisTitle,
                                                                    JFreeChartUtils.COLOR_EVENT);
+            long cumulativeEventTotal = 0L;
+            if (modern)
+            {
+                cumulativeEventTotal = JFreeChartUtils.addCumulativeEventTotalOverlay(eventPlot, eventsPerSecond, minMaxValueSetSize,
+                                                                                      getStartTime(), getEndTime(), false);
+            }
 
-            // add the plot and a spacer plot
+            // add the plot and right-hand cumulative total axis aligned with the event subplot when events occurred
             leftCombinedPlot.add(eventPlot, 1);
-            rightCombinedPlot.add(JFreeChartUtils.createSpacerPlot(), 1);
+            final XYPlot eventRightPlot = (modern && cumulativeEventTotal > 0L)
+                                          ? JFreeChartUtils.createEventTotalRightAxisPlot(cumulativeEventTotal)
+                                          : JFreeChartUtils.createSpacerPlot();
+            rightCombinedPlot.add(eventRightPlot, 1);
         }
 
         return chart;
