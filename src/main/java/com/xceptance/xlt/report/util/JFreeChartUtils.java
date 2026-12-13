@@ -883,6 +883,69 @@ public final class JFreeChartUtils
     }
 
     /**
+     * Creates a single-panel dual-axis chart combining transaction {@code Concurrent Users} (left axis, royal-blue
+     * moving average line) and {@code Arrival Rate [1/h]} (right axis, amber-orange moving average line with crisp
+     * halo) so user-pool saturation and arrival-rate divergence are immediately visible together.
+     *
+     * @param chartTitle
+     *            the chart title
+     * @param concurrentUsersAvgSeries
+     *            smoothed concurrent users time series
+     * @param arrivalRateAvgSeries
+     *            smoothed arrival rate time series ({@code [1/h]})
+     * @param startTime
+     *            chart start time
+     * @param endTime
+     *            chart end time
+     * @return the combined dual-axis chart
+     */
+    public static JFreeChart createArrivalRateAndConcurrentUsersChart(final String chartTitle, final TimeSeries concurrentUsersAvgSeries,
+                                                                      final TimeSeries arrivalRateAvgSeries, final long startTime,
+                                                                      final long endTime)
+    {
+        final Color usersColor = MODERN_COLOR_MOVING_AVERAGE;
+        final Color arrivalLineColor = new Color(0xD97706);
+        final Color arrivalAxisColor = new Color(0xB45309);
+
+        final DateAxis timeAxis = createTimeAxis(startTime, endTime);
+
+        final NumberAxis usersAxis = new TintedNumberAxis("Concurrent Users", usersColor, usersColor);
+        usersAxis.setUpperMargin(0.12);
+        if (!hasPositiveValues(concurrentUsersAvgSeries))
+        {
+            usersAxis.setRange(0.0, 1.0);
+        }
+
+        final NumberAxis arrivalAxis = new TintedNumberAxis("Arrival Rate [1/h]", arrivalAxisColor, arrivalAxisColor);
+        arrivalAxis.setUpperMargin(0.12);
+        if (!hasPositiveValues(arrivalRateAvgSeries))
+        {
+            arrivalAxis.setRange(0.0, 1.0);
+        }
+
+        final TimeSeriesCollection usersCollection = new TimeSeriesCollection(concurrentUsersAvgSeries);
+        final TimeSeriesCollection arrivalCollection = new TimeSeriesCollection(arrivalRateAvgSeries);
+
+        // Dataset 0: crisp Concurrent Users moving-average line on left axis
+        final ModernHaloLineRenderer usersLineRenderer = new ModernHaloLineRenderer(usersColor, 1.5f, MODERN_CURVE_HALO, 2.6f);
+        usersLineRenderer.setLegendLine(LEGEND_LINE_SHAPE);
+        final XYPlot plot = new XYPlot(usersCollection, timeAxis, usersAxis, usersLineRenderer);
+
+        // Dataset 1: crisp Arrival Rate moving-average line on color-matched right axis
+        final ModernHaloLineRenderer arrivalLineRenderer = new ModernHaloLineRenderer(arrivalLineColor, 1.6f, MODERN_CURVE_HALO, 2.8f);
+        arrivalLineRenderer.setLegendLine(LEGEND_LINE_SHAPE);
+        plot.setRangeAxis(1, arrivalAxis);
+        plot.setRangeAxisLocation(1, AxisLocation.BOTTOM_OR_RIGHT);
+        plot.setDataset(1, arrivalCollection);
+        plot.mapDatasetToRangeAxis(1, 1);
+        plot.setRenderer(1, arrivalLineRenderer);
+
+        plot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+
+        return createChart(chartTitle, plot);
+    }
+
+    /**
      * Creates a basic line chart with only a time axis.
      *
      * @param chartTitle

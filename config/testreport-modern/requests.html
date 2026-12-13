@@ -239,10 +239,6 @@
       var pcts = wb.getConfiguredPercentiles(items);
       var intervals = wb.getConfiguredIntervals(items);
 
-      var dirTitle = document.getElementById("req-dir-title");
-      if (dirTitle && nonAgg.length) {
-        dirTitle.textContent = "Requests (" + fmtInt(nonAgg.length) + " Endpoint" + (nonAgg.length === 1 ? "" : "s") + ")";
-      }
       var slowestLink = document.getElementById("req-slowest-link");
       if (slowestLink && window.XLT_META && window.XLT_META.counts && window.XLT_META.counts.slowestRequests !== undefined) {
         var srCount = Number(window.XLT_META.counts.slowestRequests || 0);
@@ -379,6 +375,22 @@
         { key: "recvMax", label: "Max", group: "Bytes Received", altGroup: true, agg: "max", render: renderStatInt("recvMax") }
       ];
 
+      var showRequestHistogramTab = Boolean(
+        window.XLT_META &&
+        window.XLT_META.reportGeneratorConfig &&
+        window.XLT_META.reportGeneratorConfig.requestHistogramChartsEnabled === true
+      );
+      var reqTabs = [
+        { key: "overview", label: "Overview", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + ".webp"; } },
+        { key: "dynamic", label: "Dynamic Overview", type: "echart", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + ".json"; } },
+        { key: "average", label: "Moving Averages", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_Average.webp"; } },
+        { key: "count", label: "Count/s", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_CountPerSecond.webp"; } }
+      ];
+      if (showRequestHistogramTab) {
+        reqTabs.push({ key: "distribution", label: "Distribution", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_Histogram.webp"; } });
+      }
+      reqTabs.push({ key: "size", label: "Response Size", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_ResponseSize.webp"; } });
+
       wb.init({
         entityLabel: "Request",
         colorizeRequests: true,
@@ -386,14 +398,7 @@
         includeAggregateRowInTable: false,
         defaultSort: { key: "name", dir: "ascending" },
         totalsRow: totals,
-        tabs: [
-          { key: "overview", label: "Overview", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + ".webp"; } },
-          { key: "dynamic", label: "Dynamic Overview", type: "echart", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + ".json"; } },
-          { key: "average", label: "Moving Averages", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_Average.webp"; } },
-          { key: "count", label: "Count/s", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_CountPerSecond.webp"; } },
-          { key: "distribution", label: "Distribution", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_Histogram.webp"; } },
-          { key: "size", label: "Response Size", url: function (it, enc) { return "charts/requests/" + enc(it.chartBase) + "_ResponseSize.webp"; } }
-        ],
+        tabs: reqTabs,
         columns: reqColumns,
         tableViews: [
           { key: "runtimes", label: "Runtimes", columns: reqColumns, defaultSort: { key: "name", dir: "ascending" } },

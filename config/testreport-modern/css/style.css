@@ -1728,11 +1728,8 @@ html.dark-theme .method-delete {
 }
 
 .table-scroll {
-  overflow: auto;
+  overflow-x: auto;
   max-inline-size: 100%;
-  max-block-size: min(76vh, 780px);
-  max-block-size: min(calc(100dvh - var(--header-height) - 88px), 76dvh, 780px);
-  scroll-padding-block: 54px 64px;
   container-type: inline-size;
 }
 
@@ -4215,8 +4212,6 @@ tr.is-jump-target .incident-error-headline::before,
 }
 .profile-table-container {
   overflow-x: auto;
-  max-height: 520px;
-  overflow-y: auto;
 }
 .profile-table {
   width: 100%;

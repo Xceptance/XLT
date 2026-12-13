@@ -102,39 +102,69 @@ public class TransactionDataProcessor extends BasicTimerDataProcessor
     {
         if (getConfiguration().shouldChartsGenerated())
         {
-            // create additional charts
-            TaskManager.getInstance().addTask(new Runnable()
+            if (JFreeChartUtils.isModernChartStyle())
             {
-                @Override
-                public void run()
+                // create combined Arrival Rate & Concurrent Users chart (modern mode only)
+                TaskManager.getInstance().addTask(new Runnable()
                 {
-                    final ValueSet concurrentUsersVS = ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet(getName());
+                    @Override
+                    public void run()
+                    {
+                        final ValueSet concurrentUsersVS = ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet(getName());
+                        final TimeSeries concurrentUsersTS = JFreeChartUtils.toMinMaxTimeSeries(concurrentUsersVS.toMinMaxValueSet(getChartWidth()),
+                                                                                                "Concurrent Users");
+                        final TimeSeries concurrentUsersAvgTS = JFreeChartUtils.createChartMovingAverageTimeSeries(concurrentUsersTS,
+                                                                                                                   getCommonMovingAverageConfig());
 
-                    final TimeSeries concurrentUsersTS = JFreeChartUtils.toMinMaxTimeSeries(concurrentUsersVS.toMinMaxValueSet(getChartWidth()),
-                                                                                            "Concurrent Users");
+                        final TimeSeries arrivalRateTS = JFreeChartUtils.toMinMaxTimeSeries(arrivalsPerHourPerSecond.toMinMaxValueSet(getChartWidth()),
+                                                                                            "Arrival Rate");
+                        final TimeSeries arrivalRateAvgTS = JFreeChartUtils.createChartMovingAverageTimeSeries(arrivalRateTS,
+                                                                                                               getCommonMovingAverageConfig());
 
-                    createChart(concurrentUsersTS, true, getName(), "Users", getName() + "_ConcurrentUsers", getChartDir(),
-                                "concurrent users", true);
-                }
-            });
-
-            // create the arrival rate chart as an automatically generated moving average
-            TaskManager.getInstance().addTask(new Runnable()
+                        final JFreeChart chart = JFreeChartUtils.createArrivalRateAndConcurrentUsersChart(getName(), concurrentUsersAvgTS,
+                                                                                                          arrivalRateAvgTS, getStartTime(),
+                                                                                                          getEndTime());
+                        JFreeChartUtils.saveChart(chart, getName() + "_ArrivalRateAndUsers", getChartDir(), getChartWidth(),
+                                                  getChartHeight());
+                    }
+                });
+            }
+            else
             {
-                @Override
-                public void run()
+                // create separate charts for classic report (timer-chart.xsl)
+                TaskManager.getInstance().addTask(new Runnable()
                 {
-                    final TimeSeries arrivalRateTS = JFreeChartUtils.toMinMaxTimeSeries(arrivalsPerHourPerSecond.toMinMaxValueSet(getChartWidth()),
-                                                                                        "Current Arrival Rate");
+                    @Override
+                    public void run()
+                    {
+                        final ValueSet concurrentUsersVS = ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet(getName());
 
-                    final TimeSeries averagedArrivalRateTS = JFreeChartUtils.createChartMovingAverageTimeSeries(arrivalRateTS,
-                                                                                                                getCommonMovingAverageConfig());
-                    averagedArrivalRateTS.setKey("Current Arrival Rate");
+                        final TimeSeries concurrentUsersTS = JFreeChartUtils.toMinMaxTimeSeries(concurrentUsersVS.toMinMaxValueSet(getChartWidth()),
+                                                                                                "Concurrent Users");
 
-                    createChart(averagedArrivalRateTS, true, getName(), "Arrival Rate [1/h]", getName() + "_ArrivalRate", getChartDir(),
-                                "arrival rate", false);
-                }
-            });
+                        createChart(concurrentUsersTS, true, getName(), "Users", getName() + "_ConcurrentUsers", getChartDir(),
+                                    "concurrent users", true);
+                    }
+                });
+
+                // create the arrival rate chart as an automatically generated moving average
+                TaskManager.getInstance().addTask(new Runnable()
+                {
+                    @Override
+                    public void run()
+                    {
+                        final TimeSeries arrivalRateTS = JFreeChartUtils.toMinMaxTimeSeries(arrivalsPerHourPerSecond.toMinMaxValueSet(getChartWidth()),
+                                                                                            "Current Arrival Rate");
+
+                        final TimeSeries averagedArrivalRateTS = JFreeChartUtils.createChartMovingAverageTimeSeries(arrivalRateTS,
+                                                                                                                    getCommonMovingAverageConfig());
+                        averagedArrivalRateTS.setKey("Current Arrival Rate");
+
+                        createChart(averagedArrivalRateTS, true, getName(), "Arrival Rate [1/h]", getName() + "_ArrivalRate", getChartDir(),
+                                    "arrival rate", false);
+                    }
+                });
+            }
         }
 
         // create the standard timer report

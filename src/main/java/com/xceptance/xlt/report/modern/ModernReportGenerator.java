@@ -2067,6 +2067,8 @@ public class ModernReportGenerator
             rgCfg.put("slowestRequestsMinRuntime", Long.valueOf(childLong(rgCfgEl, "slowestRequestsMinRuntime", 0L)));
             rgCfg.put("slowestRequestsMaxRuntime", Long.valueOf(childLong(rgCfgEl, "slowestRequestsMaxRuntime", 0L)));
             rgCfg.put("dynamicChartsEnabled", Boolean.valueOf("true".equalsIgnoreCase(childText(rgCfgEl, "dynamicChartsEnabled", "true"))));
+            rgCfg.put("requestHistogramChartsEnabled",
+                      Boolean.valueOf("true".equalsIgnoreCase(childText(rgCfgEl, "requestHistogramChartsEnabled", "false"))));
             rgChartWidth = childLong(rgCfgEl, "chartWidth", 0L);
             rgChartHeight = childLong(rgCfgEl, "chartHeight", 0L);
         }

@@ -2015,4 +2015,40 @@ public class JFreeChartUtilsTest
         Assert.assertNotNull(rightPlot);
         Assert.assertNotNull(JFreeChartUtils.createEventTotalRightAxisPlot(0L));
     }
+
+    @Test
+    public void testArrivalRateAndConcurrentUsersChart_DualAxisAndEmptySafe()
+    {
+        final long baseMs = 1_700_000_000_000L;
+        final long endMs = baseMs + 60_000L;
+
+        final TimeSeries usersAvg = new TimeSeries("Concurrent Users Average (5%)");
+        final TimeSeries arrivalAvg = new TimeSeries("Arrival Rate Average (5%)");
+        for (int i = 0; i < 60; i++)
+        {
+            final Second sec = new Second(new Date(baseMs + i * 1000L));
+            usersAvg.add(sec, i < 10 ? i * 5.0 : 50.0);
+            arrivalAvg.add(sec, i < 40 ? 6000.0 : 4200.0);
+        }
+
+        JFreeChartUtils.setModernChartStyle(true);
+        JFreeChartUtils.setModernChartScaleFactor(1.0);
+
+        final JFreeChart chart = JFreeChartUtils.createArrivalRateAndConcurrentUsersChart("TBrowse", usersAvg, arrivalAvg, baseMs, endMs);
+        final XYPlot plot = (XYPlot) chart.getPlot();
+        Assert.assertEquals("Concurrent Users", plot.getRangeAxis(0).getLabel());
+        Assert.assertEquals("Arrival Rate [1/h]", plot.getRangeAxis(1).getLabel());
+        Assert.assertEquals(2, plot.getDatasetCount());
+        Assert.assertEquals(2, plot.getLegendItems().getItemCount());
+        Assert.assertEquals("Concurrent Users Average (5%)", plot.getLegendItems().get(0).getLabel());
+        Assert.assertEquals("Arrival Rate Average (5%)", plot.getLegendItems().get(1).getLabel());
+        Assert.assertNotNull(JFreeChartUtils.renderChart(chart, 900, 400));
+
+        // Empty series must anchor cleanly to [0, 1] without throwing
+        final JFreeChart emptyChart = JFreeChartUtils.createArrivalRateAndConcurrentUsersChart("TEmpty",
+                                                                                               new TimeSeries("Concurrent Users Average (5%)"),
+                                                                                               new TimeSeries("Arrival Rate Average (5%)"),
+                                                                                               baseMs, endMs);
+        Assert.assertNotNull(JFreeChartUtils.renderChart(emptyChart, 900, 400));
+    }
 }

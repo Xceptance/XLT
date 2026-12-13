@@ -940,6 +940,7 @@ public class ModernReportGeneratorTest
         assertEquals(7_200_000L, ((Number) metaRgCfg.get("timeZoneOffset")).longValue());
         assertEquals(250L, ((Number) metaRgCfg.get("slowestRequestsTotal")).longValue());
         assertEquals(Boolean.TRUE, metaRgCfg.get("dynamicChartsEnabled"));
+        assertEquals(Boolean.FALSE, metaRgCfg.get("requestHistogramChartsEnabled"));
         assertEquals(cfgBundle.get("reportGeneratorConfig"), metaRgCfg);
 
         // 2. Sharded charts/series/<section>-<n>.js generation, compact delta encoding, and loose .json cleanup

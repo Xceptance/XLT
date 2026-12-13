@@ -279,7 +279,6 @@
         var lastPctVal = lastPctKey ? wb.getItemPercentile(totals, lastPctKey) : undefined;
         var errCount = Number(totals.errors || 0);
         var evtCount = Number(totals.events || 0);
-        var evtScenarios = nonAgg.filter(function (it) { return Number(it.events || 0) > 0; }).length;
 
         kpiGrid.innerHTML =
           '<article class="kpi-card">' +
@@ -300,7 +299,7 @@
           '<article class="kpi-card">' +
             '<span class="kpi-label">Reliability</span>' +
             '<div class="kpi-val" style="color:' + (errCount > 0 ? 'var(--status-fail-text)' : 'var(--status-pass-text)') + ';">' + fmtInt(errCount) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">Errors</span> <span style="font-size:12px;font-weight:600;color:var(--text-muted);">(' + fmtDec(totals.errPct || 0, 3) + '%)</span></div>' +
-            '<div class="kpi-sub"><strong' + (evtCount > 0 ? ' class="cell-warn"' : '') + '>' + fmtInt(evtCount) + ' Events</strong> recorded' + (evtCount > 0 ? (' across ' + fmtInt(evtScenarios) + ' scenario' + (evtScenarios === 1 ? '' : 's')) : '') + '</div>' +
+            '<div class="kpi-sub"><strong' + (evtCount > 0 ? ' class="cell-warn"' : '') + '>' + fmtInt(evtCount) + ' Events</strong></div>' +
           '</article>';
       }
 
@@ -315,8 +314,7 @@
           { key: "dynamic", label: "Dynamic Overview", type: "echart", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + ".json"; } },
           { key: "average", label: "Moving Averages", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + "_Average.webp"; } },
           { key: "count", label: "Count/s", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + "_CountPerSecond.webp"; } },
-          { key: "arrival", label: "Arrival Rate", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + "_ArrivalRate.webp"; } },
-          { key: "users", label: "Concurrent Users", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + "_ConcurrentUsers.webp"; } }
+          { key: "load", label: "Arrival Rate & Users", url: function (it, enc) { return "charts/transactions/" + enc(it.chartBase) + "_ArrivalRateAndUsers.webp"; } }
         ],
         columns: [
           { key: "name", label: "Name", type: "text" },

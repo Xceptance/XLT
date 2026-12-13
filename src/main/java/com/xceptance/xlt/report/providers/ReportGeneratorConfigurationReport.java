@@ -55,6 +55,11 @@ public class ReportGeneratorConfigurationReport
     public boolean dynamicChartsEnabled;
 
     /**
+     * Indicates if standalone request runtime histogram charts are enabled in the report.
+     */
+    public boolean requestHistogramChartsEnabled;
+
+    /**
      * The display label of the time zone used for report creation.
      */
     public String timeZoneLabel;
@@ -81,6 +86,7 @@ public class ReportGeneratorConfigurationReport
         this.slowestRequestsMinRuntime = config.getSlowestRequestsMinRuntime();
         this.slowestRequestsMaxRuntime = config.getSlowestRequestsMaxRuntime();
         this.dynamicChartsEnabled = config.dynamicChartsEnabled();
+        this.requestHistogramChartsEnabled = config.requestHistogramChartsEnabled();
 
         final TimeZone tz = TimeZone.getDefault();
         timeZoneLabel = tz.getDisplayName(tz.inDaylightTime(new Date(config.getChartStartTime())), TimeZone.SHORT, Locale.US);

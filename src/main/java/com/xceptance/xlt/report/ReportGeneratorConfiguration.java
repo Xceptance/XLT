@@ -233,6 +233,8 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
 
     static final String PROP_CHARTS_AUTO_SPLIT_OUTLIERS = PROP_CHARTS_PREFIX + "autoSplitOutliers";
 
+    static final String PROP_CHARTS_MODERN_REQUEST_HISTOGRAM_ENABLED = PROP_CHARTS_PREFIX + "modern.requestHistogram.enabled";
+
     private static final String PROP_DATA_RECORD_CLASSES_PREFIX = PROP_PREFIX + "dataRecords.";
 
     private static final String PROP_REPORT_PROVIDER_CLASSES_PREFIX = PROP_PREFIX + "providers.";
@@ -477,6 +479,11 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     private boolean dynamicChartsEnabled;
 
     /**
+     * Whether standalone request runtime histogram charts are enabled in modern UI mode.
+     */
+    private final boolean modernRequestHistogramEnabled;
+
+    /**
      * Whether PDF report generation is enabled.
      */
     private boolean pdfReportEnabled;
@@ -668,6 +675,7 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
         additionalMovingAverages = readAdditionalMovingAverageConfigurations(new ArrayList<>());
 
         dynamicChartsEnabled = getBooleanProperty(PROP_DYNAMIC_CHARTS_ENABLED, true);
+        modernRequestHistogramEnabled = getBooleanProperty(PROP_CHARTS_MODERN_REQUEST_HISTOGRAM_ENABLED, false);
         pdfReportEnabled = getBooleanProperty(PROP_PDF_REPORT_ENABLED, false);
 
         readerThreadCount = Math.max(1, getIntProperty(PROP_READER_THREAD_COUNT, Runtime.getRuntime().availableProcessors()));
@@ -1523,6 +1531,17 @@ public class ReportGeneratorConfiguration extends AbstractConfiguration implemen
     public boolean dynamicChartsEnabled()
     {
         return !noCharts && dynamicChartsEnabled;
+    }
+
+    /**
+     * Returns whether standalone request runtime histogram charts (*_Histogram.webp) are enabled.
+     * In classic UI mode they are always enabled when chart generation is active; in modern UI mode
+     * they default to disabled and can be enabled via
+     * {@value #PROP_CHARTS_MODERN_REQUEST_HISTOGRAM_ENABLED}.
+     */
+    public boolean requestHistogramChartsEnabled()
+    {
+        return !noCharts && (uiMode != UiMode.MODERN || modernRequestHistogramEnabled);
     }
 
     /**

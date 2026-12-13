@@ -262,7 +262,7 @@
           "</div>" +
         "</div>" +
         '<div id="' + bodyId + '"' + (defaultOpen ? "" : ' hidden="until-found"') + ">" +
-          '<div class="table-scroll" style="max-height:280px;overflow-y:auto;">' +
+          '<div class="table-scroll">' +
             '<table class="data-table">' +
               '<thead><tr><th scope="col" class="col-idx">#</th><th scope="col" class="col-num" style="width:90px;">Count</th><th scope="col" class="col-text">Message / Detail</th></tr></thead>' +
               "<tbody>" + msgRows + "</tbody>" +

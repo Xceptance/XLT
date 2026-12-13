@@ -195,10 +195,17 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
         boundaries = config.getRuntimeIntervalBoundaries();
         if (boundaries.length > 0)
         {
-            final int numberOfBins = 101;
-            final double maxValue = ((double) boundaries[boundaries.length - 1]) * numberOfBins / (numberOfBins - 1);
+            if (config.requestHistogramChartsEnabled())
+            {
+                final int numberOfBins = 101;
+                final double maxValue = ((double) boundaries[boundaries.length - 1]) * numberOfBins / (numberOfBins - 1);
 
-            runTimeHistogramValueSet = new HistogramValueSet(0, maxValue, numberOfBins);
+                runTimeHistogramValueSet = new HistogramValueSet(0, maxValue, numberOfBins);
+            }
+            else
+            {
+                runTimeHistogramValueSet = null;
+            }
             countPerSegment = new SegmentationValueSet(boundaries);
         }
         else
@@ -240,29 +247,32 @@ public class RequestDataProcessor extends BasicTimerDataProcessor
                 }
             });
 
-            taskManager.addTask(new Runnable()
+            if (((ReportGeneratorConfiguration) getConfiguration()).requestHistogramChartsEnabled())
             {
-                @Override
-                public void run()
+                taskManager.addTask(new Runnable()
                 {
-                    // determine which histogram series to use
-                    final String seriesName = "Number of Requests";
-                    final XYIntervalSeries histogramSeries;
-
-                    if (runTimeHistogramValueSet != null)
+                    @Override
+                    public void run()
                     {
-                        // use the one bounded by the runtime segmentation
-                        histogramSeries = runTimeHistogramValueSet.toSeries(seriesName);
-                    }
-                    else
-                    {
-                        // use the unbounded one, maintained by the super class
-                        histogramSeries = getHistogramValueSet().toVerticalSeries(seriesName);
-                    }
+                        // determine which histogram series to use
+                        final String seriesName = "Number of Requests";
+                        final XYIntervalSeries histogramSeries;
 
-                    saveResponseTimeHistogramChart(getName(), histogramSeries, boundaries);
-                }
-            });
+                        if (runTimeHistogramValueSet != null)
+                        {
+                            // use the one bounded by the runtime segmentation
+                            histogramSeries = runTimeHistogramValueSet.toSeries(seriesName);
+                        }
+                        else
+                        {
+                            // use the unbounded one, maintained by the super class
+                            histogramSeries = getHistogramValueSet().toVerticalSeries(seriesName);
+                        }
+
+                        saveResponseTimeHistogramChart(getName(), histogramSeries, boundaries);
+                    }
+                });
+            }
         }
 
         // create the timer report
