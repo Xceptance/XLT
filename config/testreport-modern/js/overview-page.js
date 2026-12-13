@@ -289,9 +289,9 @@
         '<div class="kpi-sub">' + reqSubParts.join(" • ") + "</div>" +
       "</div>" +
       '<div class="kpi-card">' +
-        '<span class="kpi-label">Errors</span>' +
-        '<div class="kpi-val"' + (errCount > 0 ? ' style="color:var(--status-fail-text);"' : "") + ">" +
-          fmtInt(errCount) +
+        '<span class="kpi-label">Reliability</span>' +
+        '<div class="kpi-val" style="color:' + (errCount > 0 ? "var(--status-fail-text)" : "var(--status-pass-text)") + ';">' +
+          fmtInt(errCount) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">Errors</span>' +
         "</div>" +
         '<div class="kpi-sub">' + fmtDec(errPct, 3) + "% tx error rate • " + fmtDec(reqErrPct, 3) + "% request error rate</div>" +
       "</div>" +

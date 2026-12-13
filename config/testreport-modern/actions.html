@@ -256,7 +256,7 @@
             '<article class="kpi-card"><span class="kpi-label">Total Actions</span><div class="kpi-val">0</div><div class="kpi-sub">No actions recorded</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Mean Action Runtime</span><div class="kpi-val">—</div><div class="kpi-sub">No runtime samples</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Tail Latency</span><div class="kpi-val">—</div><div class="kpi-sub">No percentile samples</div></article>' +
-            '<article class="kpi-card"><span class="kpi-label">Action Stability</span><div class="kpi-val">0</div><div class="kpi-sub">0 Errors</div></article>';
+            '<article class="kpi-card"><span class="kpi-label">Reliability</span><div class="kpi-val">0</div><div class="kpi-sub">0 Errors</div></article>';
         }
         return;
       }
@@ -300,7 +300,7 @@
             '<div class="kpi-sub">' + (lastPctKey && lastPctVal !== undefined ? ('P' + esc(lastPctKey) + ': <strong>' + fmtInt(lastPctVal) + ' ms</strong> (Std Dev: ' + fmtInt(totals.dev || 0) + ' ms)') : ('Std Dev: <strong>' + fmtInt(totals.dev || 0) + ' ms</strong>')) + '</div>' +
           '</article>' +
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Action Stability</span>' +
+            '<span class="kpi-label">Reliability</span>' +
             '<div class="kpi-val" style="color:' + (errCount > 0 ? 'var(--status-fail-text)' : 'var(--status-pass-text)') + ';">' + fmtInt(errCount) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">Errors</span> <span style="font-size:12px;font-weight:600;color:var(--text-muted);">(' + fmtDec(totals.errPct || 0, 3) + '%)</span></div>' +
             '<div class="kpi-sub"><strong>' + fmtInt(apdexExcellent) + ' / ' + fmtInt(nonAgg.length) + '</strong> actions rated Excellent (Apdex &ge; 0.94)</div>' +
           '</article>';

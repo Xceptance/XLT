@@ -255,7 +255,7 @@
             '<article class="kpi-card"><span class="kpi-label">Total Transactions</span><div class="kpi-val">0</div><div class="kpi-sub">No transactions recorded</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Aggregate Mean Runtime</span><div class="kpi-val">—</div><div class="kpi-sub">No runtime samples</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Tail Latency</span><div class="kpi-val">—</div><div class="kpi-sub">No percentile samples</div></article>' +
-            '<article class="kpi-card"><span class="kpi-label">Failures &amp; Telemetry</span><div class="kpi-val">0</div><div class="kpi-sub">0 Events</div></article>';
+            '<article class="kpi-card"><span class="kpi-label">Reliability</span><div class="kpi-val">0</div><div class="kpi-sub">0 Events</div></article>';
         }
         return;
       }
@@ -298,7 +298,7 @@
             '<div class="kpi-sub">' + (lastPctKey && lastPctVal !== undefined ? ('P' + esc(lastPctKey) + ': <strong>' + fmtInt(lastPctVal) + ' ms</strong>') : ('Std Dev: <strong>' + fmtInt(totals.dev || 0) + ' ms</strong>')) + '</div>' +
           '</article>' +
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Failures &amp; Telemetry</span>' +
+            '<span class="kpi-label">Reliability</span>' +
             '<div class="kpi-val" style="color:' + (errCount > 0 ? 'var(--status-fail-text)' : 'var(--status-pass-text)') + ';">' + fmtInt(errCount) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">Errors</span> <span style="font-size:12px;font-weight:600;color:var(--text-muted);">(' + fmtDec(totals.errPct || 0, 3) + '%)</span></div>' +
             '<div class="kpi-sub"><strong' + (evtCount > 0 ? ' class="cell-warn"' : '') + '>' + fmtInt(evtCount) + ' Events</strong> recorded' + (evtCount > 0 ? (' across ' + fmtInt(evtScenarios) + ' scenario' + (evtScenarios === 1 ? '' : 's')) : '') + '</div>' +
           '</article>';

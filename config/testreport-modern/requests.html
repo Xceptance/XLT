@@ -264,7 +264,7 @@
             '<article class="kpi-card"><span class="kpi-label">Total HTTP Requests</span><div class="kpi-val">0</div><div class="kpi-sub">No requests recorded</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Mean Request Runtime</span><div class="kpi-val">—</div><div class="kpi-sub">No runtime samples</div></article>' +
             '<article class="kpi-card"><span class="kpi-label">Tail Latency</span><div class="kpi-val">—</div><div class="kpi-sub">No percentile samples</div></article>' +
-            '<article class="kpi-card"><span class="kpi-label">Network Volume &amp; Errors</span><div class="kpi-val">0 B</div><div class="kpi-sub">0 Errors</div></article>';
+            '<article class="kpi-card"><span class="kpi-label">Reliability</span><div class="kpi-val">0</div><div class="kpi-sub">0 Errors</div></article>';
         }
         return;
       }
@@ -285,10 +285,8 @@
           : (hasMedianFallback ? (fmtInt(totals.median) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">ms</span>') : (fmtInt(totals.min) + " – " + fmtInt(totals.max) + " ms"));
         var lastPctKey = kpiPcts.subKey;
         var lastPctVal = lastPctKey ? wb.getItemPercentile(totals, lastPctKey) : undefined;
-        var sentBytes = Number(totals.sentTotal || 0);
-        var recvBytes = Number(totals.recvTotal || 0);
-        var totalBytes = sentBytes + recvBytes;
         var errCount = Number(totals.errors || 0);
+        var errEndpoints = nonAgg.filter(function (it) { return Number(it.errors || 0) > 0; }).length;
 
         kpiGrid.innerHTML =
           '<article class="kpi-card">' +
@@ -307,9 +305,9 @@
             '<div class="kpi-sub">' + (lastPctKey && lastPctVal !== undefined ? ('P' + esc(lastPctKey) + ': <strong>' + fmtInt(lastPctVal) + ' ms</strong> • ') : '') + 'Std Dev: ' + fmtInt(totals.dev || 0) + ' ms</div>' +
           '</article>' +
           '<article class="kpi-card">' +
-            '<span class="kpi-label">Network Volume &amp; Errors</span>' +
-            '<div class="kpi-val">' + esc(fmtBytes(totalBytes)) + '</div>' +
-            '<div class="kpi-sub">Sent: ' + esc(fmtBytes(sentBytes)) + ' • Received: ' + esc(fmtBytes(recvBytes)) + ' • <strong style="color:' + (errCount > 0 ? 'var(--status-fail-text)' : 'var(--status-pass-text)') + ';">' + fmtInt(errCount) + ' Error' + (errCount === 1 ? '' : 's') + '</strong></div>' +
+            '<span class="kpi-label">Reliability</span>' +
+            '<div class="kpi-val" style="color:' + (errCount > 0 ? 'var(--status-fail-text)' : 'var(--status-pass-text)') + ';">' + fmtInt(errCount) + ' <span style="font-size:14px;font-weight:600;color:var(--text-muted);">Errors</span> <span style="font-size:12px;font-weight:600;color:var(--text-muted);">(' + fmtDec(totals.errPct || 0, 3) + '%)</span></div>' +
+            '<div class="kpi-sub">' + (errCount > 0 ? ('<strong>' + fmtInt(errEndpoints) + ' / ' + fmtInt(nonAgg.length) + '</strong> endpoint' + (nonAgg.length === 1 ? '' : 's') + ' with errors') : ('All <strong>' + fmtInt(nonAgg.length) + '</strong> endpoint' + (nonAgg.length === 1 ? '' : 's') + ' error-free')) + '</div>' +
           '</article>';
       }
 
