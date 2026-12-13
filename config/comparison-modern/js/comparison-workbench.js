@@ -175,9 +175,9 @@
       if (o.hasMethods) cols.push({ id: "method", label: "Method", cls: "col-cat", sortable: true, group: "Identity" });
       if (o.hasLabels) cols.push({ id: "labels", label: "Labels", cls: "col-labels", sortable: true, group: "Identity" });
 
-      if (o.showCounts) cols.push({ id: "count", label: "Count", cls: "col-num cg-alt", sortable: true, group: "Volume", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
-      cols.push({ id: "rate", label: "1/s", cls: "col-num" + (o.showCounts ? " cg-alt" : " cg-alt"), sortable: true, group: "Volume", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: 1.0 });
-      cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Volume", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
+      if (o.showCounts) cols.push({ id: "count", label: "Count", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
+      cols.push({ id: "rate", label: "1/s", cls: "col-num" + (o.showCounts ? " cg-alt" : " cg-alt"), sortable: true, group: "Counts", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: 1.0 });
+      cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
 
       if (o.showErrors) {
         cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "error", deadband: 0, isError: true, absPill: true });

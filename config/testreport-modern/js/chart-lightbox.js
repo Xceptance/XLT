@@ -41,6 +41,10 @@
   var nextBtn = null;
   var activeList = [];
   var activeIdx = 0;
+  var activeOnSelect = null;
+  var providers = (window.XltChartLightbox && Array.isArray(window.XltChartLightbox._providers))
+    ? window.XltChartLightbox._providers
+    : [];
 
   var crosshairOverlay = null;
   var crosshairVert = null;
@@ -165,6 +169,7 @@
 
     dialog.addEventListener("close", function () {
       dialog.returnValue = "";
+      activeOnSelect = null;
       hideCrosshair();
     });
 
@@ -208,7 +213,7 @@
     imgEl.src = item.src;
     imgEl.alt = item.title;
     titleEl.textContent = item.title;
-    counterEl.textContent = (activeIdx + 1) + " / " + activeList.length;
+    counterEl.textContent = item.counterText || ((activeIdx + 1) + " / " + activeList.length);
     prevBtn.disabled = activeList.length <= 1;
     nextBtn.disabled = activeList.length <= 1;
   }
@@ -221,6 +226,34 @@
     if (activeList.length <= 1) return;
     activeIdx = (activeIdx + delta + activeList.length) % activeList.length;
     renderCurrent();
+    if (typeof activeOnSelect === "function") {
+      try {
+        activeOnSelect(activeList[activeIdx], activeIdx);
+      } catch (_err) {
+        // Ignore provider sync errors so lightbox navigation never stalls
+      }
+    }
+  }
+
+  /**
+   * Resolves the gallery list and starting index for `clickedImg`, preferring any registered
+   * page-level provider (e.g., `workbench.js`) before falling back to visible DOM scraping.
+   *
+   * @param {HTMLImageElement} clickedImg Chart image clicked by the user.
+   * @returns {{ list: Array<{ src: string, title: string, counterText?: string }>, idx: number, onSelect?: Function }} Gallery state.
+   */
+  function resolveGallery(clickedImg) {
+    for (var i = 0; i < providers.length; i++) {
+      try {
+        var provided = providers[i](clickedImg);
+        if (provided && Array.isArray(provided.list) && provided.list.length) {
+          return provided;
+        }
+      } catch (_err) {
+        // Fall through to default visible DOM collection
+      }
+    }
+    return collectVisibleCharts(clickedImg);
   }
 
   /**
@@ -246,6 +279,15 @@
     return { list: list, idx: idx };
   }
 
+  window.XltChartLightbox = {
+    _providers: providers,
+    registerProvider: function (fn) {
+      if (typeof fn === "function" && providers.indexOf(fn) === -1) {
+        providers.push(fn);
+      }
+    }
+  };
+
   document.addEventListener("pointermove", updateCrosshair, { passive: true });
   document.addEventListener("mouseleave", hideCrosshair);
   document.addEventListener("scroll", hideCrosshair, { capture: true, passive: true });
@@ -257,9 +299,10 @@
     if (!img) return;
     hideCrosshair();
     var dlg = ensureDialog();
-    var res = collectVisibleCharts(img);
+    var res = resolveGallery(img);
     activeList = res.list;
-    activeIdx = res.idx;
+    activeIdx = Math.max(0, Math.min(res.idx || 0, activeList.length - 1));
+    activeOnSelect = typeof res.onSelect === "function" ? res.onSelect : null;
     renderCurrent();
     if (!dlg.open) dlg.showModal();
   });

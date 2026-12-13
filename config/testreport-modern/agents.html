@@ -307,19 +307,19 @@
         ],
         columns: [
           { key: "name", label: "Name", type: "text" },
-          { key: "totalTx", label: "Completed Tx", group: "Workload", agg: "sum", render: function (it) { return fmtInt(it.totalTx); } },
-          { key: "errors", label: "Errors", group: "Workload", agg: "sum", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtInt(it.errors); } },
-          { key: "errPct", label: "Err %", group: "Workload", agg: "errPct", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtDec(it.errPct, 2) + "%"; } },
-          { key: "totalCpuMean", label: "Total Mean %", group: "CPU Load [%]", altGroup: true, agg: "avg", render: function (it) { return fmtDec(it.totalCpuMean, 2) + "%"; } },
-          { key: "totalCpuMax", label: "Total Max %", group: "CPU Load [%]", altGroup: true, agg: "max", render: function (it) { return fmtDec(it.totalCpuMax, 2) + "%"; } },
-          { key: "agentCpuMean", label: "Agent Mean %", group: "CPU Load [%]", altGroup: true, agg: "avg", render: function (it) { return fmtDec(it.agentCpuMean, 2) + "%"; } },
-          { key: "agentCpuMax", label: "Agent Max %", group: "CPU Load [%]", altGroup: true, agg: "max", render: function (it) { return fmtDec(it.agentCpuMax, 2) + "%"; } },
+          { key: "totalTx", label: "Count", group: "Transactions", agg: "sum", render: function (it) { return fmtInt(it.totalTx); } },
+          { key: "errors", label: "Errors", group: "Transactions", agg: "sum", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtInt(it.errors); } },
+          { key: "errPct", label: "%", group: "Transactions", agg: "errPct", cellClass: function (it) { return it.errors > 0 ? "cell-err" : ""; }, render: function (it) { return fmtDec(it.errPct, 2) + "%"; } },
+          { key: "totalCpuMean", label: "Total Mean", group: "Total CPU [%]", altGroup: true, agg: "avg", render: function (it) { return fmtDec(it.totalCpuMean, 2) + "%"; } },
+          { key: "totalCpuMax", label: "Total Max", group: "Total CPU [%]", altGroup: true, agg: "max", render: function (it) { return fmtDec(it.totalCpuMax, 2) + "%"; } },
+          { key: "agentCpuMean", label: "Agent Mean", group: "Total CPU [%]", altGroup: true, agg: "avg", render: function (it) { return fmtDec(it.agentCpuMean, 2) + "%"; } },
+          { key: "agentCpuMax", label: "Agent Max", group: "Total CPU [%]", altGroup: true, agg: "max", render: function (it) { return fmtDec(it.agentCpuMax, 2) + "%"; } },
           { key: "minorGcCount", label: "Count", group: "Minor GC", agg: "sum", render: function (it) { return fmtInt(it.minorGcCount); } },
           { key: "minorGcTime", label: "Time [ms]", group: "Minor GC", agg: "sum", render: function (it) { return fmtInt(it.minorGcTime); } },
-          { key: "minorGcCpu", label: "CPU %", group: "Minor GC", agg: "avg", render: function (it) { return fmtDec(it.minorGcCpu, 2) + "%"; } },
-          { key: "fullGcCount", label: "Count", group: "Full GC (STW)", agg: "sum", cellClass: function (it) { return it.fullGcCount > 0 ? "cell-err" : ""; }, render: function (it) { return fmtInt(it.fullGcCount); } },
-          { key: "fullGcTime", label: "Time [ms]", group: "Full GC (STW)", agg: "sum", render: function (it) { return fmtInt(it.fullGcTime); } },
-          { key: "fullGcCpu", label: "CPU %", group: "Full GC (STW)", agg: "avg", render: function (it) { return fmtDec(it.fullGcCpu, 2) + "%"; } }
+          { key: "minorGcCpu", label: "CPU [%]", group: "Minor GC", agg: "avg", render: function (it) { return fmtDec(it.minorGcCpu, 2) + "%"; } },
+          { key: "fullGcCount", label: "Count", group: "Full GC", agg: "sum", cellClass: function (it) { return it.fullGcCount > 0 ? "cell-err" : ""; }, render: function (it) { return fmtInt(it.fullGcCount); } },
+          { key: "fullGcTime", label: "Time [ms]", group: "Full GC", agg: "sum", render: function (it) { return fmtInt(it.fullGcTime); } },
+          { key: "fullGcCpu", label: "CPU [%]", group: "Full GC", agg: "avg", render: function (it) { return fmtDec(it.fullGcCpu, 2) + "%"; } }
         ],
         renderWbKpis: function (item, escFn, fInt, fDec) {
           return (

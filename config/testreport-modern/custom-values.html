@@ -340,10 +340,10 @@
         cvCols.push({ key: "spark", label: "Trend", type: "spark", sortable: false });
       }
       cvCols.push(
-        { key: "count", label: "Samples", group: "Volume", agg: "sum", render: function (it) { return fmtInt(it.count); } },
-        { key: "rate", label: "1/s", group: "Volume", agg: "sum", render: function (it) { return fmtDec(it.rate, 2); } },
-        { key: "cph", label: "1/h", group: "Volume", agg: "sum", render: function (it) { return fmtInt(it.cph); } },
-        { key: "mean", label: "Mean Value", group: "Measured Values", altGroup: true, agg: "weightedMean", disableMeanPill: true, render: function (it) { return fmtDec(it.mean, 2); } },
+        { key: "count", label: "Count", group: "Counts", agg: "sum", render: function (it) { return fmtInt(it.count); } },
+        { key: "rate", label: "1/s", group: "Counts", agg: "sum", render: function (it) { return fmtDec(it.rate, 2); } },
+        { key: "cph", label: "1/h", group: "Counts", agg: "sum", render: function (it) { return fmtInt(it.cph); } },
+        { key: "mean", label: "Mean", group: "Measured Values", altGroup: true, agg: "weightedMean", disableMeanPill: true, render: function (it) { return fmtDec(it.mean, 2); } },
         { key: "min", label: "Min", group: "Measured Values", altGroup: true, agg: "min", render: function (it) { return fmtDec(it.min, 1); } },
         { key: "max", label: "Max", group: "Measured Values", altGroup: true, agg: "max", render: function (it) { return fmtDec(it.max, 1); } },
         { key: "dev", label: "Dev", group: "Measured Values", altGroup: true, render: function (it) { return fmtDec(it.dev, 2); } },

@@ -787,6 +787,7 @@
 
     var rowMap = new Map(); // item.key -> <tr>
     var drawerMap = new Map(); // item.key -> <tr class="drawer-row">
+    var streamCardMap = new Map(); // item.key -> <article class="stream-card">
 
     function syncUrl() {
       var p = new URLSearchParams();
@@ -1547,7 +1548,7 @@
         col3 =
           '<div class="fn-group">' +
             '<span class="fn-label">Throughput &amp; Volume</span>' +
-            '<span class="fn-val">Executions: <strong>' + fmtInt(item.count) + '</strong> • Rate: <strong>' + fmtDec(item.rate, 2) + ' /s</strong> • Hourly: <strong>' + fmtInt(item.cph) + ' /h</strong></span>' +
+            '<span class="fn-val">Count: <strong>' + fmtInt(item.count) + '</strong> • Rate: <strong>' + fmtDec(item.rate, 2) + ' /s</strong> • Hourly: <strong>' + fmtInt(item.cph) + ' /h</strong></span>' +
           '</div>';
       }
       var col4 = "";
@@ -1561,7 +1562,7 @@
           : (apdexVal !== undefined && apdexVal !== null ? (' • Apdex: <strong>' + fmtDec(apdexVal, 2) + '</strong>') : (item.distinctUrls ? (' • Distinct URLs: <strong>' + fmtInt(item.distinctUrls) + '</strong>') : ''));
         col4 =
           '<div class="fn-group">' +
-            '<span class="fn-label">Reliability &amp; Telemetry</span>' +
+            '<span class="fn-label">Reliability</span>' +
             '<span class="fn-val">' + errTxt + extraSignal + '</span>' +
           '</div>';
       }
@@ -1581,6 +1582,94 @@
         list.scrollLeft = left;
       } else if (right > list.scrollLeft + list.clientWidth) {
         list.scrollLeft = right - list.clientWidth;
+      }
+    }
+
+    function formatItemCounter(item) {
+      var regularItems = state.activeList.filter(function (x) { return !x.isAggregate; });
+      if (item.isAggregate) {
+        return regularItems.length > 0
+          ? ("Summary (" + regularItems.length.toLocaleString("en-US") + " " + (regularItems.length === 1 ? "item" : "items") + ")")
+          : "Summary";
+      }
+      var regIdx = regularItems.indexOf(item);
+      return (cfg.entityLabel || "Item") + " " + (regIdx >= 0 ? regIdx + 1 : 0).toLocaleString("en-US") + " of " + regularItems.length.toLocaleString("en-US");
+    }
+
+    function resolveLightboxGallery(clickedImg) {
+      if (!clickedImg || !chartsAvailable || !state.activeList.length) return null;
+      var inWbStage = Boolean(wbStage && wbStage.contains && wbStage.contains(clickedImg));
+      var inStream = !inWbStage && Boolean(streamRoot && streamRoot.contains && streamRoot.contains(clickedImg));
+      if (!inWbStage && !inStream) return null;
+
+      var clickedStreamKey = null;
+      if (inStream && clickedImg.closest) {
+        var clickedCard = clickedImg.closest(".stream-card");
+        if (clickedCard) clickedStreamKey = clickedCard.getAttribute("data-stream-key");
+      }
+
+      var list = [];
+      var startIdx = 0;
+
+      for (var i = 0; i < state.activeList.length; i++) {
+        var it = state.activeList[i];
+        var staticTabs = tabs.filter(function (t) { return t.type !== "echart" && isTabAvailable(t, it); });
+        if (!staticTabs.length) continue;
+
+        var preferredTabKey = inWbStage ? state.activeTab : state.streamTab;
+        if (inStream) {
+          var mountedCard = streamCardMap.get(it.key);
+          var activeCardTabBtn = mountedCard && mountedCard.querySelector
+            ? mountedCard.querySelector("[data-card-tab].active")
+            : null;
+          if (activeCardTabBtn) {
+            preferredTabKey = activeCardTabBtn.getAttribute("data-card-tab") || preferredTabKey;
+          }
+        }
+
+        var tabObj = staticTabs.find(function (t) { return t.key === preferredTabKey; }) || staticTabs[0];
+        var src = buildChartUrl(it, tabObj);
+        var title = it.name + " — " + tabObj.label;
+
+        var isMatch = inWbStage ? (i === state.activeIdx) : (clickedStreamKey !== null && it.key === clickedStreamKey);
+        if (isMatch) {
+          startIdx = list.length;
+          if (clickedImg.getAttribute && clickedImg.getAttribute("src")) {
+            src = clickedImg.src || clickedImg.getAttribute("src");
+          }
+          if (clickedImg.getAttribute && clickedImg.getAttribute("data-chart-title")) {
+            title = clickedImg.getAttribute("data-chart-title");
+          }
+        }
+
+        list.push({
+          src: src,
+          title: title,
+          counterText: formatItemCounter(it),
+          activeListIdx: i
+        });
+      }
+
+      if (!list.length) return null;
+      return {
+        list: list,
+        idx: startIdx,
+        onSelect: inWbStage ? function (entry) {
+          if (entry && typeof entry.activeListIdx === "number" && entry.activeListIdx !== state.activeIdx) {
+            state.activeIdx = entry.activeListIdx;
+            renderWorkbench();
+            syncUrl();
+          }
+        } : null
+      };
+    }
+
+    if (window.XltChartLightbox && typeof window.XltChartLightbox.registerProvider === "function") {
+      window.XltChartLightbox.registerProvider(resolveLightboxGallery);
+    } else {
+      window.XltChartLightbox = window.XltChartLightbox || { _providers: [] };
+      if (Array.isArray(window.XltChartLightbox._providers)) {
+        window.XltChartLightbox._providers.push(resolveLightboxGallery);
       }
     }
 
@@ -1658,23 +1747,13 @@
         }
       }
       if (wbCounter) {
-        var regularItems = state.activeList.filter(function (x) { return !x.isAggregate; });
-        if (item.isAggregate) {
-          wbCounter.textContent = regularItems.length > 0
-            ? ("Summary (" + regularItems.length.toLocaleString("en-US") + " " + (regularItems.length === 1 ? "item" : "items") + ")")
-            : "Summary";
-        } else {
-          var regIdx = regularItems.indexOf(item);
-          wbCounter.textContent = (cfg.entityLabel || "Item") + " " + (regIdx >= 0 ? regIdx + 1 : 0).toLocaleString("en-US") + " of " + regularItems.length.toLocaleString("en-US");
-        }
+        wbCounter.textContent = formatItemCounter(item);
       }
       if (wbPrev) wbPrev.disabled = state.activeIdx <= 0;
       if (wbNext) wbNext.disabled = state.activeIdx >= state.activeList.length - 1;
 
       if (wbKpis && cfg.renderWbKpis) {
         wbKpis.innerHTML = cfg.renderWbKpis(item, escHtml, fmtInt, fmtDec);
-        var firstVal = wbKpis.querySelector(".wb-kpi-val");
-        if (firstVal) firstVal.classList.add("highlight-cph");
       }
 
       // Tabs available for this item
@@ -1830,14 +1909,16 @@
         'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
         '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 
+      var streamTitle = cfg.entityPlural || ((cfg.entityLabel || "Chart") + "s");
+
       var streamTipHtml = UI.renderInfoTip
         ? UI.renderInfoTip(
             "tip-wb-stream",
-            "About Continuous Chart Stream",
-            '<div class="info-tip-title">Continuous Chart Stream</div>' +
+            "About " + streamTitle,
+            '<div class="info-tip-title">' + escHtml(streamTitle) + '</div>' +
             '<p>Scrolls through charts matching the current table filter and sort order.</p>' +
             '<ul class="info-tip-list">' +
-              '<li>Use <strong>Switch Charts</strong> to change all stream cards in place without losing your scroll position.</li>' +
+              '<li>Use <strong>Switch Charts</strong> to change all cards in place without losing your scroll position.</li>' +
               '<li>Use each card\'s tabs to inspect an individual chart view, or click any chart to enlarge it.</li>' +
             '</ul>'
           )
@@ -1847,7 +1928,7 @@
         '<div class="card">' +
           '<div class="card-header stream-sticky-header">' +
             '<div class="card-title">' +
-              '<span>Continuous ' + escHtml(cfg.entityLabel || "Chart") + ' Stream</span>' +
+              '<span>' + escHtml(streamTitle) + '</span>' +
               streamTipHtml +
               '<span class="badge-tag">' + escHtml(countText) + '</span>' +
             '</div>' +
@@ -1885,7 +1966,7 @@
 
       var itemByKey = new Map();
       state.activeList.forEach(function (it) { itemByKey.set(it.key, it); });
-      var streamCardMap = new Map();
+      streamCardMap = new Map();
 
       if ("IntersectionObserver" in window) {
         streamEchartObserver = new IntersectionObserver(function (entries) {

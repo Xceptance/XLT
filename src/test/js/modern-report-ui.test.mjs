@@ -195,6 +195,10 @@ function matchesSimpleSelector(el, selector) {
     if (s === "table.js-static-sortable") {
       return el.tagName === "TABLE" && el.classList.contains("js-static-sortable");
     }
+    if (s.includes(".") && !s.includes(" ") && !s.startsWith("[")) {
+      const [tag, ...cls] = s.split(".");
+      return (!tag || el.tagName.toLowerCase() === tag.toLowerCase()) && cls.every((c) => el.classList.contains(c));
+    }
     return el.tagName.toLowerCase() === s.toLowerCase();
   });
 }
@@ -1148,4 +1152,233 @@ test("Phase 3 & 4 fixes: safeHref allowFile, sanitizeRichHtml DOM clobbering, ze
   if (regBtn) {
     assert.match(regBtn.textContent || "", /\(1\)/);
   }
+});
+
+test("chart-lightbox.js & workbench.js: lightbox follows exact workbench order, includes all items past lazy batch, and stays synced", () => {
+  const wbSection = createMockElement("section", { id: "workbench-section", className: "chart-workbench" });
+  const wbName = createMockElement("span", { id: "wb-name" });
+  const wbCounter = createMockElement("span", { id: "wb-counter" });
+  const wbPrev = createMockElement("button", { id: "wb-prev" });
+  const wbNext = createMockElement("button", { id: "wb-next" });
+  const wbStage = createMockElement("div", { id: "wb-stage" });
+  const wbTabs = createMockElement("div", { id: "wb-tabs" });
+  const wbFootnote = createMockElement("footer", { id: "wb-footnote" });
+  const wbBody = createMockElement("div", { id: "wb-body", children: [wbTabs, wbStage, wbFootnote] });
+  wbSection.appendChild(wbName);
+  wbSection.appendChild(wbBody);
+
+  const thead = createMockElement("thead");
+  const tbody = createMockElement("tbody");
+  const tfoot = createMockElement("tfoot");
+  const dirTable = createMockElement("table", { id: "dir-table", children: [thead, tbody, tfoot] });
+  dirTable.tHead = thead;
+  dirTable.tBodies = [tbody];
+  dirTable.tFoot = tfoot;
+  const dirSection = createMockElement("section", { id: "directory-section", children: [dirTable] });
+
+  const streamGrid = createMockElement("div", { id: "stream-cards-grid", className: "stream-grid" });
+  const streamSection = createMockElement("section", { id: "stream-section", children: [streamGrid] });
+
+  const docListeners = new Map();
+  const elementsById = {
+    "workbench-section": wbSection,
+    "wb-name": wbName,
+    "wb-counter": wbCounter,
+    "wb-prev": wbPrev,
+    "wb-next": wbNext,
+    "wb-stage": wbStage,
+    "wb-tabs": wbTabs,
+    "wb-footnote": wbFootnote,
+    "wb-body": wbBody,
+    "dir-table": dirTable,
+    "directory-section": dirSection,
+    "stream-section": streamSection,
+    "stream-cards-grid": streamGrid
+  };
+
+  const { context, window, document } = createSandbox({
+    elementsById,
+    XLT_META: { chartsGenerated: true }
+  });
+
+  document.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  };
+  document.dispatchEvent = (evt) => {
+    for (const fn of (docListeners.get(evt.type) || [])) fn(evt);
+  };
+  window.HTMLDialogElement = function HTMLDialogElement() {};
+  window.HTMLDialogElement.prototype = { closedBy: "any" };
+  context.HTMLDialogElement = window.HTMLDialogElement;
+
+  // Build mock dialog children & img inside wbStage when innerHTML is assigned
+  const origCreate = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === "dialog") {
+      el.open = false;
+      el.showModal = () => { el.open = true; };
+      el.close = () => { el.open = false; el.dispatchEvent({ type: "close" }); };
+      const lbImg = createMockElement("img", { id: "xlt-lightbox-img" });
+      const lbTitle = createMockElement("h2", { id: "xlt-lightbox-title" });
+      const lbCounter = createMockElement("span", { id: "xlt-lightbox-counter" });
+      const lbPrev = createMockElement("button", { id: "xlt-lb-prev" });
+      const lbNext = createMockElement("button", { id: "xlt-lb-next" });
+      const origQs = el.querySelector.bind(el);
+      el.querySelector = (sel) => {
+        if (sel === "#xlt-lightbox-img") return lbImg;
+        if (sel === "#xlt-lightbox-title") return lbTitle;
+        if (sel === "#xlt-lightbox-counter") return lbCounter;
+        if (sel === "#xlt-lb-prev") return lbPrev;
+        if (sel === "#xlt-lb-next") return lbNext;
+        return origQs(sel);
+      };
+    } else if (String(tag).toLowerCase() === "article") {
+      const cardBody = createMockElement("div", { className: "stream-card-body" });
+      let bodyImg = null;
+      Object.defineProperty(cardBody, "innerHTML", {
+        get() { return this._html || ""; },
+        set(v) {
+          this._html = String(v);
+          cardBody.children = [];
+          const mSrc = this._html.match(/src="([^"]+)"/);
+          const mTitle = this._html.match(/data-chart-title="([^"]+)"/);
+          if (mSrc) {
+            bodyImg = createMockElement("img", {
+              className: "zoomable-chart",
+              attrs: { src: mSrc[1], "data-chart-title": mTitle ? mTitle[1] : "" }
+            });
+            bodyImg.src = mSrc[1];
+            bodyImg.complete = true;
+            cardBody.appendChild(bodyImg);
+          }
+        }
+      });
+      el.appendChild(cardBody);
+      const origQs = el.querySelector.bind(el);
+      el.querySelector = (sel) => (sel === ".stream-card-body" ? cardBody : origQs(sel));
+    } else {
+      const origQs = el.querySelector.bind(el);
+      el.querySelector = (sel) => {
+        const found = origQs(sel);
+        if (found) return found;
+        if (sel === ".drawer-btn") return createMockElement("button", { className: "drawer-btn" });
+        return null;
+      };
+    }
+    return el;
+  };
+
+  Object.defineProperty(wbStage, "innerHTML", {
+    get() { return this._html || ""; },
+    set(v) {
+      this._html = String(v);
+      wbStage.children = [];
+      const mSrc = this._html.match(/src="([^"]+)"/);
+      const mTitle = this._html.match(/data-chart-title="([^"]+)"/);
+      if (mSrc) {
+        const img = createMockElement("img", {
+          className: "zoomable-chart",
+          attrs: { src: mSrc[1], "data-chart-title": mTitle ? mTitle[1] : "" }
+        });
+        img.src = mSrc[1];
+        img.complete = true;
+        wbStage.appendChild(img);
+      }
+    }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/chart-lightbox.js"), context);
+  vm.runInContext(readScript("config/testreport-modern/js/workbench.js"), context);
+
+  // 1 Summary aggregate + 38 Actions (matching user report: 4th of 38, exceeding 24 lazy batch)
+  const items = [
+    { key: "__ALL__", name: "All Actions", isAggregate: true, count: 1000, mean: 100, min: 10, max: 500, dev: 20 }
+  ];
+  for (let i = 1; i <= 38; i++) {
+    const num = String(i).padStart(2, "0");
+    items.push({
+      key: `Act_${num}`,
+      name: `Action_${num}`,
+      count: 100 + i,
+      mean: 50 + i,
+      min: 10,
+      max: 200,
+      dev: 15
+    });
+  }
+
+  window.XltWorkbench.init({
+    entityLabel: "Action",
+    items,
+    columns: [
+      { key: "name", label: "Name", type: "text", sortable: true },
+      { key: "mean", label: "Mean", type: "num", sortable: true }
+    ],
+    tabs: [
+      { key: "overview", label: "Overview", url: (it) => `charts/actions/${it.key}.webp` },
+      { key: "average", label: "Moving Averages", url: (it) => `charts/actions/${it.key}_Average.webp` }
+    ],
+    defaultSort: { key: "name", dir: "ascending" }
+  });
+
+  // Select 4th action of 38 in top workbench
+  for (let s = 0; s < 4; s++) {
+    wbNext.dispatchEvent({ type: "click" });
+  }
+  assert.equal(wbName.textContent, "Action_04");
+  assert.equal(wbCounter.textContent, "Action 4 of 38");
+
+  // Click the enlarged workbench chart image
+  const stageImg = wbStage.querySelector("img.zoomable-chart");
+  assert.ok(stageImg, "Workbench stage image must exist");
+  document.dispatchEvent({ type: "click", target: stageImg });
+
+  const dlg = document.body.children.find((c) => c.id === "xlt-chart-lightbox");
+  assert.ok(dlg && dlg.open, "Lightbox dialog must open");
+  const lbImg = dlg.querySelector("#xlt-lightbox-img");
+  const lbTitle = dlg.querySelector("#xlt-lightbox-title");
+  const lbCounter = dlg.querySelector("#xlt-lightbox-counter");
+  const lbNext = dlg.querySelector("#xlt-lb-next");
+  const lbPrev = dlg.querySelector("#xlt-lb-prev");
+
+  // Must start on Action_04 ("Action 4 of 38"), NOT 1/25!
+  assert.equal(lbTitle.textContent, "Action_04 — Overview");
+  assert.equal(lbCounter.textContent, "Action 4 of 38");
+  assert.equal(lbImg.src, "charts/actions/Act_04.webp");
+
+  // Stepping Next goes cleanly to Action_05 and syncs the top workbench!
+  lbNext.dispatchEvent({ type: "click" });
+  assert.equal(lbTitle.textContent, "Action_05 — Overview");
+  assert.equal(lbCounter.textContent, "Action 5 of 38");
+  assert.equal(wbName.textContent, "Action_05");
+  assert.equal(wbCounter.textContent, "Action 5 of 38");
+
+  // Stepping Prev returns to Action_04 and syncs the top workbench
+  lbPrev.dispatchEvent({ type: "click" });
+  assert.equal(lbTitle.textContent, "Action_04 — Overview");
+  assert.equal(wbName.textContent, "Action_04");
+
+  // Stepping forward 34 times reaches Action_38 (well past the 24-card lazy stream batch)
+  for (let k = 0; k < 34; k++) {
+    lbNext.dispatchEvent({ type: "click" });
+  }
+  assert.equal(lbTitle.textContent, "Action_38 — Overview");
+  assert.equal(lbCounter.textContent, "Action 38 of 38");
+  assert.equal(wbName.textContent, "Action_38");
+  dlg.close();
+
+  // Clicking stream card #2 (Action_02) opens on Action_02 without duplicating wb-stage at index 0
+  const card2 = streamGrid.children.find((c) => c.getAttribute("data-stream-key") === "Act_02");
+  assert.ok(card2, "Stream card for Act_02 must exist");
+  const card2Img = card2.querySelector(".stream-card-body").querySelector("img.zoomable-chart");
+  assert.ok(card2Img, "Stream card image must exist");
+  document.dispatchEvent({ type: "click", target: card2Img });
+  assert.equal(lbTitle.textContent, "Action_02 — Overview");
+  assert.equal(lbCounter.textContent, "Action 2 of 38");
+  lbNext.dispatchEvent({ type: "click" });
+  assert.equal(lbTitle.textContent, "Action_03 — Overview");
+  assert.equal(lbCounter.textContent, "Action 3 of 38");
 });

@@ -854,7 +854,7 @@
           sortTh("Users", "col-num", false) +
           sortTh("User Share", "col-num", false) +
           sortTh("Iterations", "col-num", false) +
-          sortTh("Arrival Rate (1/h)", "col-num", false) +
+          sortTh("Arrival Rate [1/h]", "col-num", false) +
           sortTh("Arrival Share", "col-num", false) +
           (showInitialDelay ? sortTh("Initial Delay", "col-num", false) : "") +
           sortTh("Ramp-Up", "col-num", false) +

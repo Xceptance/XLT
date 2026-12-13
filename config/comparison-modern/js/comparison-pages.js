@@ -152,11 +152,11 @@
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
 
     var metrics = [
-      { key: "fcp", label: "FCP [ms]", fmt: fmtInt, unit: "" },
       { key: "lcp", label: "LCP [ms]", fmt: fmtInt, unit: "" },
       { key: "cls", label: "CLS", fmt: function (n) { return fmtDec(n, 3); }, unit: "" },
-      { key: "fid", label: "FID [ms]", fmt: fmtInt, unit: "" },
       { key: "inp", label: "INP [ms]", fmt: fmtInt, unit: "" },
+      { key: "fcp", label: "FCP [ms]", fmt: fmtInt, unit: "" },
+      { key: "fid", label: "FID [ms]", fmt: fmtInt, unit: "" },
       { key: "ttfb", label: "TTFB [ms]", fmt: fmtInt, unit: "" }
     ];
 
@@ -1520,10 +1520,10 @@
         var lpColCount = 8 + (showInitialDelay ? 1 : 0) + (showWarmUp ? 1 : 0) + (showShutdown ? 1 : 0);
         if (lpHeadRow) {
           lpHeadRow.innerHTML =
-            '<th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Scenario</span><span class="sort-icon" aria-hidden="true"></span></button></th>' +
+            '<th scope="col" class="col-text" data-type="text"><button type="button" class="th-sort-btn"><span>Name</span><span class="sort-icon" aria-hidden="true"></span></button></th>' +
             '<th scope="col" class="col-num">Users</th>' +
             '<th scope="col" class="col-num">Iterations</th>' +
-            '<th scope="col" class="col-num">Arrival Rate</th>' +
+            '<th scope="col" class="col-num">Arrival Rate [1/h]</th>' +
             (showInitialDelay ? '<th scope="col" class="col-num">Initial Delay</th>' : "") +
             (showWarmUp ? '<th scope="col" class="col-num">Warm-Up</th>' : "") +
             '<th scope="col" class="col-num">Ramp-Up</th>' +

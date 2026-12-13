@@ -1341,21 +1341,6 @@ html.dark-theme .method-delete {
   font-weight: 800;
   color: var(--text-primary);
   white-space: nowrap;
-  padding-block: 1px;
-  border: 1px solid transparent;
-}
-
-.wb-kpi-val.highlight-cph {
-  background: var(--brand-blue-subtle);
-  color: var(--brand-blue);
-  padding: 1px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--brand-blue-border);
-}
-html.dark-theme .wb-kpi-val.highlight-cph {
-  background: var(--brand-blue-subtle);
-  color: var(--brand-blue);
-  border-color: var(--brand-blue-border);
 }
 
 .wb-controls {

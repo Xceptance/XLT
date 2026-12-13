@@ -460,13 +460,13 @@
         '<tr class="group-header-row">' +
           '<th rowspan="2" class="col-idx">#</th>' +
           '<th rowspan="2" class="col-text">Metric Tier</th>' +
-          '<th colspan="3" scope="colgroup">Counts &amp; Rates</th>' +
-          '<th colspan="2" scope="colgroup">Failures</th>' +
-          '<th colspan="4" scope="colgroup" class="cg-alt">Runtime Statistics [ms]</th>' +
+          '<th colspan="3" scope="colgroup">Counts</th>' +
+          '<th colspan="2" scope="colgroup">Errors / Events</th>' +
+          '<th colspan="4" scope="colgroup" class="cg-alt">Runtime [ms]</th>' +
           (pctList.length ? '<th colspan="' + pctList.length + '" scope="colgroup">Percentiles [ms]</th>' : "") +
         "</tr>" +
         "<tr>" +
-          '<th class="col-num">Total Count</th>' +
+          '<th class="col-num">Count</th>' +
           '<th class="col-num">1/s</th>' +
           '<th class="col-num">1/h</th>' +
           '<th class="col-num">Errors</th>' +
