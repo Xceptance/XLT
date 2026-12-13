@@ -411,7 +411,8 @@ public class BasicTimerDataProcessor extends AbstractDataProcessor
 
         // final long start = TimerUtils.getTime();
 
-        final JFreeChart chart = JFreeChartUtils.createLineChart(timerName, "Count", timeSeries, getStartTime(), getEndTime(), true,
+        final String yAxisTitle = JFreeChartUtils.isModernChartStyle() ? "Count/s" : "Count";
+        final JFreeChart chart = JFreeChartUtils.createLineChart(timerName, yAxisTitle, timeSeries, getStartTime(), getEndTime(), true,
                                                                  getCommonMovingAverageConfig());
 
         JFreeChartUtils.saveChart(chart, timerName + "_CountPerSecond", getChartDir(), getChartWidth(), getChartHeight());
