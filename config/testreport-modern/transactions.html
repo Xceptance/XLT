@@ -353,7 +353,9 @@
               '<div class="drawer-box">' +
                 '<h4>Extrapolated Projections</h4>' +
                 '<table>' +
+                  '<tr><td>Per Second (1/s)</td><td>' + fDec(item.rate, 2) + '</td></tr>' +
                   '<tr><td>Per Minute (1/min)</td><td>' + fDec(item.cpm, 1) + '</td></tr>' +
+                  '<tr><td>Per Hour (1/h)</td><td>' + fInt(item.cph) + '</td></tr>' +
                   '<tr><td>Per Day (1/d)</td><td>' + fInt(item.cpd) + '</td></tr>' +
                 '</table>' +
               '</div>' +

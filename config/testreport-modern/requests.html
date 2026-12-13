@@ -449,6 +449,15 @@
           return (
             '<div class="drawer-grid">' +
               '<div class="drawer-box">' +
+                '<h4>Extrapolated Projections</h4>' +
+                '<table>' +
+                  '<tr><td>Per Second (1/s)</td><td>' + fDec(item.rate, 2) + '</td></tr>' +
+                  '<tr><td>Per Minute (1/min)</td><td>' + fDec(item.cpm, 1) + '</td></tr>' +
+                  '<tr><td>Per Hour (1/h)</td><td>' + fInt(item.cph) + '</td></tr>' +
+                  '<tr><td>Per Day (1/d)</td><td>' + fInt(item.cpd) + '</td></tr>' +
+                '</table>' +
+              '</div>' +
+              '<div class="drawer-box">' +
                 '<h4>SLA Runtime Segmentation Buckets</h4>' +
                 '<table style="width:100%;font-size:11.5px;font-variant-numeric:tabular-nums;">' +
                   segRows +
