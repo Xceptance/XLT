@@ -271,18 +271,18 @@
     if (caps.hasCounts !== false && (txCountA != null || txCountB != null)) {
       var txSubParts = [];
       if (txCphA != null || txCphB != null) {
-        txSubParts.push((txCphA != null ? fmtInt(txCphA) : "—") + " → " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h");
+        txSubParts.push((txCphA != null ? fmtInt(txCphA) : "—") + " » " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h");
       }
       if (txRateA != null || txRateB != null) {
-        txSubParts.push((txRateA != null ? fmtDec(txRateA, 2) : "—") + " → " + (txRateB != null ? fmtDec(txRateB, 2) : "—") + " tx/s");
+        txSubParts.push((txRateA != null ? fmtDec(txRateA, 2) : "—") + " » " + (txRateB != null ? fmtDec(txRateB, 2) : "—") + " tx/s");
       }
-      card1 = renderKpiCardHtml("Completed Transactions", txCountA, txCountB, fmtInt, "tx", "higher",
-        txSubParts.length ? txSubParts.join(" • ") : "Completed transactions");
+      card1 = renderKpiCardHtml("Total Transactions", txCountA, txCountB, fmtInt, "tx", "higher",
+        txSubParts.length ? txSubParts.join(" • ") : "Total transactions");
     } else {
       var txFallbackSub = (txCphA != null || txCphB != null)
-        ? (txCphA != null ? fmtInt(txCphA) : "—") + " → " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h"
+        ? (txCphA != null ? fmtInt(txCphA) : "—") + " » " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h"
         : "Transaction throughput";
-      card1 = renderKpiCardHtml("Completed Transactions", txRateA, txRateB, function (n) { return fmtDec(n, 2); }, "tx/s", "higher", txFallbackSub);
+      card1 = renderKpiCardHtml("Total Transactions", txRateA, txRateB, function (n) { return fmtDec(n, 2); }, "tx/s", "higher", txFallbackSub);
     }
 
     // 2. Request Runtime Mean (aligned with standard report Overview)
@@ -302,13 +302,13 @@
     var reqMaxB = tierVal(targetRun, "requests", "max");
     var reqSubParts = [];
     if (p50A != null || p50B != null) {
-      reqSubParts.push("P50: " + fmtInt(p50A, "—") + " → " + fmtInt(p50B, "—"));
+      reqSubParts.push("P50: " + fmtInt(p50A, "—") + " » " + fmtInt(p50B, "—"));
     }
     if (tailPctKey && (tailA != null || tailB != null)) {
-      reqSubParts.push("P" + esc(tailPctKey) + ": " + fmtInt(tailA, "—") + " → " + fmtInt(tailB, "—"));
+      reqSubParts.push("P" + esc(tailPctKey) + ": " + fmtInt(tailA, "—") + " » " + fmtInt(tailB, "—"));
     }
     if (reqMaxA != null || reqMaxB != null) {
-      reqSubParts.push("Max: " + fmtInt(reqMaxA, "—") + " → " + fmtInt(reqMaxB, "—") + "\u00A0ms");
+      reqSubParts.push("Max: " + fmtInt(reqMaxA, "—") + " » " + fmtInt(reqMaxB, "—") + "\u00A0ms");
     } else if (reqSubParts.length) {
       reqSubParts[reqSubParts.length - 1] += "\u00A0ms";
     }
@@ -326,10 +326,10 @@
     var reqErrPctB = tierErrPct(targetRun, "requests");
     var relSubParts = [];
     if (txErrPctA != null || txErrPctB != null) {
-      relSubParts.push((txErrPctA != null ? fmtDec(txErrPctA, 3) + "%" : "—") + " → " + (txErrPctB != null ? fmtDec(txErrPctB, 3) + "%" : "—") + " tx");
+      relSubParts.push((txErrPctA != null ? fmtDec(txErrPctA, 3) + "%" : "—") + " » " + (txErrPctB != null ? fmtDec(txErrPctB, 3) + "%" : "—") + " tx");
     }
     if (reqErrPctA != null || reqErrPctB != null) {
-      relSubParts.push((reqErrPctA != null ? fmtDec(reqErrPctA, 3) + "%" : "—") + " → " + (reqErrPctB != null ? fmtDec(reqErrPctB, 3) + "%" : "—") + " req error rate");
+      relSubParts.push((reqErrPctA != null ? fmtDec(reqErrPctA, 3) + "%" : "—") + " » " + (reqErrPctB != null ? fmtDec(reqErrPctB, 3) + "%" : "—") + " req error rate");
     }
     var card3 = renderKpiCardHtml("Reliability", errA, errB, fmtInt, "Errors", "error",
       relSubParts.length ? relSubParts.join(" • ") : "Transaction & request error rates",
@@ -346,10 +346,10 @@
     var reqsB = targetRun.hits != null ? targetRun.hits : tierVal(targetRun, "requests", "count");
     var dataSubParts = [];
     if (bwA != null || bwB != null) {
-      dataSubParts.push((bwA != null ? fmtBytes(bwA) + "/s" : "—") + " → " + (bwB != null ? fmtBytes(bwB) + "/s" : "—"));
+      dataSubParts.push((bwA != null ? fmtBytes(bwA) + "/s" : "—") + " » " + (bwB != null ? fmtBytes(bwB) + "/s" : "—"));
     }
     if (reqsA != null || reqsB != null) {
-      dataSubParts.push((reqsA != null ? fmtInt(reqsA) : "—") + " → " + (reqsB != null ? fmtInt(reqsB) : "—") + "\u00A0requests");
+      dataSubParts.push((reqsA != null ? fmtInt(reqsA) : "—") + " » " + (reqsB != null ? fmtInt(reqsB) : "—") + "\u00A0requests");
     }
     var card4 = renderKpiCardHtml("Data Transferred", totalBytesA, totalBytesB, fmtBytes, "", "neutral",
       dataSubParts.length ? dataSubParts.join(" • ") : "Sent & received payload volume");
@@ -747,7 +747,7 @@
           "</div>" +
           '<div class="cmp-mover-right cmp-cell">' +
             '<span class="cmp-cell-base">' + esc(m.valA) + "</span>" +
-            '<span class="cmp-cell-arrow">→</span>' +
+            '<span class="cmp-cell-arrow">»</span>' +
             '<span class="cmp-cell-target">' + esc(m.valB) + "</span>" +
             '<span class="cmp-delta-pill ' + pillCls + '">' + esc(m.pillText) + "</span>" +
           "</div>" +
@@ -813,7 +813,7 @@
       : "";
     el.innerHTML =
       '<span class="cmp-telemetry-badge-txt">' + esc(prefix) + ": <strong>" +
-        esc(valA !== null ? fmtFn(valA) : "—") + " → " + esc(valB !== null ? fmtFn(valB) + u : "—") +
+        esc(valA !== null ? fmtFn(valA) : "—") + " » " + esc(valB !== null ? fmtFn(valB) + u : "—") +
       "</strong></span>" + pill;
   }
 

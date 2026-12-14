@@ -321,8 +321,8 @@
 
       bar.innerHTML =
         '<div role="group" class="cmp-toggle-group" aria-label="Cell display mode">' +
-          '<button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="' + (st.viewMode === "inline") + '">A → B (Δ%)</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="' + (st.viewMode === "values") + '" title="Show Baseline → Target values only with color-coded direction">A → B</button>' +
+          '<button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="' + (st.viewMode === "inline") + '">A » B (Δ%)</button>' +
+          '<button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="' + (st.viewMode === "values") + '" title="Show Baseline » Target values only with color-coded direction">A » B</button>' +
           '<button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="' + (st.viewMode === "pct") + '">Δ% Only</button>' +
         "</div>" +
         '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
@@ -338,7 +338,7 @@
             ? ""
             : '<button type="button" class="cmp-toggle-btn" data-status-filter="regressed" aria-pressed="false">Regressed</button>' +
               '<button type="button" class="cmp-toggle-btn" data-status-filter="improved" aria-pressed="false">Improved</button>') +
-          '<button type="button" class="cmp-toggle-btn" data-status-filter="changed" aria-pressed="false">Added / Removed</button>' +
+          '<button type="button" class="cmp-toggle-btn" data-status-filter="changed" aria-pressed="false" title="Items present in only Baseline (A) or only Target (B)">Unmatched</button>' +
         "</div>";
 
       bar.addEventListener("click", function (e) {
@@ -1405,25 +1405,25 @@
           ? pcts.map(function (p) {
             var pa = UI.getPercentile(rA, p);
             var pb = UI.getPercentile(rB, p);
-            return "P" + p + ": " + (pa != null ? msFmt(pa) : "—") + "→" + (pb != null ? msFmt(pb) : "—") + (msUnit ? " " + msUnit : "");
+            return "P" + p + ": " + (pa != null ? msFmt(pa) : "—") + " » " + (pb != null ? msFmt(pb) : "—") + (msUnit ? " " + msUnit : "");
           }).join(" · ")
           : ((rA.median != null || rB.median != null)
-            ? ("Median: " + (rA.median != null ? msFmt(rA.median) : "—") + "→" + (rB.median != null ? msFmt(rB.median) : "—") + (msUnit ? " " + msUnit : ""))
+            ? ("Median: " + (rA.median != null ? msFmt(rA.median) : "—") + " » " + (rB.median != null ? msFmt(rB.median) : "—") + (msUnit ? " " + msUnit : ""))
             : "—");
         var pctGroupLabel = hasMedian ? "Percentiles &amp; Median" : "Percentiles";
 
-        var spreadSummary = "Min " + (rA.min != null ? msFmt(rA.min) : "—") + "→" + (rB.min != null ? msFmt(rB.min) : "—") +
-          " · Max " + (rA.max != null ? msFmt(rA.max) : "—") + "→" + (rB.max != null ? msFmt(rB.max) : "—") + (msUnit ? " " + msUnit : "");
+        var spreadSummary = "Min " + (rA.min != null ? msFmt(rA.min) : "—") + " » " + (rB.min != null ? msFmt(rB.min) : "—") +
+          " · Max " + (rA.max != null ? msFmt(rA.max) : "—") + " » " + (rB.max != null ? msFmt(rB.max) : "—") + (msUnit ? " " + msUnit : "");
 
-        var rateSummary = "1/h: " + (rA.cph != null ? fmtInt(rA.cph) : "—") + "→" + (rB.cph != null ? fmtInt(rB.cph) : "—");
+        var rateSummary = "1/h: " + (rA.cph != null ? fmtInt(rA.cph) : "—") + " » " + (rB.cph != null ? fmtInt(rB.cph) : "—");
         if (showCounts && (rA.count != null || rB.count != null)) {
-          rateSummary += " · Count: " + (rA.count != null ? fmtInt(rA.count) : "—") + "→" + (rB.count != null ? fmtInt(rB.count) : "—");
+          rateSummary += " · Count: " + (rA.count != null ? fmtInt(rA.count) : "—") + " » " + (rB.count != null ? fmtInt(rB.count) : "—");
         }
 
         var relSummary = [];
-        if (showErrors) relSummary.push("Errors: " + (rA.errors != null ? fmtInt(rA.errors) : "—") + "→" + (rB.errors != null ? fmtInt(rB.errors) : "—"));
-        if (hasEvents) relSummary.push("Events: " + (rA.events != null ? fmtInt(rA.events) : "—") + "→" + (rB.events != null ? fmtInt(rB.events) : "—"));
-        if (hasApdex && (rA.apdex != null || rB.apdex != null)) relSummary.push("Apdex: " + fmtDec(rA.apdex, 2, "—") + "→" + fmtDec(rB.apdex, 2, "—"));
+        if (showErrors) relSummary.push("Errors: " + (rA.errors != null ? fmtInt(rA.errors) : "—") + " » " + (rB.errors != null ? fmtInt(rB.errors) : "—"));
+        if (hasEvents) relSummary.push("Events: " + (rA.events != null ? fmtInt(rA.events) : "—") + " » " + (rB.events != null ? fmtInt(rB.events) : "—"));
+        if (hasApdex && (rA.apdex != null || rB.apdex != null)) relSummary.push("Apdex: " + fmtDec(rA.apdex, 2, "—") + " » " + fmtDec(rB.apdex, 2, "—"));
 
         fnEl.innerHTML =
           '<div class="fn-group"><span class="fn-label">' + pctGroupLabel + '</span><span class="fn-val">' + esc(pctSummary) + "</span></div>" +

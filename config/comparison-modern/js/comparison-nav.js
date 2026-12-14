@@ -194,8 +194,8 @@
     container.hidden = false;
     var presetsHtml = runs.length >= 3
       ? '<div class="cmp-preset-group">' +
-          '<button type="button" class="cmp-preset-btn" id="cmp-preset-span" title="Compare first indexed run against latest run">First → Latest</button>' +
-          '<button type="button" class="cmp-preset-btn" id="cmp-preset-prev" title="Compare previous run against latest run">Prev → Latest</button>' +
+          '<button type="button" class="cmp-preset-btn" id="cmp-preset-span" title="Compare first indexed run against latest run">First » Latest</button>' +
+          '<button type="button" class="cmp-preset-btn" id="cmp-preset-prev" title="Compare previous run against latest run">Prev » Latest</button>' +
         "</div>"
       : "";
 
@@ -750,7 +750,7 @@
           html:
             '<span class="cmp-cell cmp-cell-values">' +
               '<span class="cmp-cell-base">—</span>' +
-              '<span class="cmp-cell-arrow">→</span>' +
+              '<span class="cmp-cell-arrow">»</span>' +
               '<span class="' + targetCls + " " + pClass + '">' + esc(bStr) + "</span>" +
             "</span>",
           title: addedTitle,
@@ -762,7 +762,7 @@
         html:
           '<span class="cmp-cell">' +
             '<span class="cmp-cell-base">—</span>' +
-            '<span class="cmp-cell-arrow">→</span>' +
+            '<span class="cmp-cell-arrow">»</span>' +
             '<span class="' + targetCls + '">' + esc(bStr) + "</span>" +
             '<span class="cmp-delta-pill ' + pClass + '">Added</span>' +
           "</span>",
@@ -789,7 +789,7 @@
           html:
             '<span class="cmp-cell cmp-cell-values">' +
               '<span class="cmp-cell-base">' + esc(aStr) + "</span>" +
-              '<span class="cmp-cell-arrow">→</span>' +
+              '<span class="cmp-cell-arrow">»</span>' +
               '<span class="cmp-cell-target delta-removed">—</span>' +
             "</span>",
           title: removedTitle,
@@ -801,7 +801,7 @@
         html:
           '<span class="cmp-cell">' +
             '<span class="cmp-cell-base">' + esc(aStr) + "</span>" +
-            '<span class="cmp-cell-arrow">→</span>' +
+            '<span class="cmp-cell-arrow">»</span>' +
             '<span class="cmp-cell-target cell-muted">—</span>' +
             '<span class="cmp-delta-pill delta-removed">Removed</span>' +
           "</span>",
@@ -832,7 +832,7 @@
         html:
           '<span class="cmp-cell cmp-cell-values">' +
             '<span class="cmp-cell-base">' + esc(sA) + "</span>" +
-            '<span class="cmp-cell-arrow">→</span>' +
+            '<span class="cmp-cell-arrow">»</span>' +
             '<span class="' + targetCls + " " + pClass + '">' + esc(sB + u) + "</span>" +
           "</span>",
         title: titleText,
@@ -845,7 +845,7 @@
       html:
         '<span class="cmp-cell">' +
           '<span class="cmp-cell-base">' + esc(sA) + "</span>" +
-          '<span class="cmp-cell-arrow">→</span>' +
+          '<span class="cmp-cell-arrow">»</span>' +
           '<span class="' + targetCls + '">' + esc(sB + u) + "</span>" +
           '<span class="cmp-delta-pill ' + pClass + '">' + esc(pillText) + "</span>" +
         "</span>",
@@ -1784,8 +1784,8 @@
     var html =
       '<div class="info-tip-title">Display Mode</div>' +
       '<ul class="info-tip-list">' +
-        "<li><strong>A → B (Δ%)</strong> — Baseline (A) and Target (B) values with a color-coded percentage change badge.</li>" +
-        "<li><strong>A → B</strong> — Compact values only" +
+        "<li><strong>A » B (Δ%)</strong> — Baseline (A) and Target (B) values with a color-coded percentage change badge.</li>" +
+        "<li><strong>A » B</strong> — Compact values only" +
           (neutral ? " without delta badges." : "; Target (B) is colored green (improved) or red (regressed).") + "</li>" +
         "<li><strong>Δ% Only</strong> — Shows only the percentage change badge for rapid scanning across columns.</li>" +
       "</ul>";
@@ -1825,13 +1825,13 @@
         '<div class="info-tip-title">Row Filter</div>' +
         '<ul class="info-tip-list">' +
           "<li><strong>Regressed / Improved</strong> — Items with " + rtRule + " mean shift, or " + errRule + " between runs.</li>" +
-          "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
+          "<li><strong>Unmatched</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
         "</ul>";
     } else if (statusMode === "changed") {
       html +=
         '<div class="info-tip-title">Row Filter</div>' +
         '<ul class="info-tip-list">' +
-          "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
+          "<li><strong>Unmatched</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
         "</ul>";
     } else if (statusMode === "errors") {
       var errShiftDesc;

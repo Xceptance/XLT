@@ -53,7 +53,7 @@
       <div class="report-context-title">
         <span class="context-project" id="meta-project-badge" hidden></span>
         <span class="context-sep" id="meta-project-sep" aria-hidden="true" hidden>—</span>
-        <h1 class="context-heading" id="meta-kind-heading">Error Signatures Comparison</h1>
+        <h1 class="context-heading" id="meta-kind-heading">Error Comparison</h1>
         <span class="context-test-name" id="meta-runs-badge" hidden></span>
       </div>
       <div class="cmp-selector-bar" id="cmp-selector-bar" hidden></div>
@@ -64,16 +64,16 @@
     <div id="err-empty" hidden></div>
 
     <div id="err-content">
-      <div class="kpi-grid-4" id="err-kpis" style="margin-bottom:var(--space-4)"></div>
+      <div class="overview-hero-grid" id="err-kpis" style="margin-bottom:var(--space-4)"></div>
 
       <section class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>Error Signatures Comparison</span>
+            <span>Error Comparison</span>
             <span class="badge-tag" id="dir-visible-count">0 shown</span>
           </div>
           <div class="view-mode-bar">
-            <button type="button" class="btn-chip btn-icon" data-copy-table="err-table" aria-label="Copy Error Signatures comparison table as Markdown" title="Copy table as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            <button type="button" class="btn-chip btn-icon" data-copy-table="err-table" aria-label="Copy Error comparison table as Markdown" title="Copy table as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
           </div>
         </div>
         <div class="directory-toolbar">
@@ -82,8 +82,8 @@
           </div>
           <div class="cmp-toolbar" id="cmp-table-controls" role="toolbar" focusgroup="toolbar wrap" aria-label="Error comparison controls">
             <div class="cmp-toggle-group" role="group" aria-label="Cell display mode">
-              <button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="true">A → B (Δ%)</button>
-              <button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="false" title="Show Baseline → Target values only with color-coded direction">A → B</button>
+              <button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="true">A » B (Δ%)</button>
+              <button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="false" title="Show Baseline » Target values only with color-coded direction">A » B</button>
               <button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="false">Δ% Only</button>
             </div>
             <span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>
@@ -102,7 +102,7 @@
           </div>
         </div>
         <div class="sr-only" role="status" aria-live="polite" id="table-sort-status"></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Error signatures comparison table">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Error comparison table">
           <table class="data-table js-static-sortable" id="err-table">
             <thead>
               <tr>

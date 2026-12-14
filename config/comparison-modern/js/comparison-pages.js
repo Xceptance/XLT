@@ -30,6 +30,66 @@
   var fmtDurationHms = UI.fmtDurationHms;
   var fmtThinkTime = UI.fmtThinkTime;
 
+  function tierVal(run, tier, field) {
+    if (!run || !run.summary || !run.summary[tier]) return null;
+    var v = run.summary[tier][field];
+    return v === undefined ? null : v;
+  }
+
+  function tierErrPct(run, tier) {
+    var pct = tierVal(run, tier, "errPct");
+    if (pct != null) return Number(pct) || 0;
+    var cnt = tierVal(run, tier, "count");
+    var err = tierVal(run, tier, "errors");
+    if (cnt != null && Number(cnt) > 0 && err != null) {
+      return (Number(err) / Number(cnt)) * 100;
+    }
+    return err != null ? 0 : null;
+  }
+
+  function renderPageKpiCard(label, valA, valB, fmtFn, unit, polarity, subHtml, opts) {
+    opts = opts || {};
+    var delta = CMP.calcDelta(valA, valB);
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+    var defaultDb = (polarity === "error" || opts.isError) ? th.errorsRelativePercentage : th.runtimeRelativePercentage;
+    var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : defaultDb, opts);
+    var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
+    var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, pillUnit) : CMP.formatPct(delta);
+    var u = unit ? " " + unit : "";
+    var currHtml;
+    if (delta.valB !== null) {
+      if (opts.mutedUnit && unit) {
+        currHtml = esc(fmtFn(delta.valB)) + ' <span class="cmp-kpi-unit-muted">' + esc(unit) + "</span>";
+      } else {
+        currHtml = esc(fmtFn(delta.valB) + u);
+      }
+    } else {
+      currHtml = "—";
+    }
+    var prevUnit = opts.prevUnit !== undefined ? (opts.prevUnit ? " " + opts.prevUnit : "") : u;
+    var prevText = delta.valA !== null ? "from " + fmtFn(delta.valA) + prevUnit : "not in baseline";
+    var currClass = "cmp-kpi-curr";
+    if (opts.statusErrorAccent && delta.valB !== null) {
+      currClass += delta.valB > 0 ? " is-fail" : " is-pass";
+    } else if (opts.warnAccent && delta.valB > 0) {
+      currClass += " cell-warn";
+    }
+
+    return (
+      '<article class="kpi-card">' +
+        '<div class="cmp-kpi-head">' +
+          '<span class="kpi-label">' + esc(label) + "</span>" +
+          '<span class="cmp-delta-pill ' + pClass + '">' + esc(pillText) + "</span>" +
+        "</div>" +
+        '<div class="cmp-kpi-pair">' +
+          '<span class="' + currClass + '">' + currHtml + "</span>" +
+          '<span class="cmp-kpi-prev">' + esc(prevText) + "</span>" +
+        "</div>" +
+        (subHtml ? '<div class="kpi-sub">' + subHtml + "</div>" : "") +
+      "</article>"
+    );
+  }
+
   function clearTableSortState(tableId) {
     var table = document.getElementById(tableId);
     if (!table || !table.tHead) return;
@@ -72,7 +132,7 @@
       var unitLbl = o.total === 1 ? nounSingular : nounPlural;
       return (
         '<button type="button" class="btn-chip" data-select-target-run="' + o.idx + '">' +
-          "Set Target → Run #" + (o.idx + 1) + esc(rName) + " (" + fmtInt(o.total) + " " + esc(unitLbl) + ")" +
+          "Set Target » Run #" + (o.idx + 1) + esc(rName) + " (" + fmtInt(o.total) + " " + esc(unitLbl) + ")" +
         "</button>"
       );
     }).join("");
@@ -323,13 +383,81 @@
 
       var kpis = document.getElementById("err-kpis");
       if (kpis) {
-        var dTot = CMP.calcDelta(totalA, totalB);
-        var pc = CMP.polarityClass(dTot, "error", errPct, { isError: true, minAbs: errMin });
+        var baseRun = CMP.getBaseRun ? CMP.getBaseRun() : null;
+        var targetRun = CMP.getTargetRun ? CMP.getTargetRun() : null;
+
+        var txErrA = tierVal(baseRun, "transactions", "errors");
+        var txErrB = tierVal(targetRun, "transactions", "errors");
+        if (txErrA == null && txErrB == null) { txErrA = totalA; txErrB = totalB; }
+        var txPctA = tierErrPct(baseRun, "transactions");
+        var txPctB = tierErrPct(targetRun, "transactions");
+        var txCntA = tierVal(baseRun, "transactions", "count");
+        var txCntB = tierVal(targetRun, "transactions", "count");
+        var txSubParts = [];
+        if (txPctA != null || txPctB != null) {
+          txSubParts.push((txPctA != null ? fmtDec(txPctA, 3) + "%" : "—") + " » " + (txPctB != null ? fmtDec(txPctB, 3) + "%" : "—") + " rate");
+        }
+        if (txCntA != null || txCntB != null) {
+          txSubParts.push((txCntA != null ? fmtInt(txCntA) : "—") + " » " + (txCntB != null ? fmtInt(txCntB) : "—") + "\u00A0tx");
+        }
+
+        var actErrA = tierVal(baseRun, "actions", "errors");
+        var actErrB = tierVal(targetRun, "actions", "errors");
+        var actPctA = tierErrPct(baseRun, "actions");
+        var actPctB = tierErrPct(targetRun, "actions");
+        var actCntA = tierVal(baseRun, "actions", "count");
+        var actCntB = tierVal(targetRun, "actions", "count");
+        var actSubParts = [];
+        if (actPctA != null || actPctB != null) {
+          actSubParts.push((actPctA != null ? fmtDec(actPctA, 3) + "%" : "—") + " » " + (actPctB != null ? fmtDec(actPctB, 3) + "%" : "—") + " rate");
+        }
+        if (actCntA != null || actCntB != null) {
+          actSubParts.push((actCntA != null ? fmtInt(actCntA) : "—") + " » " + (actCntB != null ? fmtInt(actCntB) : "—") + "\u00A0actions");
+        }
+
+        var reqErrA = tierVal(baseRun, "requests", "errors");
+        var reqErrB = tierVal(targetRun, "requests", "errors");
+        var reqPctA = tierErrPct(baseRun, "requests");
+        var reqPctB = tierErrPct(targetRun, "requests");
+        var reqCntA = tierVal(baseRun, "requests", "count");
+        var reqCntB = tierVal(targetRun, "requests", "count");
+        var reqSubParts = [];
+        if (reqPctA != null || reqPctB != null) {
+          reqSubParts.push((reqPctA != null ? fmtDec(reqPctA, 3) + "%" : "—") + " » " + (reqPctB != null ? fmtDec(reqPctB, 3) + "%" : "—") + " rate");
+        }
+        if (reqCntA != null || reqCntB != null) {
+          reqSubParts.push((reqCntA != null ? fmtInt(reqCntA) : "—") + " » " + (reqCntB != null ? fmtInt(reqCntB) : "—") + "\u00A0requests");
+        }
+
+        var sigsA = 0, sigsB = 0, regSigs = 0;
+        enriched.forEach(function (r) {
+          if (r.cA > 0) sigsA++;
+          if (r.cB > 0) sigsB++;
+          if (r.status === "regressed") regSigs++;
+        });
+        var sigSubParts = [fmtInt(newSigs) + " new", fmtInt(resolvedSigs) + " resolved"];
+        if (regSigs > 0) sigSubParts.push(fmtInt(regSigs) + " regressed");
+
+        var errCardOpts = {
+          deadband: errPct,
+          minAbs: errMin,
+          absPill: true,
+          isError: true,
+          statusErrorAccent: true,
+          mutedUnit: true,
+          prevUnit: "",
+          pillUnit: "err"
+        };
         kpis.innerHTML =
-          '<article class="kpi-card"><span class="kpi-label">Target Errors (B)</span><div class="kpi-val' + (totalB > 0 ? " cell-err" : "") + '">' + fmtInt(totalB) + '</div><div class="kpi-sub">Baseline (A): ' + fmtInt(totalA) + "</div></article>" +
-          '<article class="kpi-card"><span class="kpi-label">Net Error Delta</span><div class="kpi-val">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">Across matched signatures</div></article>' +
-          '<article class="kpi-card"><span class="kpi-label">New Signatures in B</span><div class="kpi-val' + (newSigs > 0 ? " cell-err" : "") + '">' + fmtInt(newSigs) + '</div><div class="kpi-sub">Absent in Baseline (A)</div></article>' +
-          '<article class="kpi-card"><span class="kpi-label">Resolved Signatures</span><div class="kpi-val" style="color:var(--status-pass-text)">' + fmtInt(resolvedSigs) + '</div><div class="kpi-sub">Cleared since Baseline (A)</div></article>';
+          renderPageKpiCard("Transaction Errors", txErrA, txErrB, fmtInt, "Errors", "error",
+            txSubParts.length ? txSubParts.join(" • ") : "Failed transaction runs", errCardOpts) +
+          renderPageKpiCard("Action Errors", actErrA, actErrB, fmtInt, "Errors", "error",
+            actSubParts.length ? actSubParts.join(" • ") : "Failed action steps", errCardOpts) +
+          renderPageKpiCard("Request Errors", reqErrA, reqErrB, fmtInt, "Errors", "error",
+            reqSubParts.length ? reqSubParts.join(" • ") : "HTTP request errors", errCardOpts) +
+          renderPageKpiCard("Error Signatures", sigsA, sigsB, fmtInt, "groups", "error",
+            sigSubParts.join(" • "),
+            { deadband: 0, minAbs: 1, absPill: true, isError: true, mutedUnit: true, prevUnit: "", pillUnit: "" });
       }
 
       var hasQuery = Boolean(q.trim());
@@ -466,15 +594,51 @@
       var kpis = document.getElementById("ev-kpis");
       if (kpis) {
         var dTot = CMP.calcDelta(totA, totB);
-        var pc = CMP.polarityClass(dTot, "warn", 0, { isEvent: true });
-        var deltaWarnCls = dTot.abs > 0 ? " cell-warn" : "";
-        var newGroups = enriched.filter(function (r) { return r.cA === 0 && r.cB > 0; }).length;
-        var clearedGroups = enriched.filter(function (r) { return r.cA > 0 && r.cB === 0; }).length;
+        var grpA = 0, grpB = 0, newGroups = 0, clearedGroups = 0;
+        var typesA = Object.create(null), typesB = Object.create(null);
+        var scenA = Object.create(null), scenB = Object.create(null);
+        var typeTotalsB = Object.create(null), typeTotalsA = Object.create(null);
+        enriched.forEach(function (r) {
+          var tName = r.item.name || "Event";
+          var sName = r.item.testCaseName || "";
+          if (r.cA > 0) {
+            grpA++;
+            typesA[tName] = true;
+            typeTotalsA[tName] = (typeTotalsA[tName] || 0) + r.cA;
+            if (sName) scenA[sName] = true;
+          }
+          if (r.cB > 0) {
+            grpB++;
+            typesB[tName] = true;
+            typeTotalsB[tName] = (typeTotalsB[tName] || 0) + r.cB;
+            if (sName) scenB[sName] = true;
+          }
+          if (r.cA === 0 && r.cB > 0) newGroups++;
+          if (r.cA > 0 && r.cB === 0) clearedGroups++;
+        });
+        var typeCountA = Object.keys(typesA).length;
+        var typeCountB = Object.keys(typesB).length;
+        var scenCountA = Object.keys(scenA).length;
+        var scenCountB = Object.keys(scenB).length;
+        var topType = Object.keys(typeTotalsB).sort(function (a, b) { return typeTotalsB[b] - typeTotalsB[a]; })[0] || "";
+        var topTypeSub = topType
+          ? "Top: " + esc(topType) + " (" + fmtInt(typeTotalsA[topType] || 0) + " » " + fmtInt(typeTotalsB[topType] || 0) + ")"
+          : "Zero events in Target (B)";
+        var totSub = dTot.status === "both" && !dTot.isInf
+          ? esc(CMP.formatPct(dTot)) + " • " + fmtInt(grpA) + " » " + fmtInt(grpB) + "\u00A0groups"
+          : fmtInt(grpA) + " » " + fmtInt(grpB) + "\u00A0groups";
+
         kpis.innerHTML =
-          '<article class="kpi-card"><span class="kpi-label">Target Events (B)</span><div class="kpi-val' + (totB > 0 ? " cell-warn" : "") + '">' + fmtInt(totB) + '</div><div class="kpi-sub">Logged in active Target run</div></article>' +
-          '<article class="kpi-card"><span class="kpi-label">Baseline Events (A)</span><div class="kpi-val' + (totA > 0 ? " cell-warn" : "") + '">' + fmtInt(totA) + '</div><div class="kpi-sub">Logged in active Baseline run</div></article>' +
-          '<article class="kpi-card"><span class="kpi-label">Net Events Delta</span><div class="kpi-val' + deltaWarnCls + '">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">' + fmtInt(newGroups) + " new · " + fmtInt(clearedGroups) + " cleared</div></article>" +
-          '<article class="kpi-card"><span class="kpi-label">Active Event Groups</span><div class="kpi-val">' + fmtInt(activePairCount) + '</div><div class="kpi-sub">Of ' + fmtInt(items.length) + " total event groups</div></article>";
+          renderPageKpiCard("Logged Events", totA, totB, fmtInt, "events", "warn", totSub,
+            { deadband: 0, absPill: true, isEvent: true, warnAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageKpiCard("Event Groups", grpA, grpB, fmtInt, "groups", "warn",
+            fmtInt(newGroups) + " new • " + fmtInt(clearedGroups) + " cleared",
+            { deadband: 0, absPill: true, isEvent: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageKpiCard("Distinct Event Types", typeCountA, typeCountB, fmtInt, "categories", "neutral", topTypeSub,
+            { deadband: 0, absPill: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageKpiCard("Affected Scenarios", scenCountA, scenCountB, fmtInt, "scenarios", "neutral",
+            "Scenarios logging ≥ 1 event",
+            { deadband: 0, absPill: true, mutedUnit: true, prevUnit: "", pillUnit: "" });
       }
 
       var hasQuery = Boolean(q.trim());
@@ -1316,13 +1480,13 @@
         var durA = Number(baseRun.durationSec) || 0;
         var durB = Number(targetRun.durationSec) || 0;
         var rxRateSub = (durA > 0 && durB > 0 && dRx.valA !== null && dRx.valB !== null)
-          ? (fmtBytes(dRx.valA / durA) + "/s → " + fmtBytes(dRx.valB / durB) + "/s")
+          ? (fmtBytes(dRx.valA / durA) + "/s » " + fmtBytes(dRx.valB / durB) + "/s")
           : "";
         var txRateSub = (durA > 0 && durB > 0 && dTx.valA !== null && dTx.valB !== null)
-          ? (fmtBytes(dTx.valA / durA) + "/s → " + fmtBytes(dTx.valB / durB) + "/s")
+          ? (fmtBytes(dTx.valA / durA) + "/s » " + fmtBytes(dTx.valB / durB) + "/s")
           : "";
         var hitRateSub = (durA > 0 && durB > 0 && dHits.valA !== null && dHits.valB !== null)
-          ? (fmtDec(dHits.valA / durA, 1) + " → " + fmtDec(dHits.valB / durB, 1) + " hits/s")
+          ? (fmtDec(dHits.valA / durA, 1) + " » " + fmtDec(dHits.valB / durB, 1) + " hits/s")
           : "";
 
         var fourthCard = "";
@@ -1332,7 +1496,7 @@
           var dErr = CMP.calcDelta(errA, errB);
           var errPctA = (baseRun.hits > 0 && errA !== null) ? fmtDec((errA * 100) / baseRun.hits, 3) + "%" : "";
           var errPctB = (targetRun.hits > 0 && errB !== null) ? fmtDec((errB * 100) / targetRun.hits, 3) + "%" : "";
-          var errSub = (errPctA && errPctB) ? (errPctA + " → " + errPctB + " of hits") : "4xx, 5xx & status 0 responses";
+          var errSub = (errPctA && errPctB) ? (errPctA + " » " + errPctB + " of hits") : "4xx, 5xx & status 0 responses";
           var thNetErr = CMP.getThresholds ? CMP.getThresholds() : { errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
           fourthCard = renderNetKpi("HTTP Errors (4xx/5xx)", dErr, fmtInt, "error", errSub, { deadband: thNetErr.errorsRelativePercentage, minAbs: thNetErr.errorsMinAbs, absPill: true, isError: true });
         } else if (durA > 0 && durB > 0 && dRx.valA !== null && dRx.valB !== null) {
@@ -1480,7 +1644,7 @@
       var sa = (a == null || a === "") ? "—" : String(a);
       var sb = (b == null || b === "") ? "—" : String(b);
       if (sa === sb) return esc(sb);
-      return '<span class="cmp-cell-base">' + esc(sa) + '</span> <span class="cmp-cell-arrow">→</span> <strong class="cell-warn">' + esc(sb) + "</strong>";
+      return '<span class="cmp-cell-base">' + esc(sa) + '</span> <span class="cmp-cell-arrow">»</span> <strong class="cell-warn">' + esc(sb) + "</strong>";
     }
 
     function readLpIterations(entry) {

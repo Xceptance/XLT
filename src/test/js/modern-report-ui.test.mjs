@@ -1826,7 +1826,7 @@ test("comparison-overview.js: aligns Overview KPI cards 1-to-1 with standard rep
 
   const labels = Array.from(secKpis.innerHTML.matchAll(/<span class="kpi-label">([^<]+)<\/span>/g)).map((m) => m[1]);
   assert.deepEqual(labels, [
-    "Completed Transactions",
+    "Total Transactions",
     "Request Runtime Mean",
     "Reliability",
     "Data Transferred"
@@ -1869,7 +1869,7 @@ test("comparison-nav.js: mountComparisonTableHelpTip attaches tailored (i) popov
   assert.equal(cardTitle.children[1], tip);
   assert.equal(cardTitle.children[2], badge);
   assert.match(tip.innerHTML, /btn-info-tip/);
-  assert.match(tip.innerHTML, /A → B \(Δ%\)/);
+  assert.match(tip.innerHTML, /A » B \(Δ%\)/);
   assert.match(tip.innerHTML, /Sort: Δ%/);
   assert.match(tip.innerHTML, /Regressed \/ Improved/);
   assert.match(tip.innerHTML, /dmean&gt;10/);

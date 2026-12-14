@@ -848,7 +848,7 @@
       pills.push(
         '<span class="cmp-ov-stat"><span class="cmp-ov-stat-lbl">Window Mean</span>' +
         '<strong>' + (stats.avgA !== null ? esc(fmtInt(stats.avgA) + unitSuffix) : "—") +
-        ' → ' + (stats.avgB !== null ? esc(fmtInt(stats.avgB) + unitSuffix) : "—") + '</strong>' + deltaBadge + "</span>"
+        ' » ' + (stats.avgB !== null ? esc(fmtInt(stats.avgB) + unitSuffix) : "—") + '</strong>' + deltaBadge + "</span>"
       );
     }
 
