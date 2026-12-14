@@ -1751,3 +1751,81 @@ test("comparison-dynamic-chart.js & comparison-workbench.js: self-contained diff
   );
   assert.match(fastCell.html, /cmp-cell-target delta-good">100 ms</);
 });
+
+test("comparison-overview.js: aligns Overview KPI cards 1-to-1 with standard report (4 cards, matching naming)", () => {
+  const secRuns = createMockElement("section", { id: "sec-runs-compare" });
+  const secKpis = createMockElement("section", { id: "sec-kpis" });
+  const secTrend = createMockElement("section", { id: "sec-trend" });
+  const secDiffTel = createMockElement("section", { id: "sec-diff-telemetry" });
+  const regList = createMockElement("ul", { id: "cmp-regressions-list" });
+  const impList = createMockElement("ul", { id: "cmp-improvements-list" });
+  const regCnt = createMockElement("span", { id: "cmp-regressions-count" });
+  const impCnt = createMockElement("span", { id: "cmp-improvements-count" });
+
+  const { context, document } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "diff",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      testReportConfig: { runtimePercentiles: ["50", "95", "99"] },
+      capabilities: { hasCounts: true },
+      runs: [
+        {
+          idx: 0,
+          name: "RunA",
+          durationSec: 4798,
+          bytesSent: 2476921825,
+          bytesReceived: 17311094153,
+          hits: 1790844,
+          summary: {
+            transactions: { count: 50015, rate: 10.426, cph: 37535, errors: 414, errPct: 0.828, mean: 43093, percentiles: { p50: 27730, p95: 149850 } },
+            requests: { count: 1790844, rate: 373.326, errors: 0, errPct: 0.0, mean: 134, max: 6874, percentiles: { p50: 90, p95: 320, p99: 510 } }
+          }
+        },
+        {
+          idx: 1,
+          name: "RunB",
+          durationSec: 4500,
+          bytesSent: 4989714512,
+          bytesReceived: 34621169785,
+          hits: 3612952,
+          summary: {
+            transactions: { count: 100001, rate: 22.222, cph: 80001, errors: 576, errPct: 0.576, mean: 43305, percentiles: { p50: 27990, p95: 150140 } },
+            requests: { count: 3612952, rate: 802.878, errors: 0, errPct: 0.0, mean: 135, max: 13494, percentiles: { p50: 90, p95: 320, p99: 490 } }
+          }
+        }
+      ]
+    },
+    XLT_OVERVIEW: { transactions: [], actions: [], requests: [], timeSeries: [] },
+    elementsById: {
+      "sec-runs-compare": secRuns,
+      "sec-kpis": secKpis,
+      "sec-trend": secTrend,
+      "sec-diff-telemetry": secDiffTel,
+      "cmp-regressions-list": regList,
+      "cmp-improvements-list": impList,
+      "cmp-regressions-count": regCnt,
+      "cmp-improvements-count": impCnt
+    }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-overview.js"), context);
+  document.dispatchEvent({ type: "DOMContentLoaded" });
+
+  const labels = Array.from(secKpis.innerHTML.matchAll(/<span class="kpi-label">([^<]+)<\/span>/g)).map((m) => m[1]);
+  assert.deepEqual(labels, [
+    "Completed Transactions",
+    "Request Runtime Mean",
+    "Reliability",
+    "Data Transferred"
+  ]);
+  assert.doesNotMatch(secKpis.innerHTML, /Transaction Mean|Transaction P95|Transaction Rate|Request Throughput|Transaction Errors/);
+  assert.match(secKpis.innerHTML, /100,001 tx/);
+  assert.match(secKpis.innerHTML, /135 ms/);
+  assert.match(secKpis.innerHTML, /576 <span class="cmp-kpi-unit-muted">Errors<\/span>/);
+  assert.match(secKpis.innerHTML, /36\.9 GB/);
+  assert.match(secKpis.innerHTML, /from 18\.4 GB/);
+});

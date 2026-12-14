@@ -328,7 +328,7 @@ html.dark-theme {
   padding: 1px 6px;
   border-radius: 4px;
   font-family: var(--font-table);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -376,15 +376,27 @@ html.dark-theme {
   margin-block: 2px;
 }
 .cmp-kpi-curr {
-  font-size: 20px;
-  font-weight: 800;
+  font-size: 21px;
+  font-weight: 700;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
+  line-height: 1.2;
   color: var(--text-primary);
 }
+.cmp-kpi-curr.is-fail {
+  color: var(--status-fail-text);
+}
+.cmp-kpi-curr.is-pass {
+  color: var(--status-pass-text);
+}
+.cmp-kpi-unit-muted {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
 .cmp-kpi-prev {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -401,18 +413,19 @@ html.dark-theme {
 }
 .cmp-cell-base {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 11.5px;
   text-align: end;
   min-inline-size: var(--cmp-base-w, auto);
 }
 .cmp-cell-arrow {
   color: var(--text-muted);
   opacity: 0.7;
-  font-size: 10px;
+  font-size: 10.5px;
   justify-self: center;
 }
 .cmp-cell-target {
   color: var(--text-primary);
+  font-size: 12px;
   font-weight: 600;
   text-align: end;
   min-inline-size: var(--cmp-target-w, auto);
@@ -426,7 +439,7 @@ html.dark-theme {
   font-weight: 700;
 }
 /* Values-Only Mode (A -> B): single-line compact cell with semantic target coloring */
-.data-table .cmp-cell.cmp-cell-values {
+:where(#dir-table, #wv-table).data-table .cmp-cell.cmp-cell-values {
   grid-template-rows: auto;
   row-gap: 0;
 }
@@ -464,10 +477,9 @@ html.dark-theme {
   justify-content: center;
 }
 
-/* Compact 2-Line Stacked From/To Cells inside Comparison Data Tables
-   Cuts column width by ~40% (eliminating double-wide horizontal inflation) so full
-   multi-column tables fit comfortably on laptop & smaller browser windows. */
-.data-table .cmp-cell {
+/* Compact 2-Line Stacked From/To Cells inside Wide Multi-Column Comparison Tables
+   (#dir-table & #wv-table only; single-metric tables like Errors/Events/Network stay inline at full 12px). */
+:where(#dir-table, #wv-table).data-table .cmp-cell {
   display: inline-grid;
   grid-template-columns: max-content auto max-content;
   grid-template-rows: auto auto;
@@ -477,31 +489,31 @@ html.dark-theme {
   row-gap: 2px;
   line-height: 1.15;
 }
-.data-table .cmp-cell-base {
+:where(#dir-table, #wv-table).data-table .cmp-cell-base {
   grid-column: 1;
-  grid-row: 1;
-  min-inline-size: 0;
-  font-size: 10.5px;
-}
-.data-table .cmp-cell-arrow {
-  grid-column: 2;
-  grid-row: 1;
-  font-size: 9.5px;
-  opacity: 0.6;
-}
-.data-table .cmp-cell-target {
-  grid-column: 3;
   grid-row: 1;
   min-inline-size: 0;
   font-size: 11.5px;
 }
-.data-table .cmp-cell .cmp-delta-pill {
+:where(#dir-table, #wv-table).data-table .cmp-cell-arrow {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 10.5px;
+  opacity: 0.6;
+}
+:where(#dir-table, #wv-table).data-table .cmp-cell-target {
+  grid-column: 3;
+  grid-row: 1;
+  min-inline-size: 0;
+  font-size: 12px;
+}
+:where(#dir-table, #wv-table).data-table .cmp-cell .cmp-delta-pill {
   grid-column: 1 / -1;
   grid-row: 2;
   justify-self: end;
   min-inline-size: 0;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: 10.5px;
   line-height: 1.35;
 }
 
@@ -575,14 +587,14 @@ html.dark-theme {
   #dir-table.data-table td.col-text .name-cell-wrap {
     max-inline-size: 200px;
   }
-  .data-table .cmp-cell-base {
-    font-size: 10px;
-  }
-  .data-table .cmp-cell-target {
+  :where(#dir-table, #wv-table).data-table .cmp-cell-base {
     font-size: 11px;
   }
-  .data-table .cmp-cell .cmp-delta-pill {
-    font-size: 9.5px;
+  :where(#dir-table, #wv-table).data-table .cmp-cell-target {
+    font-size: 12px;
+  }
+  :where(#dir-table, #wv-table).data-table .cmp-cell .cmp-delta-pill {
+    font-size: 10.5px;
     padding: 0 4px;
   }
 }
@@ -723,7 +735,7 @@ html.dark-theme {
 .cmp-mover-right {
   flex-shrink: 0;
   font-family: var(--font-table);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   column-gap: 6px;
 }
@@ -983,7 +995,7 @@ html.dark-theme {
   inline-size: 100%;
   border-collapse: collapse;
   font-family: var(--font-table);
-  font-size: 11.5px;
+  font-size: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }

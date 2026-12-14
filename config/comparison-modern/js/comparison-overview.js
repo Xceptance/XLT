@@ -191,11 +191,27 @@
     opts = opts || {};
     var delta = CMP.calcDelta(valA, valB);
     var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : 1.0, opts);
-    var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, unit) : CMP.formatPct(delta);
+    var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
+    var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, pillUnit) : CMP.formatPct(delta);
     var u = unit ? " " + unit : "";
-    var currText = delta.valB !== null ? fmtFn(delta.valB) + u : "—";
-    var prevText = delta.valA !== null ? "from " + fmtFn(delta.valA) + u : "not in baseline";
-    var currClass = "cmp-kpi-curr" + (opts.warnAccent && delta.valB > 0 ? " cell-warn" : "");
+    var currHtml;
+    if (delta.valB !== null) {
+      if (opts.mutedUnit && unit) {
+        currHtml = esc(fmtFn(delta.valB)) + ' <span class="cmp-kpi-unit-muted">' + esc(unit) + "</span>";
+      } else {
+        currHtml = esc(fmtFn(delta.valB) + u);
+      }
+    } else {
+      currHtml = "—";
+    }
+    var prevUnit = opts.prevUnit !== undefined ? (opts.prevUnit ? " " + opts.prevUnit : "") : u;
+    var prevText = delta.valA !== null ? "from " + fmtFn(delta.valA) + prevUnit : "not in baseline";
+    var currClass = "cmp-kpi-curr";
+    if (opts.statusErrorAccent && delta.valB !== null) {
+      currClass += delta.valB > 0 ? " is-fail" : " is-pass";
+    } else if (opts.warnAccent && delta.valB > 0) {
+      currClass += " cell-warn";
+    }
 
     return (
       '<article class="kpi-card">' +
@@ -204,7 +220,7 @@
           '<span class="cmp-delta-pill ' + pClass + '">' + esc(pillText) + "</span>" +
         "</div>" +
         '<div class="cmp-kpi-pair">' +
-          '<span class="' + currClass + '">' + esc(currText) + "</span>" +
+          '<span class="' + currClass + '">' + currHtml + "</span>" +
           '<span class="cmp-kpi-prev">' + esc(prevText) + "</span>" +
         "</div>" +
         '<div class="kpi-sub">' + subHtml + "</div>" +
@@ -212,102 +228,129 @@
     );
   }
 
+  function runTotalBytes(run) {
+    if (!run) return null;
+    if (run.bytesSent != null || run.bytesReceived != null) {
+      return (Number(run.bytesSent) || 0) + (Number(run.bytesReceived) || 0);
+    }
+    var reqSent = tierVal(run, "requests", "sentTotal");
+    var reqRecv = tierVal(run, "requests", "recvTotal");
+    if (reqSent != null || reqRecv != null) {
+      return (Number(reqSent) || 0) + (Number(reqRecv) || 0);
+    }
+    return null;
+  }
+
+  function tierErrPct(run, tier) {
+    var pct = tierVal(run, tier, "errPct");
+    if (pct != null) return Number(pct) || 0;
+    var cnt = tierVal(run, tier, "count");
+    var err = tierVal(run, tier, "errors");
+    if (cnt != null && Number(cnt) > 0 && err != null) {
+      return (Number(err) / Number(cnt)) * 100;
+    }
+    return err != null ? 0 : null;
+  }
+
   function renderKpiCards(baseRun, targetRun) {
     var grid = document.getElementById("sec-kpis");
     if (!grid || !baseRun || !targetRun) return;
     var meta = window.XLT_META || {};
     var caps = meta.capabilities || {};
-    var pcts = UI.getConfiguredPercentiles();
-    var part = UI.partitionPercentilesForKpis(pcts);
 
-    // 1. Transactions Throughput
+    // 1. Completed Transactions (aligned with standard report Overview)
+    var txCountA = tierVal(baseRun, "transactions", "count");
+    var txCountB = tierVal(targetRun, "transactions", "count");
     var txRateA = tierVal(baseRun, "transactions", "rate");
     var txRateB = tierVal(targetRun, "transactions", "rate");
     var txCphA = tierVal(baseRun, "transactions", "cph");
     var txCphB = tierVal(targetRun, "transactions", "cph");
-    var txSub = txCphB != null
-      ? (txCphA != null ? fmtInt(txCphA) : "—") + " → " + fmtInt(txCphB) + " /h"
-      : "Completed scenarios/s";
-    var card1 = renderKpiCardHtml("Transaction Rate", txRateA, txRateB, function (n) { return fmtDec(n, 1); }, "tx/s", "higher", txSub);
-
-    // 2. Transaction Mean Runtime
-    var txMeanA = tierVal(baseRun, "transactions", "mean");
-    var txMeanB = tierVal(targetRun, "transactions", "mean");
-    var meanDelta = CMP.calcDelta(txMeanA, txMeanB);
-    var medA = tierVal(baseRun, "transactions", "median");
-    var medB = tierVal(targetRun, "transactions", "median");
-    var meanSub = "Δ " + CMP.formatAbsDelta(meanDelta, fmtInt, "ms") +
-      (medA != null && medB != null ? " · Median " + fmtInt(medA) + " → " + fmtInt(medB) + " ms" : "");
-    var card2 = renderKpiCardHtml("Transaction Mean", txMeanA, txMeanB, fmtInt, "ms", "lower", meanSub);
-
-    // 3. Tail Percentile (dynamic across 0..N configured percentiles!)
-    var tailKey = part.tailKeys.length ? part.tailKeys[0] : part.subKey;
-    var card3;
-    if (tailKey) {
-      var pTailA = tierPct(baseRun, "transactions", tailKey);
-      var pTailB = tierPct(targetRun, "transactions", tailKey);
-      var tailExtras = [];
-      if (part.headKey) {
-        var phA = tierPct(baseRun, "transactions", part.headKey);
-        var phB = tierPct(targetRun, "transactions", part.headKey);
-        if (phA != null || phB != null) tailExtras.push("P" + esc(part.headKey) + ": " + fmtInt(phA, "—") + " → " + fmtInt(phB, "—"));
+    var card1;
+    if (caps.hasCounts !== false && (txCountA != null || txCountB != null)) {
+      var txSubParts = [];
+      if (txCphA != null || txCphB != null) {
+        txSubParts.push((txCphA != null ? fmtInt(txCphA) : "—") + " → " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h");
       }
-      var extraSecond = part.subKey || (part.tailKeys.length > 1 ? part.tailKeys[1] : null);
-      if (extraSecond && extraSecond !== tailKey) {
-        var psA = tierPct(baseRun, "transactions", extraSecond);
-        var psB = tierPct(targetRun, "transactions", extraSecond);
-        if (psA != null || psB != null) tailExtras.push("P" + esc(extraSecond) + ": " + fmtInt(psA, "—") + " → " + fmtInt(psB, "—"));
+      if (txRateA != null || txRateB != null) {
+        txSubParts.push((txRateA != null ? fmtDec(txRateA, 2) : "—") + " → " + (txRateB != null ? fmtDec(txRateB, 2) : "—") + " tx/s");
       }
-      card3 = renderKpiCardHtml("Transaction P" + tailKey, pTailA, pTailB, fmtInt, "ms", "lower",
-        tailExtras.length ? tailExtras.join(" · ") : "Configured tail latency");
+      card1 = renderKpiCardHtml("Completed Transactions", txCountA, txCountB, fmtInt, "tx", "higher",
+        txSubParts.length ? txSubParts.join(" • ") : "Completed transactions");
     } else {
-      var minA = tierVal(baseRun, "transactions", "min");
-      var minB = tierVal(targetRun, "transactions", "min");
-      var maxA = tierVal(baseRun, "transactions", "max");
-      var maxB = tierVal(targetRun, "transactions", "max");
-      var mmSub = "Min " + fmtInt(minA, "—") + "→" + fmtInt(minB, "—") + " · Max " + fmtInt(maxA, "—") + "→" + fmtInt(maxB, "—") + " ms";
-      card3 = renderKpiCardHtml("Transaction Median", medA, medB, fmtInt, "ms", "lower", mmSub);
+      var txFallbackSub = (txCphA != null || txCphB != null)
+        ? (txCphA != null ? fmtInt(txCphA) : "—") + " → " + (txCphB != null ? fmtInt(txCphB) : "—") + " tx/h"
+        : "Transaction throughput";
+      card1 = renderKpiCardHtml("Completed Transactions", txRateA, txRateB, function (n) { return fmtDec(n, 2); }, "tx/s", "higher", txFallbackSub);
     }
 
-    // 4. Requests Throughput & Mean
-    var reqRateA = tierVal(baseRun, "requests", "rate");
-    var reqRateB = tierVal(targetRun, "requests", "rate");
+    // 2. Request Runtime Mean (aligned with standard report Overview)
     var reqMeanA = tierVal(baseRun, "requests", "mean");
     var reqMeanB = tierVal(targetRun, "requests", "mean");
-    var reqRepPctKey = UI.pickRepresentativePercentile(pcts);
+    var reqPcts = UI.getConfiguredPercentiles(
+      [baseRun.summary && baseRun.summary.requests, targetRun.summary && targetRun.summary.requests].filter(Boolean)
+    );
+    var p50A = tierPct(baseRun, "requests", "50");
+    var p50B = tierPct(targetRun, "requests", "50");
+    var tailPctKey = UI.pickRepresentativePercentile(
+      reqPcts.filter(function (p) { return String(p).trim() !== "50"; })
+    );
+    var tailA = tailPctKey ? tierPct(baseRun, "requests", tailPctKey) : null;
+    var tailB = tailPctKey ? tierPct(targetRun, "requests", tailPctKey) : null;
+    var reqMaxA = tierVal(baseRun, "requests", "max");
+    var reqMaxB = tierVal(targetRun, "requests", "max");
     var reqSubParts = [];
-    if (reqMeanA != null || reqMeanB != null) {
-      reqSubParts.push("Mean " + fmtInt(reqMeanA, "—") + " → " + fmtInt(reqMeanB, "—") + " ms");
+    if (p50A != null || p50B != null) {
+      reqSubParts.push("P50: " + fmtInt(p50A, "—") + " → " + fmtInt(p50B, "—"));
     }
-    if (reqRepPctKey) {
-      var rpA = tierPct(baseRun, "requests", reqRepPctKey);
-      var rpB = tierPct(targetRun, "requests", reqRepPctKey);
-      if (rpA != null || rpB != null) reqSubParts.push("P" + esc(reqRepPctKey) + " " + fmtInt(rpA, "—") + " → " + fmtInt(rpB, "—") + " ms");
+    if (tailPctKey && (tailA != null || tailB != null)) {
+      reqSubParts.push("P" + esc(tailPctKey) + ": " + fmtInt(tailA, "—") + " → " + fmtInt(tailB, "—"));
     }
-    var card4 = renderKpiCardHtml("Request Throughput", reqRateA, reqRateB, function (n) { return fmtDec(n, 1); }, "req/s", "higher",
-      reqSubParts.length ? reqSubParts.join(" · ") : "HTTP request rate");
+    if (reqMaxA != null || reqMaxB != null) {
+      reqSubParts.push("Max: " + fmtInt(reqMaxA, "—") + " → " + fmtInt(reqMaxB, "—") + "\u00A0ms");
+    } else if (reqSubParts.length) {
+      reqSubParts[reqSubParts.length - 1] += "\u00A0ms";
+    }
+    var card2 = renderKpiCardHtml("Request Runtime Mean", reqMeanA, reqMeanB, fmtInt, "ms", "lower",
+      reqSubParts.length ? reqSubParts.join(" • ") : "Mean HTTP request runtime");
 
-    // 5. Errors & Events
+    // 3. Reliability (aligned with standard report Overview)
     var errA = tierVal(baseRun, "transactions", "errors");
     var errB = tierVal(targetRun, "transactions", "errors");
-    var evA = tierVal(baseRun, "transactions", "events");
-    var evB = tierVal(targetRun, "transactions", "events");
-    var errSub;
-    if (caps.hasCounts !== false && (evA != null || evB != null)) {
-      var evDelta = CMP.calcDelta(evA, evB);
-      var evClass = (evB || 0) > 0 || (evA || 0) > 0 ? ' class="cell-warn"' : "";
-      errSub = '<span' + evClass + ">Events: " + fmtInt(evA, "0") + " → " + fmtInt(evB, "0") +
-        " (" + CMP.formatAbsDelta(evDelta, fmtInt, "") + ")</span>";
-    } else {
-      var reqErrA = tierVal(baseRun, "requests", "errors");
-      var reqErrB = tierVal(targetRun, "requests", "errors");
-      errSub = reqErrA != null || reqErrB != null
-        ? "Request errors: " + fmtInt(reqErrA, "0") + " → " + fmtInt(reqErrB, "0")
-        : "Transaction errors delta";
+    var txErrPctA = tierErrPct(baseRun, "transactions");
+    var txErrPctB = tierErrPct(targetRun, "transactions");
+    var reqErrPctA = tierErrPct(baseRun, "requests");
+    var reqErrPctB = tierErrPct(targetRun, "requests");
+    var relSubParts = [];
+    if (txErrPctA != null || txErrPctB != null) {
+      relSubParts.push((txErrPctA != null ? fmtDec(txErrPctA, 3) + "%" : "—") + " → " + (txErrPctB != null ? fmtDec(txErrPctB, 3) + "%" : "—") + " tx");
     }
-    var card5 = renderKpiCardHtml("Transaction Errors", errA, errB, fmtInt, "err", "error", errSub, { deadband: 0, absPill: true, isError: true });
+    if (reqErrPctA != null || reqErrPctB != null) {
+      relSubParts.push((reqErrPctA != null ? fmtDec(reqErrPctA, 3) + "%" : "—") + " → " + (reqErrPctB != null ? fmtDec(reqErrPctB, 3) + "%" : "—") + " req error rate");
+    }
+    var card3 = renderKpiCardHtml("Reliability", errA, errB, fmtInt, "Errors", "error",
+      relSubParts.length ? relSubParts.join(" • ") : "Transaction & request error rates",
+      { deadband: 0, absPill: true, isError: true, statusErrorAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "err" });
 
-    grid.innerHTML = card1 + card2 + card3 + card4 + card5;
+    // 4. Data Transferred (aligned with standard report Overview)
+    var totalBytesA = runTotalBytes(baseRun);
+    var totalBytesB = runTotalBytes(targetRun);
+    var durA = Number(baseRun.durationSec) || 0;
+    var durB = Number(targetRun.durationSec) || 0;
+    var bwA = (totalBytesA != null && durA > 0) ? totalBytesA / durA : null;
+    var bwB = (totalBytesB != null && durB > 0) ? totalBytesB / durB : null;
+    var reqsA = baseRun.hits != null ? baseRun.hits : tierVal(baseRun, "requests", "count");
+    var reqsB = targetRun.hits != null ? targetRun.hits : tierVal(targetRun, "requests", "count");
+    var dataSubParts = [];
+    if (bwA != null || bwB != null) {
+      dataSubParts.push((bwA != null ? fmtBytes(bwA) + "/s" : "—") + " → " + (bwB != null ? fmtBytes(bwB) + "/s" : "—"));
+    }
+    if (reqsA != null || reqsB != null) {
+      dataSubParts.push((reqsA != null ? fmtInt(reqsA) : "—") + " → " + (reqsB != null ? fmtInt(reqsB) : "—") + "\u00A0requests");
+    }
+    var card4 = renderKpiCardHtml("Data Transferred", totalBytesA, totalBytesB, fmtBytes, "", "neutral",
+      dataSubParts.length ? dataSubParts.join(" • ") : "Sent & received payload volume");
+
+    grid.innerHTML = card1 + card2 + card3 + card4;
   }
 
   // =========================================================================
