@@ -628,6 +628,9 @@
     return { status: "both", valA: a, valB: b, abs: abs, rel: rel, isInf: false };
   }
 
+  var DEFAULT_DEADBAND_PCT = 5.0;
+  var DEFAULT_MIN_ABS_MS = 5;
+
   function polarityClass(delta, polarity, deadbandPct, opts) {
     if (!delta || delta.status === "empty") return "delta-flat";
     var isErrMetric = polarity === "error" || Boolean(opts && opts.isError);
@@ -644,8 +647,10 @@
       if (delta.abs < 0) return "delta-good";
       return "delta-flat";
     }
-    var db = deadbandPct !== undefined ? Number(deadbandPct) : (isErrMetric ? 0 : 1.0);
+    var db = deadbandPct !== undefined ? Number(deadbandPct) : (isErrMetric ? 0 : DEFAULT_DEADBAND_PCT);
+    var minAbs = (opts && opts.minAbs !== undefined) ? Number(opts.minAbs) : 0;
     if (delta.abs === 0) return "delta-flat";
+    if (!isErrMetric && minAbs > 0 && Math.abs(delta.abs) < minAbs) return "delta-flat";
     if (!delta.isInf && Math.abs(delta.rel) < db) return "delta-flat";
     var improved = polarity === "higher" ? delta.abs > 0 : delta.abs < 0;
     return improved ? "delta-good" : "delta-bad";
@@ -674,14 +679,15 @@
     var u = unit ? " " + unit : "";
     var isEvent = Boolean(opts.isEvent) || polarity === "warn";
     var isError = Boolean(opts.isError) || polarity === "error";
-    var deadband = opts.deadband !== undefined ? opts.deadband : (isError ? 0 : 1.0);
+    var deadband = opts.deadband !== undefined ? opts.deadband : (isError ? 0 : DEFAULT_DEADBAND_PCT);
+    var minAbs = opts.minAbs !== undefined ? opts.minAbs : 0;
     var preferAbsPill = Boolean(opts.absPill);
 
     if (!delta || delta.status === "empty") {
       return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—", tdClass: "" };
     }
 
-    var pClass = polarityClass(delta, polarity, deadband, { isError: isError, isEvent: isEvent });
+    var pClass = polarityClass(delta, polarity, deadband, { isError: isError, isEvent: isEvent, minAbs: minAbs });
     var targetCls = "cmp-cell-target";
     if (isEvent && delta.valB > 0) targetCls += " cell-warn";
     else if (isError && delta.valB > 0 && (delta.status === "added" || delta.abs > 0)) targetCls += " cell-err";
@@ -1719,8 +1725,110 @@
     });
   }
 
+  function mountComparisonTableHelpTip(toolbarEl, opts) {
+    if (!toolbarEl || typeof UI.renderInfoTip !== "function") return null;
+    opts = opts || {};
+    var tipId = opts.id || "tip-cmp-table-options";
+    if (document.getElementById(tipId)) return document.getElementById(tipId);
+
+    var card = typeof toolbarEl.closest === "function" ? toolbarEl.closest("section.card, .card") : null;
+    var titleEl = card ? card.querySelector(".card-header .card-title") : null;
+    if (!titleEl) return null;
+
+    var neutral = Boolean(opts.neutralPolarity);
+    var sortMode = opts.sortMode || "none";
+    var statusMode = opts.statusMode || "none";
+    var filterHint = opts.filterHint || "";
+
+    var html =
+      '<div class="info-tip-title">Display Mode</div>' +
+      '<ul class="info-tip-list">' +
+        "<li><strong>A → B (Δ%)</strong> — Baseline (A) and Target (B) values with a color-coded percentage change badge.</li>" +
+        "<li><strong>A → B</strong> — Compact values only" +
+          (neutral ? " without delta badges." : "; Target (B) is colored green (improved) or red (regressed).") + "</li>" +
+        "<li><strong>Δ% Only</strong> — Shows only the percentage change badge for rapid scanning across columns.</li>" +
+      "</ul>";
+
+    if (sortMode === "full") {
+      html +=
+        '<div class="info-tip-title">Sort Basis (numeric columns)</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Sort: Δ%</strong> — Clicking a numeric column sorts by relative percentage change.</li>" +
+          "<li><strong>Δ Abs</strong> — Sorts numeric columns by absolute difference (<code>B − A</code>).</li>" +
+          "<li><strong>Target (B)</strong> — Sorts numeric columns by Target (B)&apos;s raw value.</li>" +
+        "</ul>";
+    } else if (sortMode === "count") {
+      html +=
+        '<div class="info-tip-title">Sort Basis</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Sort: Δ</strong> — Orders the Count column by net change (<code>B − A</code>).</li>" +
+          "<li><strong>Target (B)</strong> — Orders the Count column by Target (B)&apos;s total count.</li>" +
+        "</ul>";
+    }
+
+    if (statusMode === "perf") {
+      html +=
+        '<div class="info-tip-title">Row Filter</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Regressed / Improved</strong> — Items with ≥ " + DEFAULT_DEADBAND_PCT + "% (and ≥ " + DEFAULT_MIN_ABS_MS + " ms) mean shift, or any error count change between runs.</li>" +
+          "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
+        "</ul>";
+    } else if (statusMode === "changed") {
+      html +=
+        '<div class="info-tip-title">Row Filter</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
+        "</ul>";
+    } else if (statusMode === "errors") {
+      html +=
+        '<div class="info-tip-title">Status Filter</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>New / Resolved</strong> — Signatures appearing only in Target (B) or cleared since Baseline (A).</li>" +
+          "<li><strong>Regressed / Improved</strong> — Signatures whose error count increased or decreased.</li>" +
+        "</ul>";
+    }
+
+    if (filterHint === "workbench") {
+      html +=
+        '<div class="info-tip-title">Filter Syntax</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude.</li>" +
+          "<li>Numeric queries: <code>mean&gt;500</code>, <code>p95&gt;1000</code>, <code>errors&gt;0</code>, <code>dmean&gt;10</code> (Δ% mean).</li>" +
+        "</ul>";
+    } else if (filterHint === "web-vitals") {
+      html +=
+        '<div class="info-tip-title">Filter Syntax</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude; metric queries like <code>lcp&gt;2500</code>, <code>cls&gt;0.1</code>, <code>inp&gt;200</code>.</li>" +
+        "</ul>";
+    } else if (filterHint === "text") {
+      html +=
+        '<div class="info-tip-title">Filter Syntax</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude (plus <code>count&gt;10</code>).</li>" +
+        "</ul>";
+    }
+
+    var holder = document.createElement("span");
+    holder.innerHTML = UI.renderInfoTip(tipId, opts.ariaLabel || "About comparison table options", html);
+    var wrap = holder.firstElementChild || (holder.children && holder.children[0]) || holder;
+    var pop = wrap && typeof wrap.querySelector === "function" ? wrap.querySelector(".info-tip-popover") : null;
+    if (pop && pop.classList) pop.classList.add("cmp-options-tip");
+
+    var badge = titleEl.querySelector(".badge-tag");
+    if (badge && typeof titleEl.insertBefore === "function") {
+      titleEl.insertBefore(wrap, badge);
+    } else if (typeof titleEl.appendChild === "function") {
+      titleEl.appendChild(wrap);
+    }
+    if (typeof UI.initInfoTips === "function") UI.initInfoTips(titleEl);
+    return wrap;
+  }
+
   window.XLT_CMP = {
     CHART_FONT_FAMILY: CHART_FONT_FAMILY,
+    DEFAULT_DEADBAND_PCT: DEFAULT_DEADBAND_PCT,
+    DEFAULT_MIN_ABS_MS: DEFAULT_MIN_ABS_MS,
     getState: getState,
     setState: setState,
     getRuns: getRuns,
@@ -1741,6 +1849,7 @@
     renderTrajectoryToolbar: renderTrajectoryToolbar,
     installToolbarFocusgroupFallback: installToolbarFocusgroupFallback,
     wireAccessibleTablist: wireAccessibleTablist,
+    mountComparisonTableHelpTip: mountComparisonTableHelpTip,
     safeUrl: safeUrl
   };
 

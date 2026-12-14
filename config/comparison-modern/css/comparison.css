@@ -632,6 +632,14 @@ html.dark-theme {
   margin-inline: 2px;
 }
 
+.info-tip-popover.cmp-options-tip {
+  max-inline-size: min(440px, calc(100vw - 24px));
+  max-block-size: min(75dvb, 520px);
+}
+.info-tip-popover.cmp-options-tip .info-tip-list + .info-tip-title {
+  margin-block-start: 8px;
+}
+
 .cmp-toggle-group {
   display: inline-flex;
   align-items: center;

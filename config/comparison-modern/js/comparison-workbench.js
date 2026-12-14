@@ -183,9 +183,14 @@
       if (o.hasMethods) cols.push({ id: "method", label: "Method", cls: "col-cat", sortable: true, group: "Identity" });
       if (o.hasLabels) cols.push({ id: "labels", label: "Labels", cls: "col-labels", sortable: true, group: "Identity" });
 
-      if (o.showCounts) cols.push({ id: "count", label: "Count", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
-      cols.push({ id: "rate", label: "1/s", cls: "col-num" + (o.showCounts ? " cg-alt" : " cg-alt"), sortable: true, group: "Counts", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: 1.0 });
-      cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: 1.0 });
+      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var minAbsMs = (config.valueUnit === undefined || config.valueUnit === "ms")
+        ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5)
+        : 0;
+
+      if (o.showCounts) cols.push({ id: "count", label: "Count", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: dbPct });
+      cols.push({ id: "rate", label: "1/s", cls: "col-num" + (o.showCounts ? " cg-alt" : " cg-alt"), sortable: true, group: "Counts", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: dbPct });
+      cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: dbPct });
 
       if (o.showErrors) {
         cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "error", deadband: 0, isError: true, absPill: true });
@@ -194,16 +199,16 @@
         cols.push({ id: "events", label: "Events", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "warn", deadband: 0, isEvent: true, absPill: true });
       }
       if (o.hasApdex) {
-        cols.push({ id: "apdex", label: "Apdex", cls: "col-num", sortable: true, group: "Reliability", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: 1.0 });
+        cols.push({ id: "apdex", label: "Apdex", cls: "col-num", sortable: true, group: "Reliability", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: dbPct });
       }
 
       var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var msFmt = config.valueFmt || fmtInt;
-      cols.push({ id: "mean", label: "Mean", cls: "col-num cg-alt", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
-      cols.push({ id: "min", label: "Min", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
-      cols.push({ id: "max", label: "Max", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
+      cols.push({ id: "mean", label: "Mean", cls: "col-num cg-alt", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
+      cols.push({ id: "min", label: "Min", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
+      cols.push({ id: "max", label: "Max", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
       if (o.hasMedian) {
-        cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity });
+        cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
       }
 
       o.pcts.forEach(function (p) {
@@ -216,7 +221,9 @@
           group: "Percentiles [" + (msUnit || "val") + "]",
           fmt: msFmt,
           unit: "",
-          polarity: o.polarity
+          polarity: o.polarity,
+          deadband: dbPct,
+          minAbs: minAbsMs
         });
       });
 
@@ -362,6 +369,15 @@
       });
 
       if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(bar);
+      if (CMP.mountComparisonTableHelpTip) {
+        CMP.mountComparisonTableHelpTip(bar, {
+          id: "tip-cmp-dir-options",
+          neutralPolarity: Boolean(config.neutralPolarity),
+          sortMode: "full",
+          statusMode: config.neutralPolarity ? "changed" : "perf",
+          filterHint: "workbench"
+        });
+      }
 
       var filterInput = document.getElementById("dir-filter-input");
       if (filterInput) {
@@ -437,8 +453,13 @@
       var errDown = dErr.status === "both" && dErr.abs < 0;
 
       if (polarity === "neutral") return "flat";
-      var meanUp = dMean.status === "both" && ((dMean.isInf && dMean.abs > 0) || (!dMean.isInf && dMean.rel >= 1.0));
-      var meanDown = dMean.status === "both" && ((dMean.isInf && dMean.abs < 0) || (!dMean.isInf && dMean.rel <= -1.0));
+      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var minAbsMs = (config.valueUnit === undefined || config.valueUnit === "ms")
+        ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5)
+        : 0;
+      var absOk = dMean.status === "both" && Math.abs(dMean.abs) >= minAbsMs;
+      var meanUp = absOk && ((dMean.isInf && dMean.abs > 0) || (!dMean.isInf && dMean.rel >= dbPct));
+      var meanDown = absOk && ((dMean.isInf && dMean.abs < 0) || (!dMean.isInf && dMean.rel <= -dbPct));
       if (errUp || meanUp) return "regressed";
       if (meanDown || errDown) return "improved";
       return "flat";
@@ -521,6 +542,7 @@
         var d = CMP.calcDelta(vA, vB);
         var cData = CMP.buildComparisonCellData(d, col.fmt, col.unit, col.polarity, st.viewMode, {
           deadband: col.deadband,
+          minAbs: col.minAbs,
           isEvent: col.isEvent,
           isError: col.isError,
           absPill: col.absPill
@@ -871,7 +893,7 @@
           var vB = readItemMetric(aggItem, st.targetIdx, col.id);
           var d = CMP.calcDelta(vA, vB);
           var cd = CMP.buildComparisonCellData(d, col.fmt, col.unit, col.polarity, st.viewMode, {
-            deadband: col.deadband, isEvent: col.isEvent, isError: col.isError, absPill: col.absPill
+            deadband: col.deadband, minAbs: col.minAbs, isEvent: col.isEvent, isError: col.isError, absPill: col.absPill
           });
           totalRowHtml += '<td class="' + col.cls + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
         });
@@ -941,38 +963,40 @@
       var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var msFmt = config.valueFmt || fmtInt;
 
+      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var minAbsMs = msUnit === "ms" ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5) : 0;
       var specRows = [];
-      if (showCounts) specRows.push(["Count", rA.count, rB.count, fmtInt, "", "higher", 1.0]);
-      specRows.push(["Rate (1/s)", rA.rate, rB.rate, function (n) { return fmtDec(n, 2); }, "/s", "higher", 1.0]);
-      specRows.push(["Hourly Rate (1/h)", rA.cph, rB.cph, fmtInt, "/h", "higher", 1.0]);
-      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "error", 0]);
-      if (hasEvents) specRows.push(["Events", rA.events, rB.events, fmtInt, "", "warn", 0]);
-      if (hasApdex && (rA.apdex != null || rB.apdex != null)) specRows.push(["Apdex", rA.apdex, rB.apdex, function (n) { return fmtDec(n, 2); }, "", "higher", 1.0]);
-      specRows.push(["Mean", rA.mean, rB.mean, msFmt, msUnit, polarity, 1.0]);
-      specRows.push(["Min", rA.min, rB.min, msFmt, msUnit, polarity, 1.0]);
+      if (showCounts) specRows.push(["Count", rA.count, rB.count, fmtInt, "", "higher", dbPct, 0]);
+      specRows.push(["Rate (1/s)", rA.rate, rB.rate, function (n) { return fmtDec(n, 2); }, "/s", "higher", dbPct, 0]);
+      specRows.push(["Hourly Rate (1/h)", rA.cph, rB.cph, fmtInt, "/h", "higher", dbPct, 0]);
+      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "error", 0, 0]);
+      if (hasEvents) specRows.push(["Events", rA.events, rB.events, fmtInt, "", "warn", 0, 0]);
+      if (hasApdex && (rA.apdex != null || rB.apdex != null)) specRows.push(["Apdex", rA.apdex, rB.apdex, function (n) { return fmtDec(n, 2); }, "", "higher", dbPct, 0]);
+      specRows.push(["Mean", rA.mean, rB.mean, msFmt, msUnit, polarity, dbPct, minAbsMs]);
+      specRows.push(["Min", rA.min, rB.min, msFmt, msUnit, polarity, dbPct, minAbsMs]);
       if (hasMedian || rA.median != null || rB.median != null) {
-        specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, 1.0]);
+        specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, dbPct, minAbsMs]);
       }
-      specRows.push(["Max", rA.max, rB.max, msFmt, msUnit, polarity, 1.0]);
-      if (rA.dev != null || rB.dev != null) specRows.push(["Std Dev", rA.dev, rB.dev, msFmt, msUnit, polarity, 1.0]);
+      specRows.push(["Max", rA.max, rB.max, msFmt, msUnit, polarity, dbPct, minAbsMs]);
+      if (rA.dev != null || rB.dev != null) specRows.push(["Std Dev", rA.dev, rB.dev, msFmt, msUnit, polarity, dbPct, minAbsMs]);
       pcts.forEach(function (p) {
-        specRows.push(["P" + p, UI.getPercentile(rA, p), UI.getPercentile(rB, p), msFmt, msUnit, polarity, 1.0]);
+        specRows.push(["P" + p, UI.getPercentile(rA, p), UI.getPercentile(rB, p), msFmt, msUnit, polarity, dbPct, minAbsMs]);
       });
 
       // Request-specific sub-metrics
       if (config.showMethod && (rA.distinctUrls != null || rB.distinctUrls != null)) {
-        specRows.push(["Distinct URLs", rA.distinctUrls, rB.distinctUrls, fmtInt, "", "neutral", 0]);
+        specRows.push(["Distinct URLs", rA.distinctUrls, rB.distinctUrls, fmtInt, "", "neutral", 0, 0]);
       }
       if (rA.recvMean != null || rB.recvMean != null) {
-        specRows.push(["Bytes Received (Mean)", rA.recvMean, rB.recvMean, fmtBytes, "", "neutral", 0]);
+        specRows.push(["Bytes Received (Mean)", rA.recvMean, rB.recvMean, fmtBytes, "", "neutral", 0, 0]);
       }
       if (rA.sentMean != null || rB.sentMean != null) {
-        specRows.push(["Bytes Sent (Mean)", rA.sentMean, rB.sentMean, fmtBytes, "", "neutral", 0]);
+        specRows.push(["Bytes Sent (Mean)", rA.sentMean, rB.sentMean, fmtBytes, "", "neutral", 0, 0]);
       }
       [["dns", "DNS Mean"], ["conn", "Connect Mean"], ["send", "Send Mean"], ["busy", "Server Busy Mean"],
        ["recv", "Receive Mean"], ["ttfb", "TTFB Mean"], ["ttlb", "TTLB Mean"]].forEach(function (pair) {
         if (rA[pair[0]] != null || rB[pair[0]] != null) {
-          specRows.push([pair[1], rA[pair[0]], rB[pair[0]], function (n) { return fmtDec(n, 1); }, "ms", "lower", 1.0]);
+          specRows.push([pair[1], rA[pair[0]], rB[pair[0]], function (n) { return fmtDec(n, 1); }, "ms", "lower", dbPct, CMP.DEFAULT_MIN_ABS_MS || 5]);
         }
       });
 
@@ -980,7 +1004,7 @@
         '<table class="cmp-subtable"><thead><tr><th>Metric</th><th>Baseline (A)</th><th>Target (B)</th><th>Δ Abs</th><th>Δ%</th></tr></thead><tbody>' +
         specRows.map(function (r) {
           var d = CMP.calcDelta(r[1], r[2]);
-          var pc = CMP.polarityClass(d, r[5], r[6]);
+          var pc = CMP.polarityClass(d, r[5], r[6], r[7] ? { minAbs: r[7] } : undefined);
           var u = r[4] ? " " + r[4] : "";
           return (
             "<tr><td>" + esc(r[0]) + "</td>" +
@@ -1403,7 +1427,9 @@
     function renderWbKpi(label, delta, fmtFn, unit, pol) {
       var u = unit ? " " + unit : "";
       var valStr = delta.valB !== null ? (fmtFn(delta.valB) + u) : "—";
-      var pCls = CMP.polarityClass(delta, pol, label === "Errors" ? 0 : 1.0);
+      var dbPct = label === "Errors" ? 0 : (CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0);
+      var kpiOpts = unit === "ms" ? { minAbs: CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5 } : undefined;
+      var pCls = CMP.polarityClass(delta, pol, dbPct, kpiOpts);
       return (
         '<div class="wb-kpi-item">' +
           '<span class="wb-kpi-label">' + esc(label) + "</span>" +

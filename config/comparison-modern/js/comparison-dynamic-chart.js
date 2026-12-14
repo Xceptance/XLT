@@ -838,7 +838,9 @@
 
     if (stats.avgA !== null || stats.avgB !== null) {
       var dMean = CMP.calcDelta ? CMP.calcDelta(stats.avgA, stats.avgB) : null;
-      var pCls = dMean && CMP.polarityClass ? CMP.polarityClass(dMean, polarity, 1.0) : "delta-neutral";
+      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var minAbs = unit === "ms" ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5) : 0;
+      var pCls = dMean && CMP.polarityClass ? CMP.polarityClass(dMean, polarity, dbPct, { minAbs: minAbs }) : "delta-neutral";
       var deltaBadge = dMean && dMean.status === "both"
         ? ' <span class="cmp-delta-pill ' + pCls + '">' + esc(CMP.formatAbsDelta(dMean, fmtInt, unit)) + " (" + esc(CMP.formatPct(dMean)) + ")</span>"
         : "";

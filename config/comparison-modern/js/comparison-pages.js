@@ -147,6 +147,14 @@
 
     var toolbar = document.getElementById("cmp-table-controls");
     wireViewToggleGroup(toolbar);
+    if (CMP.mountComparisonTableHelpTip) {
+      CMP.mountComparisonTableHelpTip(toolbar, {
+        id: "tip-cmp-wv-options",
+        sortMode: "none",
+        statusMode: "none",
+        filterHint: "web-vitals"
+      });
+    }
     var searchEl = document.getElementById("dir-filter-input");
     var q = "";
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
@@ -196,7 +204,9 @@
         var rB = (it.runs && it.runs[st.targetIdx]) || {};
         var cells = metrics.map(function (m) {
           var d = CMP.calcDelta(rA[m.key], rB[m.key]);
-          var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: 2.0 });
+          var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+          var wvMinAbs = m.key === "cls" ? 0.01 : (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5);
+          var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: dbPct, minAbs: wvMinAbs });
           var sortVal = st.viewMode === "pct"
             ? (Number.isFinite(d.rel) ? String(d.rel) : (d.isInf ? (d.abs > 0 ? "1e11" : "-1e11") : (d.status === "added" ? "1e12" : (d.status === "removed" ? "-1e12" : ""))))
             : (d.valB !== null ? String(d.valB) : "");
@@ -237,6 +247,14 @@
 
     var toolbar = document.getElementById("cmp-table-controls");
     wireViewToggleGroup(toolbar);
+    if (CMP.mountComparisonTableHelpTip) {
+      CMP.mountComparisonTableHelpTip(toolbar, {
+        id: "tip-cmp-err-options",
+        sortMode: "count",
+        statusMode: "errors",
+        filterHint: "text"
+      });
+    }
     if (toolbar) {
       toolbar.addEventListener("click", function (e) {
         var btn = e.target.closest("[data-status-filter]");
@@ -400,6 +418,14 @@
     var q = "";
     var toolbar = document.getElementById("cmp-table-controls");
     wireViewToggleGroup(toolbar);
+    if (CMP.mountComparisonTableHelpTip) {
+      CMP.mountComparisonTableHelpTip(toolbar, {
+        id: "tip-cmp-ev-options",
+        sortMode: "count",
+        statusMode: "none",
+        filterHint: "text"
+      });
+    }
     var searchEl = document.getElementById("dir-filter-input");
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
 
@@ -501,6 +527,14 @@
     var net = window.XLT_NETWORK || { available: false };
     var toolbar = document.getElementById("cmp-table-controls");
     wireViewToggleGroup(toolbar);
+    if (CMP.mountComparisonTableHelpTip) {
+      CMP.mountComparisonTableHelpTip(toolbar, {
+        id: "tip-cmp-net-options",
+        neutralPolarity: true,
+        sortMode: "none",
+        statusMode: "none"
+      });
+    }
 
     var runs = CMP.getRuns ? CMP.getRuns() : [];
     var hasDuration = runs.some(function (r) { return r && Number(r.durationSec) > 0; });
@@ -1337,7 +1371,8 @@
 
     function renderNetKpi(label, delta, fmtFn, pol, subText, opts) {
       opts = opts || {};
-      var pc = CMP.polarityClass(delta, pol, opts.deadband !== undefined ? opts.deadband : 1.0, opts);
+      var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var pc = CMP.polarityClass(delta, pol, opts.deadband !== undefined ? opts.deadband : defaultDb, opts);
       var pillTxt = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, "") : CMP.formatPct(delta);
       return (
         '<article class="kpi-card">' +

@@ -469,6 +469,15 @@ test("comparison-nav.js: calcDelta, polarityClass, and Target Run B nav status b
   vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
 
   const CMP = window.XLT_CMP;
+  // 5% default deadband + 5 ms minAbs floor suppresses small latency jitter while keeping real shifts & errors active
+  assert.equal(CMP.DEFAULT_DEADBAND_PCT, 5.0);
+  assert.equal(CMP.DEFAULT_MIN_ABS_MS, 5);
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 103), "lower", undefined, { minAbs: 5 }), "delta-flat");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(7, 9), "lower", undefined, { minAbs: 5 }), "delta-flat");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 106), "lower", undefined, { minAbs: 5 }), "delta-bad");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 94), "lower", undefined, { minAbs: 5 }), "delta-good");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(0, 1), "error"), "delta-bad");
+
   // 0 -> 500 regression produces +Infinity and delta-bad
   const dInf = CMP.calcDelta(0, 500);
   assert.equal(dInf.isInf, true);
@@ -1828,4 +1837,40 @@ test("comparison-overview.js: aligns Overview KPI cards 1-to-1 with standard rep
   assert.match(secKpis.innerHTML, /576 <span class="cmp-kpi-unit-muted">Errors<\/span>/);
   assert.match(secKpis.innerHTML, /36\.9 GB/);
   assert.match(secKpis.innerHTML, /from 18\.4 GB/);
+});
+
+test("comparison-nav.js: mountComparisonTableHelpTip attaches tailored (i) popover to comparison card headers", () => {
+  const badge = createMockElement("span", { id: "dir-visible-count", className: "badge-tag", textContent: "38 shown" });
+  const heading = createMockElement("span", { textContent: "Actions Comparison" });
+  const cardTitle = createMockElement("div", { className: "card-title", children: [heading, badge] });
+  const cardHeader = createMockElement("div", { className: "card-header", children: [cardTitle] });
+  const toolbar = createMockElement("div", { id: "cmp-table-controls", className: "cmp-toolbar" });
+  const card = createMockElement("section", { id: "directory-section", className: "card", children: [cardHeader, toolbar] });
+  toolbar.closest = (sel) => (sel.includes("card") ? card : null);
+  card.querySelector = (sel) => (sel === ".card-header .card-title" ? cardTitle : null);
+  cardTitle.querySelector = (sel) => (sel === ".badge-tag" ? badge : null);
+
+  const { context, window } = createSandbox({
+    XLT_META: { reportType: "comparison", reportKind: "diff", runs: [{ name: "A" }, { name: "B" }] },
+    elementsById: { "cmp-table-controls": toolbar, "dir-visible-count": badge }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+
+  const tip = window.XLT_CMP.mountComparisonTableHelpTip(toolbar, {
+    id: "tip-cmp-dir-options",
+    sortMode: "full",
+    statusMode: "perf",
+    filterHint: "workbench"
+  });
+  assert.ok(tip, "Expected (i) tip wrapper to mount");
+  // Inserted right after heading and before the "38 shown" badge
+  assert.equal(cardTitle.children[1], tip);
+  assert.equal(cardTitle.children[2], badge);
+  assert.match(tip.innerHTML, /btn-info-tip/);
+  assert.match(tip.innerHTML, /A → B \(Δ%\)/);
+  assert.match(tip.innerHTML, /Sort: Δ%/);
+  assert.match(tip.innerHTML, /Regressed \/ Improved/);
+  assert.match(tip.innerHTML, /dmean&gt;10/);
 });

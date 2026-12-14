@@ -190,7 +190,8 @@
   function renderKpiCardHtml(label, valA, valB, fmtFn, unit, polarity, subHtml, opts) {
     opts = opts || {};
     var delta = CMP.calcDelta(valA, valB);
-    var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : 1.0, opts);
+    var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+    var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : defaultDb, opts);
     var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
     var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, pillUnit) : CMP.formatPct(delta);
     var u = unit ? " " + unit : "";
@@ -311,7 +312,8 @@
       reqSubParts[reqSubParts.length - 1] += "\u00A0ms";
     }
     var card2 = renderKpiCardHtml("Request Runtime Mean", reqMeanA, reqMeanB, fmtInt, "ms", "lower",
-      reqSubParts.length ? reqSubParts.join(" • ") : "Mean HTTP request runtime");
+      reqSubParts.length ? reqSubParts.join(" • ") : "Mean HTTP request runtime",
+      { minAbs: CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5 });
 
     // 3. Reliability (aligned with standard report Overview)
     var errA = tierVal(baseRun, "transactions", "errors");
@@ -656,8 +658,10 @@
       var effRelMag = isInfReg ? Math.max(100, absMs * 100) : (rel > 0 ? rel : -rel);
       var score = effRelMag + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
 
-      var hasMeanReg = (isInfReg || rel >= 2.0) && absMs >= 3;
-      var hasMeanImp = rel <= -2.0 && absMs <= -3;
+      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var minAbsMs = CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5;
+      var hasMeanReg = (isInfReg || rel >= dbPct) && absMs >= minAbsMs;
+      var hasMeanImp = rel <= -dbPct && absMs <= -minAbsMs;
 
       if (absErr < 0 && !hasMeanImp && (!hasMeanReg || Math.abs(absErr) * 5 >= score)) {
         improvements.push({
@@ -779,7 +783,7 @@
     sync();
   }
 
-  function renderTelemetryBadge(elId, prefix, valA, valB, fmtFn, unit, polarity, deadband) {
+  function renderTelemetryBadge(elId, prefix, valA, valB, fmtFn, unit, polarity, deadband, minAbs) {
     var el = document.getElementById(elId);
     if (!el) return;
     if (valA === null && valB === null) {
@@ -788,7 +792,8 @@
     }
     var u = unit ? " " + unit : "";
     var d = CMP.calcDelta(valA, valB);
-    var pCls = CMP.polarityClass(d, polarity, deadband !== undefined ? deadband : 1.0);
+    var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+    var pCls = CMP.polarityClass(d, polarity, deadband !== undefined ? deadband : defaultDb, minAbs ? { minAbs: minAbs } : undefined);
     var pill = d.status === "both"
       ? ' <span class="cmp-delta-pill ' + pCls + '">' + esc(polarity === "error" ? CMP.formatAbsDelta(d, fmtInt, "") : CMP.formatPct(d)) + "</span>"
       : "";
@@ -838,9 +843,11 @@
     var uLabel = bothHaveMaxUsers ? "Max" : "Configured";
     var uA = bothHaveMaxUsers ? baseRun.maxConcurrentUsers : (baseRun ? baseRun.configuredUsers : null);
     var uB = bothHaveMaxUsers ? targetRun.maxConcurrentUsers : (targetRun ? targetRun.configuredUsers : null);
-    renderTelemetryBadge("badge-ov-users", uLabel, uA != null ? uA : null, uB != null ? uB : null, fmtInt, "Users", "neutral", 1.0);
-    renderTelemetryBadge("badge-ov-rps", "Avg", tierVal(baseRun, "requests", "rate"), tierVal(targetRun, "requests", "rate"), function (n) { return fmtDec(n, 1); }, "req/s", "higher", 1.0);
-    renderTelemetryBadge("badge-ov-runtime", "Mean", tierVal(baseRun, "requests", "mean"), tierVal(targetRun, "requests", "mean"), fmtInt, "ms", "lower", 1.0);
+    var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+    var minAbsMs = CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5;
+    renderTelemetryBadge("badge-ov-users", uLabel, uA != null ? uA : null, uB != null ? uB : null, fmtInt, "Users", "neutral", dbPct);
+    renderTelemetryBadge("badge-ov-rps", "Avg", tierVal(baseRun, "requests", "rate"), tierVal(targetRun, "requests", "rate"), function (n) { return fmtDec(n, 1); }, "req/s", "higher", dbPct);
+    renderTelemetryBadge("badge-ov-runtime", "Mean", tierVal(baseRun, "requests", "mean"), tierVal(targetRun, "requests", "mean"), fmtInt, "ms", "lower", dbPct, minAbsMs);
     renderTelemetryBadge("badge-ov-errors", "Total", tierVal(baseRun, "transactions", "errors"), tierVal(targetRun, "transactions", "errors"), fmtInt, "err", "error", 0);
 
     window.XltComparisonDynamicChart.renderOverviewGrid({
