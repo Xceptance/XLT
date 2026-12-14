@@ -191,7 +191,25 @@ public final class FastIntegerCodec
      */
     public static boolean isConstant(final int[] compressed)
     {
-        return compressed != null && compressed.length == 3 && compressed[0] == CONSTANT_MARKER;
+        return compressed != null && isConstant(compressed, compressed.length);
+    }
+
+    /**
+     * Returns {@code true} if the prefix {@code [0, compressedLength)} of the given compressed buffer
+     * was encoded as a constant-value RLE tuple {@code {CONSTANT_MARKER, uncompressedLength, constantValue}}.
+     *
+     * @param compressed
+     *            compressed integer buffer (may be an oversized reusable scratch array)
+     * @param compressedLength
+     *            number of valid compressed integers in {@code compressed}
+     * @return {@code true} if all elements in the column share a single constant value
+     */
+    public static boolean isConstant(final int[] compressed, final int compressedLength)
+    {
+        return compressed != null
+               && compressedLength == 3
+               && compressed.length >= 3
+               && compressed[0] == CONSTANT_MARKER;
     }
 
     /**
@@ -275,12 +293,37 @@ public final class FastIntegerCodec
      */
     public static int[] decompressTo(final int[] compressed, final int[] reuseBuffer)
     {
-        if (compressed == null || compressed.length == 0)
+        return compressed == null ? new int[0] : decompressTo(compressed, compressed.length, reuseBuffer);
+    }
+
+    /**
+     * Decompresses the valid prefix {@code [0, compressedLength)} of a compressed integer buffer directly into
+     * the caller-provided {@code reuseBuffer} when it has sufficient capacity.
+     * <p>
+     * Supports oversized reusable scratch arrays without allocating a trimmed {@code int[]} per column.
+     *
+     * @param compressed
+     *            the compressed integer buffer (may be {@code null}, empty, or an oversized reusable scratch buffer)
+     * @param compressedLength
+     *            number of valid compressed integers in {@code compressed}
+     * @param reuseBuffer
+     *            optional reusable destination buffer; if {@code null} or smaller than the uncompressed length,
+     *            a new array of exact length is allocated and returned
+     * @return {@code reuseBuffer} (populated in {@code [0, uncompressedLength)}) or a newly allocated array
+     */
+    public static int[] decompressTo(final int[] compressed, final int compressedLength, final int[] reuseBuffer)
+    {
+        if (compressed == null || compressedLength <= 0)
         {
             return new int[0];
         }
+        if (compressedLength > compressed.length)
+        {
+            throw new IllegalArgumentException(
+                "compressedLength (" + compressedLength + ") exceeds array length (" + compressed.length + ")");
+        }
 
-        if (isConstant(compressed))
+        if (isConstant(compressed, compressedLength))
         {
             final int len = compressed[1];
             final int val = compressed[2];
@@ -301,7 +344,7 @@ public final class FastIntegerCodec
         final IntWrapper outpos = state.outpos;
         inpos.set(1);
         outpos.set(0);
-        state.codec.headlessUncompress(compressed, inpos, compressed.length - 1, target, outpos, uncompressedLength);
+        state.codec.headlessUncompress(compressed, inpos, compressedLength - 1, target, outpos, uncompressedLength);
         return target;
     }
 

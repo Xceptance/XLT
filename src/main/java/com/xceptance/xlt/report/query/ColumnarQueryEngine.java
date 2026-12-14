@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -147,16 +148,37 @@ public class ColumnarQueryEngine
 
     private static final int[] EMPTY_INTS = new int[0];
 
-    /** Per-worker-thread reusable I/O ByteBuffer for zero-allocation positional column reads. */
+    /** Column bitmask of request network/payload metrics used by time-series queries. */
+    private static final int TIMESERIES_METRIC_MASK =
+        (1 << IDX_BYTES_SENT) | (1 << IDX_BYTES_RECEIVED)
+        | (1 << IDX_DNS_TIMES) | (1 << IDX_CONNECT_TIMES) | (1 << IDX_SEND_TIMES)
+        | (1 << IDX_SERVER_BUSY_TIMES) | (1 << IDX_RECEIVE_TIMES) | (1 << IDX_TTFB);
+
+    /** Column bitmask of request network/payload metrics used by summary and dashboard queries. */
+    private static final int SUMMARY_METRIC_MASK =
+        TIMESERIES_METRIC_MASK | (1 << IDX_TTLB);
+
+    /** Shared immutable all-zero column returned directly when a constant column's value is 0. */
+    private static final int[] ZERO_COLUMN =
+        new int[com.xceptance.xlt.report.storage.chunk.ChunkBuilder.DEFAULT_CHUNK_CAPACITY];
+
+    /** Maximum gap between adjacent needed columns in bytes to coalesce into a single positional read. */
+    private static final int COALESCE_GAP_BYTES = 8_192;
+
+    /**
+     * Per-worker-thread reusable off-heap DirectByteBuffer for positional column reads without
+     * OpenJDK's intermediate temporary DirectByteBuffer -> heap byte[] copy.
+     */
     private static final ThreadLocal<ByteBuffer> TL_READ_BUFFER =
-        ThreadLocal.withInitial(() -> ByteBuffer.allocate(262_144));
+        ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(262_144).order(ByteOrder.BIG_ENDIAN));
 
     private static ByteBuffer acquireThreadBuffer(final int requiredBytes)
     {
         ByteBuffer buf = TL_READ_BUFFER.get();
         if (buf.capacity() < requiredBytes)
         {
-            buf = ByteBuffer.allocate(Math.max(requiredBytes, buf.capacity() << 1));
+            buf = ByteBuffer.allocateDirect(Math.max(requiredBytes, buf.capacity() << 1))
+                            .order(ByteOrder.BIG_ENDIAN);
             TL_READ_BUFFER.set(buf);
         }
         buf.clear().limit(requiredBytes);
@@ -299,12 +321,14 @@ public class ColumnarQueryEngine
         final boolean hasFailedRows;
         final int[] colRelOffset;
         final int[] colIntLen;
+        final int constColMask;
+        final int[] colConstVal;
 
         // O(1) single-value hints (-1 = multiple values, >= 0 = constant across all rows in chunk)
         final int singleTimerId;
         final int singleAgentId;
 
-        // Learned zone-map / single-value hints populated lazily on first column read.
+        // Learned zone-map / single-value hints populated eagerly (for RLE-constant columns) or lazily on first column read.
         // Status bounds are packed atomically into one volatile int: ((min & 0xFFFF) << 16) | (max & 0xFFFF), or -1 if unknown.
         volatile int statusCodeBounds = -1;
         volatile int singleMethodId = -2;      // -2 = unknown, -1 = multiple, >= 0 = constant
@@ -314,7 +338,9 @@ public class ColumnarQueryEngine
         RequestChunkIndex(final DiskChunk dc,
                           final RoaringBitmap failedRows,
                           final int[] colRelOffset,
-                          final int[] colIntLen)
+                          final int[] colIntLen,
+                          final int constColMask,
+                          final int[] colConstVal)
         {
             this.dc = dc;
             this.rowCount = dc.getRowCount();
@@ -323,12 +349,31 @@ public class ColumnarQueryEngine
             this.failedRows = this.hasFailedRows ? failedRows : null;
             this.colRelOffset = colRelOffset;
             this.colIntLen = colIntLen;
+            this.constColMask = constColMask;
+            this.colConstVal = colConstVal;
 
             final RoaringBitmap tIds = dc.getTimerNameIds();
             this.singleTimerId = (tIds != null && tIds.getCardinality() == 1) ? tIds.first() : -1;
 
             final RoaringBitmap aIds = dc.getAgentTestCaseIds();
             this.singleAgentId = (aIds != null && aIds.getCardinality() == 1) ? aIds.first() : -1;
+
+            if ((constColMask & (1 << IDX_RESPONSE_CODES)) != 0)
+            {
+                learnConstantColumnHint(this, IDX_RESPONSE_CODES, colConstVal[IDX_RESPONSE_CODES]);
+            }
+            if ((constColMask & (1 << IDX_HTTP_METHODS)) != 0)
+            {
+                learnConstantColumnHint(this, IDX_HTTP_METHODS, colConstVal[IDX_HTTP_METHODS]);
+            }
+            if ((constColMask & (1 << IDX_CONTENT_TYPES)) != 0)
+            {
+                learnConstantColumnHint(this, IDX_CONTENT_TYPES, colConstVal[IDX_CONTENT_TYPES]);
+            }
+            if ((constColMask & (1 << IDX_USED_IPS)) != 0)
+            {
+                learnConstantColumnHint(this, IDX_USED_IPS, colConstVal[IDX_USED_IPS]);
+            }
         }
     }
 
@@ -396,6 +441,8 @@ public class ColumnarQueryEngine
 
             final int[] colRelOffset = new int[REQUEST_COLUMN_COUNT];
             final int[] colIntLen = new int[REQUEST_COLUMN_COUNT];
+            int constColMask = 0;
+            int[] colConstVal = null;
             int relPos = headerEndPos;
 
             for (int c = 0; c < REQUEST_COLUMN_COUNT; c++)
@@ -408,20 +455,62 @@ public class ColumnarQueryEngine
                 if (relPos + 4 <= validBufLimit)
                 {
                     len = buf.getInt(relPos);
+                    if (len == 3 && relPos + 16 <= vecLen)
+                    {
+                        final int marker;
+                        final int val;
+                        if (relPos + 16 <= validBufLimit)
+                        {
+                            marker = buf.getInt(relPos + 4);
+                            val = buf.getInt(relPos + 12);
+                        }
+                        else
+                        {
+                            buf.clear().limit(12);
+                            storage.readChunkBuffer(baseFileOffset + relPos + 4, buf);
+                            validBufLimit = 0;
+                            marker = buf.getInt(0);
+                            val = buf.getInt(8);
+                        }
+                        if (marker == FastIntegerCodec.CONSTANT_MARKER)
+                        {
+                            if (colConstVal == null)
+                            {
+                                colConstVal = new int[REQUEST_COLUMN_COUNT];
+                            }
+                            constColMask |= (1 << c);
+                            colConstVal[c] = val;
+                        }
+                    }
                 }
                 else
                 {
-                    buf.clear().limit(4);
+                    final int fetchBytes = Math.min(16, vecLen - relPos);
+                    if (fetchBytes < 4)
+                    {
+                        break;
+                    }
+                    buf.clear().limit(fetchBytes);
                     storage.readChunkBuffer(baseFileOffset + relPos, buf);
-                    len = buf.getInt(0);
                     validBufLimit = 0;
+                    len = buf.getInt(0);
+                    if (len == 3 && fetchBytes >= 16 && buf.getInt(4) == FastIntegerCodec.CONSTANT_MARKER)
+                    {
+                        if (colConstVal == null)
+                        {
+                            colConstVal = new int[REQUEST_COLUMN_COUNT];
+                        }
+                        constColMask |= (1 << c);
+                        colConstVal[c] = buf.getInt(12);
+                    }
                 }
                 colRelOffset[c] = relPos + 4;
                 colIntLen[c] = len;
                 relPos += 4 + (len << 2);
             }
 
-            return new RequestChunkIndex(dc, failedRows, colRelOffset, colIntLen);
+            return new RequestChunkIndex(dc, failedRows, colRelOffset, colIntLen, constColMask,
+                                         colConstVal != null ? colConstVal : EMPTY_INTS);
         }
         catch (final IOException e)
         {
@@ -431,17 +520,47 @@ public class ColumnarQueryEngine
 
     private static final class ColumnScratch
     {
-        final int[][] decompressedCols = new int[REQUEST_COLUMN_COUNT][com.xceptance.xlt.report.storage.chunk.ChunkBuilder.DEFAULT_CHUNK_CAPACITY];
+        private static final int DEFAULT_COMP_CAPACITY =
+            com.xceptance.xlt.report.storage.chunk.ChunkBuilder.DEFAULT_CHUNK_CAPACITY
+            + (com.xceptance.xlt.report.storage.chunk.ChunkBuilder.DEFAULT_CHUNK_CAPACITY / 100)
+            + 1024;
+
+        final int[][] decompressedCols =
+            new int[REQUEST_COLUMN_COUNT][com.xceptance.xlt.report.storage.chunk.ChunkBuilder.DEFAULT_CHUNK_CAPACITY];
+        final int[][] resolvedCols = new int[REQUEST_COLUMN_COUNT][];
+        int[] compScratch = new int[DEFAULT_COMP_CAPACITY];
+
+        int[] ensureCompCapacity(final int required)
+        {
+            if (compScratch.length < required)
+            {
+                compScratch = new int[Math.max(required, compScratch.length << 1)];
+            }
+            return compScratch;
+        }
     }
 
     private static final ThreadLocal<ColumnScratch> COLUMN_SCRATCH = ThreadLocal.withInitial(ColumnScratch::new);
 
+    private static int[] resolveConstantColumn(final RequestChunkIndex idx, final int colIdx, final ColumnScratch scratch)
+    {
+        final int constVal = idx.colConstVal[colIdx];
+        if (constVal == 0 && idx.rowCount <= ZERO_COLUMN.length)
+        {
+            return ZERO_COLUMN;
+        }
+        final int[] reuseBuf = scratch.decompressedCols[colIdx];
+        final int[] out = reuseBuf.length >= idx.rowCount ? reuseBuf : new int[idx.rowCount];
+        Arrays.fill(out, 0, idx.rowCount, constVal);
+        return out;
+    }
+
     /**
      * Reads and decompresses a single column directly from disk using the chunk's in-memory column pointer.
      * <p>
-     * If the column was encoded with {@link FastIntegerCodec}'s constant-column RLE header
-     * ({@code {CONSTANT_MARKER, length, value}}), single-value and status-code hints are learned in \(O(1)\)
-     * directly from the 3-int header without scanning the decompressed array.
+     * Constant-RLE columns recorded during index construction are resolved in memory without any disk I/O.
+     * Otherwise, the compressed words are copied into a reusable thread-local {@code int[]} buffer and unpacked
+     * via {@link FastIntegerCodec#decompressTo(int[], int, int[])}.
      */
     private int[] readDecompressedColumn(final RequestChunkIndex idx, final int colIdx)
     {
@@ -450,17 +569,21 @@ public class ColumnarQueryEngine
         {
             return EMPTY_INTS;
         }
+        final ColumnScratch scratch = COLUMN_SCRATCH.get();
+        if ((idx.constColMask & (1 << colIdx)) != 0)
+        {
+            return resolveConstantColumn(idx, colIdx, scratch);
+        }
         final int byteLen = intLen << 2;
         final ByteBuffer buf = acquireThreadBuffer(byteLen);
         try
         {
             storage.readChunkBuffer(idx.dc.getFileOffset() + idx.colRelOffset[colIdx], buf);
             buf.flip();
-            final int[] comp = new int[intLen];
-            buf.asIntBuffer().get(comp);
-            final int[] reuseBuf = COLUMN_SCRATCH.get().decompressedCols[colIdx];
-            final int[] decompressed = FastIntegerCodec.decompressTo(comp, reuseBuf);
-            if (FastIntegerCodec.isConstant(comp))
+            final int[] comp = scratch.ensureCompCapacity(intLen);
+            buf.asIntBuffer().get(comp, 0, intLen);
+            final int[] decompressed = FastIntegerCodec.decompressTo(comp, intLen, scratch.decompressedCols[colIdx]);
+            if (FastIntegerCodec.isConstant(comp, intLen))
             {
                 learnConstantColumnHint(idx, colIdx, FastIntegerCodec.getConstantValue(comp));
             }
@@ -474,6 +597,171 @@ public class ColumnarQueryEngine
         {
             throw new RuntimeException("Failed to read column " + colIdx + " from DiskChunk: " + idx.dc, e);
         }
+    }
+
+    /**
+     * Resolves and decompresses all columns indicated by {@code colMask} while coalescing adjacent on-disk
+     * columns (within {@link #COALESCE_GAP_BYTES}) into single positional {@code FileChannel} reads and
+     * skipping disk I/O for constant-RLE columns.
+     * <p>
+     * The returned {@code int[][]} is a thread-local array populated at indices corresponding to the bits set
+     * in {@code colMask}; callers must copy out references immediately before invoking this method again.
+     */
+    private int[][] readDecompressedColumns(final RequestChunkIndex idx, final int colMask)
+    {
+        final ColumnScratch scratch = COLUMN_SCRATCH.get();
+        final int[][] outCols = scratch.resolvedCols;
+        int diskMask = 0;
+
+        int remaining = colMask;
+        while (remaining != 0)
+        {
+            final int c = Integer.numberOfTrailingZeros(remaining);
+            remaining &= (remaining - 1);
+
+            if (idx.colIntLen[c] <= 0)
+            {
+                outCols[c] = EMPTY_INTS;
+            }
+            else if ((idx.constColMask & (1 << c)) != 0)
+            {
+                outCols[c] = resolveConstantColumn(idx, c, scratch);
+            }
+            else
+            {
+                diskMask |= (1 << c);
+            }
+        }
+
+        while (diskMask != 0)
+        {
+            final int firstCol = Integer.numberOfTrailingZeros(diskMask);
+            diskMask &= (diskMask - 1);
+
+            final int spanStartRel = idx.colRelOffset[firstCol];
+            int spanEndRel = spanStartRel + (idx.colIntLen[firstCol] << 2);
+            int spanCols = 1 << firstCol;
+
+            while (diskMask != 0)
+            {
+                final int nextCol = Integer.numberOfTrailingZeros(diskMask);
+                final int nextStart = idx.colRelOffset[nextCol];
+                if (nextStart - spanEndRel <= COALESCE_GAP_BYTES)
+                {
+                    spanEndRel = nextStart + (idx.colIntLen[nextCol] << 2);
+                    spanCols |= (1 << nextCol);
+                    diskMask &= (diskMask - 1);
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            final int spanBytes = spanEndRel - spanStartRel;
+            final ByteBuffer buf = acquireThreadBuffer(spanBytes);
+            try
+            {
+                storage.readChunkBuffer(idx.dc.getFileOffset() + spanStartRel, buf);
+            }
+            catch (final IOException e)
+            {
+                throw new RuntimeException("Failed to read coalesced columns from DiskChunk: " + idx.dc, e);
+            }
+            buf.flip();
+
+            int colsInSpan = spanCols;
+            while (colsInSpan != 0)
+            {
+                final int c = Integer.numberOfTrailingZeros(colsInSpan);
+                colsInSpan &= (colsInSpan - 1);
+
+                final int intLen = idx.colIntLen[c];
+                final int bytePos = idx.colRelOffset[c] - spanStartRel;
+                buf.position(bytePos);
+                final int[] comp = scratch.ensureCompCapacity(intLen);
+                buf.asIntBuffer().get(comp, 0, intLen);
+                final int[] decompressed = FastIntegerCodec.decompressTo(comp, intLen, scratch.decompressedCols[c]);
+                if (FastIntegerCodec.isConstant(comp, intLen))
+                {
+                    learnConstantColumnHint(idx, c, FastIntegerCodec.getConstantValue(comp));
+                }
+                else
+                {
+                    learnColumnHints(idx, c, decompressed, idx.rowCount);
+                }
+                outCols[c] = decompressed;
+            }
+        }
+
+        return outCols;
+    }
+
+    private static int computeFilterReadMask(final ResolvedFilter filter,
+                                             final boolean needResponseCodes,
+                                             final int constTimerId,
+                                             final int constAgentId,
+                                             final int constUsedIpId,
+                                             final int constMethodId,
+                                             final int constContentTypeId)
+    {
+        int mask = (1 << IDX_TIME_OFFSETS) | (1 << IDX_RUN_TIMES);
+        if (needResponseCodes)
+        {
+            mask |= (1 << IDX_RESPONSE_CODES);
+        }
+        if (filter.timerIds != null && constTimerId < 0)
+        {
+            mask |= (1 << IDX_TIMER_IDS);
+        }
+        if (filter.agentTestCaseIds != null && constAgentId < 0)
+        {
+            mask |= (1 << IDX_AGENT_IDS);
+        }
+        if (filter.usedIpIds != null && constUsedIpId < 0)
+        {
+            mask |= (1 << IDX_USED_IPS);
+        }
+        if (filter.httpMethodIds != null && constMethodId < 0)
+        {
+            mask |= (1 << IDX_HTTP_METHODS);
+        }
+        if (filter.contentTypeIds != null && constContentTypeId < 0)
+        {
+            mask |= (1 << IDX_CONTENT_TYPES);
+        }
+        return mask;
+    }
+
+    private static int computeMetricReadMask(final int baseMetricMask,
+                                             final boolean needTimer, final int[] timerIds, final int constTimerId,
+                                             final boolean needAgent, final int[] agentIds, final int constAgentId,
+                                             final boolean needUsedIp, final int[] usedIpIds, final int constUsedIpId,
+                                             final boolean needMethod, final int[] methodIds, final int constMethodId,
+                                             final boolean needContentType, final int[] contentTypeIds, final int constContentTypeId)
+    {
+        int mask = baseMetricMask;
+        if (needTimer && timerIds == null && constTimerId < 0)
+        {
+            mask |= (1 << IDX_TIMER_IDS);
+        }
+        if (needAgent && agentIds == null && constAgentId < 0)
+        {
+            mask |= (1 << IDX_AGENT_IDS);
+        }
+        if (needUsedIp && usedIpIds == null && constUsedIpId < 0)
+        {
+            mask |= (1 << IDX_USED_IPS);
+        }
+        if (needMethod && methodIds == null && constMethodId < 0)
+        {
+            mask |= (1 << IDX_HTTP_METHODS);
+        }
+        if (needContentType && contentTypeIds == null && constContentTypeId < 0)
+        {
+            mask |= (1 << IDX_CONTENT_TYPES);
+        }
+        return mask;
     }
 
     private static int packStatusBounds(final int min, final int max)
@@ -732,9 +1020,12 @@ public class ColumnarQueryEngine
                 final RequestChunkIndex idx = getOrBuildRequestIndex(chunk);
                 if (idx != null)
                 {
-                    m = readDecompressedColumn(idx, IDX_HTTP_METHODS);
-                    ct = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
-                    ip = readDecompressedColumn(idx, IDX_USED_IPS);
+                    final int[][] cols = readDecompressedColumns(
+                        idx, (1 << IDX_HTTP_METHODS) | (1 << IDX_CONTENT_TYPES) | (1 << IDX_USED_IPS)
+                    );
+                    m = cols[IDX_HTTP_METHODS];
+                    ct = cols[IDX_CONTENT_TYPES];
+                    ip = cols[IDX_USED_IPS];
                 }
                 else
                 {
@@ -1131,7 +1422,41 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
+            final boolean hasStatusFilter = filter.failedOnly || filter.minStatusCode != null || filter.maxStatusCode != null;
             int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            {
+                return;
+            }
+
+            int[] preReadStatus = null;
+            if (bounds < 0 && hasStatusFilter)
+            {
+                preReadStatus = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                bounds = idx.statusCodeBounds;
+                if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+                {
+                    return;
+                }
+            }
+
+            constTimerId = idx.singleTimerId;
+            constAgentId = idx.singleAgentId;
+            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
+            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
+            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
+
+            final boolean needStatusCol = (preReadStatus == null)
+                && !(bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds));
+            final int filterMask = computeFilterReadMask(
+                filter, needStatusCol, constTimerId, constAgentId, constUsedIpId, constMethodId, constContentTypeId
+            );
+            final int[][] fCols = readDecompressedColumns(idx, filterMask);
+
+            if (needStatusCol)
+            {
+                bounds = idx.statusCodeBounds;
+            }
             if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
                 constStatus = unpackMinStatus(bounds);
@@ -1139,85 +1464,66 @@ public class ColumnarQueryEngine
             }
             else
             {
-                final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                bounds = idx.statusCodeBounds;
-                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
-                {
-                    constStatus = unpackMinStatus(bounds);
-                    statusCodes = null;
-                }
-                else
-                {
-                    constStatus = -1;
-                    statusCodes = sc;
-                }
+                constStatus = -1;
+                statusCodes = preReadStatus != null ? preReadStatus : fCols[IDX_RESPONSE_CODES];
             }
 
-            // Early exit if learned status code bounds prove no row in this chunk can match
-            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            if ((filterMask & (1 << IDX_TIMER_IDS)) != 0)
             {
-                return;
+                timerIds = fCols[IDX_TIMER_IDS];
             }
-
-            constTimerId = idx.singleTimerId;
-            if (filter.timerIds != null && constTimerId < 0)
+            if ((filterMask & (1 << IDX_AGENT_IDS)) != 0)
             {
-                timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                agentIds = fCols[IDX_AGENT_IDS];
             }
-
-            constAgentId = idx.singleAgentId;
-            if (filter.agentTestCaseIds != null && constAgentId < 0)
+            if ((filterMask & (1 << IDX_USED_IPS)) != 0)
             {
-                agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
-            }
-
-            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
-            if (filter.usedIpIds != null && constUsedIpId < 0)
-            {
-                usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                 if (idx.singleUsedIpId >= 0)
                 {
                     constUsedIpId = idx.singleUsedIpId;
-                    usedIpIds = null;
                     if (!filter.usedIpIds.contains(constUsedIpId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    usedIpIds = fCols[IDX_USED_IPS];
+                }
             }
-
-            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
-            if (filter.httpMethodIds != null && constMethodId < 0)
+            if ((filterMask & (1 << IDX_HTTP_METHODS)) != 0)
             {
-                methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                 if (idx.singleMethodId >= 0)
                 {
                     constMethodId = idx.singleMethodId;
-                    methodIds = null;
                     if (!filter.httpMethodIds.contains(constMethodId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    methodIds = fCols[IDX_HTTP_METHODS];
+                }
             }
-
-            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
-            if (filter.contentTypeIds != null && constContentTypeId < 0)
+            if ((filterMask & (1 << IDX_CONTENT_TYPES)) != 0)
             {
-                contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                 if (idx.singleContentTypeId >= 0)
                 {
                     constContentTypeId = idx.singleContentTypeId;
-                    contentTypeIds = null;
                     if (!filter.contentTypeIds.contains(constContentTypeId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    contentTypeIds = fCols[IDX_CONTENT_TYPES];
+                }
             }
 
-            timeOffsets = readDecompressedColumn(idx, IDX_TIME_OFFSETS);
-            runTimes = readDecompressedColumn(idx, IDX_RUN_TIMES);
+            timeOffsets = fCols[IDX_TIME_OFFSETS];
+            runTimes = fCols[IDX_RUN_TIMES];
         }
         else
         {
@@ -1276,27 +1582,35 @@ public class ColumnarQueryEngine
 
             if (connectTimes == null && idx != null)
             {
-                bytesSent = readDecompressedColumn(idx, IDX_BYTES_SENT);
-                bytesReceived = readDecompressedColumn(idx, IDX_BYTES_RECEIVED);
-                dnsTimes = readDecompressedColumn(idx, IDX_DNS_TIMES);
-                connectTimes = readDecompressedColumn(idx, IDX_CONNECT_TIMES);
-                sendTimes = readDecompressedColumn(idx, IDX_SEND_TIMES);
-                busyTimes = readDecompressedColumn(idx, IDX_SERVER_BUSY_TIMES);
-                receiveTimes = readDecompressedColumn(idx, IDX_RECEIVE_TIMES);
-                ttfbTimes = readDecompressedColumn(idx, IDX_TTFB);
-                if (needTimer && timerIds == null && constTimerId < 0)
+                final int metricMask = computeMetricReadMask(
+                    TIMESERIES_METRIC_MASK,
+                    needTimer, timerIds, constTimerId,
+                    needAgent, agentIds, constAgentId,
+                    needUsedIp, usedIpIds, constUsedIpId,
+                    needMethod, methodIds, constMethodId,
+                    needContentType, contentTypeIds, constContentTypeId
+                );
+                final int[][] cols = readDecompressedColumns(idx, metricMask);
+                bytesSent = cols[IDX_BYTES_SENT];
+                bytesReceived = cols[IDX_BYTES_RECEIVED];
+                dnsTimes = cols[IDX_DNS_TIMES];
+                connectTimes = cols[IDX_CONNECT_TIMES];
+                sendTimes = cols[IDX_SEND_TIMES];
+                busyTimes = cols[IDX_SERVER_BUSY_TIMES];
+                receiveTimes = cols[IDX_RECEIVE_TIMES];
+                ttfbTimes = cols[IDX_TTFB];
+                if ((metricMask & (1 << IDX_TIMER_IDS)) != 0)
                 {
-                    timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                    timerIds = cols[IDX_TIMER_IDS];
                     timerId = timerIds[i];
                 }
-                if (needAgent && agentIds == null && constAgentId < 0)
+                if ((metricMask & (1 << IDX_AGENT_IDS)) != 0)
                 {
-                    agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
+                    agentIds = cols[IDX_AGENT_IDS];
                     agentId = agentIds[i];
                 }
-                if (needUsedIp && usedIpIds == null && constUsedIpId < 0)
+                if ((metricMask & (1 << IDX_USED_IPS)) != 0)
                 {
-                    usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                     if (idx.singleUsedIpId >= 0)
                     {
                         constUsedIpId = idx.singleUsedIpId;
@@ -1305,12 +1619,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        usedIpIds = cols[IDX_USED_IPS];
                         usedIpId = usedIpIds[i];
                     }
                 }
-                if (needMethod && methodIds == null && constMethodId < 0)
+                if ((metricMask & (1 << IDX_HTTP_METHODS)) != 0)
                 {
-                    methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                     if (idx.singleMethodId >= 0)
                     {
                         constMethodId = idx.singleMethodId;
@@ -1319,12 +1633,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        methodIds = cols[IDX_HTTP_METHODS];
                         methodId = methodIds[i];
                     }
                 }
-                if (needContentType && contentTypeIds == null && constContentTypeId < 0)
+                if ((metricMask & (1 << IDX_CONTENT_TYPES)) != 0)
                 {
-                    contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                     if (idx.singleContentTypeId >= 0)
                     {
                         constContentTypeId = idx.singleContentTypeId;
@@ -1333,6 +1647,7 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        contentTypeIds = cols[IDX_CONTENT_TYPES];
                         contentTypeId = contentTypeIds[i];
                     }
                 }
@@ -1923,7 +2238,41 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
+            final boolean hasStatusFilter = filter.failedOnly || filter.minStatusCode != null || filter.maxStatusCode != null;
             int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            {
+                return;
+            }
+
+            int[] preReadStatus = null;
+            if (bounds < 0 && hasStatusFilter)
+            {
+                preReadStatus = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                bounds = idx.statusCodeBounds;
+                if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+                {
+                    return;
+                }
+            }
+
+            constTimerId = idx.singleTimerId;
+            constAgentId = idx.singleAgentId;
+            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
+            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
+            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
+
+            final boolean needStatusCol = (preReadStatus == null)
+                && !(bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds));
+            final int filterMask = computeFilterReadMask(
+                filter, needStatusCol, constTimerId, constAgentId, constUsedIpId, constMethodId, constContentTypeId
+            );
+            final int[][] fCols = readDecompressedColumns(idx, filterMask);
+
+            if (needStatusCol)
+            {
+                bounds = idx.statusCodeBounds;
+            }
             if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
                 constStatus = unpackMinStatus(bounds);
@@ -1931,75 +2280,57 @@ public class ColumnarQueryEngine
             }
             else
             {
-                final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                bounds = idx.statusCodeBounds;
-                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
-                {
-                    constStatus = unpackMinStatus(bounds);
-                    statusCodes = null;
-                }
-                else
-                {
-                    constStatus = -1;
-                    statusCodes = sc;
-                }
+                constStatus = -1;
+                statusCodes = preReadStatus != null ? preReadStatus : fCols[IDX_RESPONSE_CODES];
             }
 
-            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            if ((filterMask & (1 << IDX_TIMER_IDS)) != 0)
             {
-                return;
+                timerIds = fCols[IDX_TIMER_IDS];
             }
-
-            constTimerId = idx.singleTimerId;
-            if (filter.timerIds != null && constTimerId < 0)
+            if ((filterMask & (1 << IDX_AGENT_IDS)) != 0)
             {
-                timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                agentIds = fCols[IDX_AGENT_IDS];
             }
-
-            constAgentId = idx.singleAgentId;
-            if (filter.agentTestCaseIds != null && constAgentId < 0)
+            if ((filterMask & (1 << IDX_USED_IPS)) != 0)
             {
-                agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
-            }
-
-            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
-            if (filter.usedIpIds != null && constUsedIpId < 0)
-            {
-                usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                 if (idx.singleUsedIpId >= 0)
                 {
                     constUsedIpId = idx.singleUsedIpId;
-                    usedIpIds = null;
                     if (!filter.usedIpIds.contains(constUsedIpId)) return;
                 }
+                else
+                {
+                    usedIpIds = fCols[IDX_USED_IPS];
+                }
             }
-
-            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
-            if (filter.httpMethodIds != null && constMethodId < 0)
+            if ((filterMask & (1 << IDX_HTTP_METHODS)) != 0)
             {
-                methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                 if (idx.singleMethodId >= 0)
                 {
                     constMethodId = idx.singleMethodId;
-                    methodIds = null;
                     if (!filter.httpMethodIds.contains(constMethodId)) return;
                 }
+                else
+                {
+                    methodIds = fCols[IDX_HTTP_METHODS];
+                }
             }
-
-            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
-            if (filter.contentTypeIds != null && constContentTypeId < 0)
+            if ((filterMask & (1 << IDX_CONTENT_TYPES)) != 0)
             {
-                contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                 if (idx.singleContentTypeId >= 0)
                 {
                     constContentTypeId = idx.singleContentTypeId;
-                    contentTypeIds = null;
                     if (!filter.contentTypeIds.contains(constContentTypeId)) return;
+                }
+                else
+                {
+                    contentTypeIds = fCols[IDX_CONTENT_TYPES];
                 }
             }
 
-            timeOffsets = readDecompressedColumn(idx, IDX_TIME_OFFSETS);
-            runTimes = readDecompressedColumn(idx, IDX_RUN_TIMES);
+            timeOffsets = fCols[IDX_TIME_OFFSETS];
+            runTimes = fCols[IDX_RUN_TIMES];
         }
         else
         {
@@ -2065,32 +2396,41 @@ public class ColumnarQueryEngine
 
             if (bytesSent == null && idx != null)
             {
-                bytesSent = readDecompressedColumn(idx, IDX_BYTES_SENT);
-                bytesReceived = readDecompressedColumn(idx, IDX_BYTES_RECEIVED);
-                dnsTimes = readDecompressedColumn(idx, IDX_DNS_TIMES);
-                connectTimes = readDecompressedColumn(idx, IDX_CONNECT_TIMES);
-                sendTimes = readDecompressedColumn(idx, IDX_SEND_TIMES);
-                busyTimes = readDecompressedColumn(idx, IDX_SERVER_BUSY_TIMES);
-                receiveTimes = readDecompressedColumn(idx, IDX_RECEIVE_TIMES);
-                ttfbTimes = readDecompressedColumn(idx, IDX_TTFB);
-                ttlbTimes = readDecompressedColumn(idx, IDX_TTLB);
+                final int baseMask = SUMMARY_METRIC_MASK | (includeUrlHashes ? (1 << IDX_URL_HASHES) : 0);
+                final int metricMask = computeMetricReadMask(
+                    baseMask,
+                    needTimer, timerIds, constTimerId,
+                    needAgent, agentIds, constAgentId,
+                    needUsedIp, usedIpIds, constUsedIpId,
+                    needMethod, methodIds, constMethodId,
+                    needContentType, contentTypeIds, constContentTypeId
+                );
+                final int[][] cols = readDecompressedColumns(idx, metricMask);
+                bytesSent = cols[IDX_BYTES_SENT];
+                bytesReceived = cols[IDX_BYTES_RECEIVED];
+                dnsTimes = cols[IDX_DNS_TIMES];
+                connectTimes = cols[IDX_CONNECT_TIMES];
+                sendTimes = cols[IDX_SEND_TIMES];
+                busyTimes = cols[IDX_SERVER_BUSY_TIMES];
+                receiveTimes = cols[IDX_RECEIVE_TIMES];
+                ttfbTimes = cols[IDX_TTFB];
+                ttlbTimes = cols[IDX_TTLB];
                 if (includeUrlHashes)
                 {
-                    urlHashes = readDecompressedColumn(idx, IDX_URL_HASHES);
+                    urlHashes = cols[IDX_URL_HASHES];
                 }
-                if (needTimer && timerIds == null && constTimerId < 0)
+                if ((metricMask & (1 << IDX_TIMER_IDS)) != 0)
                 {
-                    timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                    timerIds = cols[IDX_TIMER_IDS];
                     timerId = timerIds[i];
                 }
-                if (needAgent && agentIds == null && constAgentId < 0)
+                if ((metricMask & (1 << IDX_AGENT_IDS)) != 0)
                 {
-                    agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
+                    agentIds = cols[IDX_AGENT_IDS];
                     agentId = agentIds[i];
                 }
-                if (needUsedIp && usedIpIds == null && constUsedIpId < 0)
+                if ((metricMask & (1 << IDX_USED_IPS)) != 0)
                 {
-                    usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                     if (idx.singleUsedIpId >= 0)
                     {
                         constUsedIpId = idx.singleUsedIpId;
@@ -2099,12 +2439,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        usedIpIds = cols[IDX_USED_IPS];
                         usedIpId = usedIpIds[i];
                     }
                 }
-                if (needMethod && methodIds == null && constMethodId < 0)
+                if ((metricMask & (1 << IDX_HTTP_METHODS)) != 0)
                 {
-                    methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                     if (idx.singleMethodId >= 0)
                     {
                         constMethodId = idx.singleMethodId;
@@ -2113,12 +2453,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        methodIds = cols[IDX_HTTP_METHODS];
                         methodId = methodIds[i];
                     }
                 }
-                if (needContentType && contentTypeIds == null && constContentTypeId < 0)
+                if ((metricMask & (1 << IDX_CONTENT_TYPES)) != 0)
                 {
-                    contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                     if (idx.singleContentTypeId >= 0)
                     {
                         constContentTypeId = idx.singleContentTypeId;
@@ -2127,6 +2467,7 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        contentTypeIds = cols[IDX_CONTENT_TYPES];
                         contentTypeId = contentTypeIds[i];
                     }
                 }
@@ -2300,7 +2641,41 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
 
+            final boolean hasStatusFilter = filter.failedOnly || filter.minStatusCode != null || filter.maxStatusCode != null;
             int bounds = idx.statusCodeBounds;
+            if (bounds >= 0 && canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            {
+                return;
+            }
+
+            int[] preReadStatus = null;
+            if (bounds < 0 && hasStatusFilter)
+            {
+                preReadStatus = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                bounds = idx.statusCodeBounds;
+                if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+                {
+                    return;
+                }
+            }
+
+            constTimerId = idx.singleTimerId;
+            constAgentId = idx.singleAgentId;
+            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
+            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
+            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
+
+            final boolean needStatusCol = (preReadStatus == null)
+                && !(bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds));
+            final int filterMask = computeFilterReadMask(
+                filter, needStatusCol, constTimerId, constAgentId, constUsedIpId, constMethodId, constContentTypeId
+            );
+            final int[][] fCols = readDecompressedColumns(idx, filterMask);
+
+            if (needStatusCol)
+            {
+                bounds = idx.statusCodeBounds;
+            }
             if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
                 constStatus = unpackMinStatus(bounds);
@@ -2308,85 +2683,66 @@ public class ColumnarQueryEngine
             }
             else
             {
-                final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                bounds = idx.statusCodeBounds;
-                if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
-                {
-                    constStatus = unpackMinStatus(bounds);
-                    statusCodes = null;
-                }
-                else
-                {
-                    constStatus = -1;
-                    statusCodes = sc;
-                }
+                constStatus = -1;
+                statusCodes = preReadStatus != null ? preReadStatus : fCols[IDX_RESPONSE_CODES];
             }
 
-            // Early exit if learned status code bounds prove no row in this chunk can match
-            if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+            if ((filterMask & (1 << IDX_TIMER_IDS)) != 0)
             {
-                return;
+                timerIds = fCols[IDX_TIMER_IDS];
             }
-
-            constTimerId = idx.singleTimerId;
-            if (filter.timerIds != null && constTimerId < 0)
+            if ((filterMask & (1 << IDX_AGENT_IDS)) != 0)
             {
-                timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                agentIds = fCols[IDX_AGENT_IDS];
             }
-
-            constAgentId = idx.singleAgentId;
-            if (filter.agentTestCaseIds != null && constAgentId < 0)
+            if ((filterMask & (1 << IDX_USED_IPS)) != 0)
             {
-                agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
-            }
-
-            constUsedIpId = idx.singleUsedIpId >= 0 ? idx.singleUsedIpId : -1;
-            if (filter.usedIpIds != null && constUsedIpId < 0)
-            {
-                usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                 if (idx.singleUsedIpId >= 0)
                 {
                     constUsedIpId = idx.singleUsedIpId;
-                    usedIpIds = null;
                     if (!filter.usedIpIds.contains(constUsedIpId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    usedIpIds = fCols[IDX_USED_IPS];
+                }
             }
-
-            constMethodId = idx.singleMethodId >= 0 ? idx.singleMethodId : -1;
-            if (filter.httpMethodIds != null && constMethodId < 0)
+            if ((filterMask & (1 << IDX_HTTP_METHODS)) != 0)
             {
-                methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                 if (idx.singleMethodId >= 0)
                 {
                     constMethodId = idx.singleMethodId;
-                    methodIds = null;
                     if (!filter.httpMethodIds.contains(constMethodId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    methodIds = fCols[IDX_HTTP_METHODS];
+                }
             }
-
-            constContentTypeId = idx.singleContentTypeId >= 0 ? idx.singleContentTypeId : -1;
-            if (filter.contentTypeIds != null && constContentTypeId < 0)
+            if ((filterMask & (1 << IDX_CONTENT_TYPES)) != 0)
             {
-                contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                 if (idx.singleContentTypeId >= 0)
                 {
                     constContentTypeId = idx.singleContentTypeId;
-                    contentTypeIds = null;
                     if (!filter.contentTypeIds.contains(constContentTypeId))
                     {
                         return;
                     }
                 }
+                else
+                {
+                    contentTypeIds = fCols[IDX_CONTENT_TYPES];
+                }
             }
 
-            timeOffsets = readDecompressedColumn(idx, IDX_TIME_OFFSETS);
-            runTimes = readDecompressedColumn(idx, IDX_RUN_TIMES);
+            timeOffsets = fCols[IDX_TIME_OFFSETS];
+            runTimes = fCols[IDX_RUN_TIMES];
         }
         else
         {
@@ -2446,32 +2802,41 @@ public class ColumnarQueryEngine
 
             if (bytesSent == null && idx != null)
             {
-                bytesSent = readDecompressedColumn(idx, IDX_BYTES_SENT);
-                bytesReceived = readDecompressedColumn(idx, IDX_BYTES_RECEIVED);
-                dnsTimes = readDecompressedColumn(idx, IDX_DNS_TIMES);
-                connectTimes = readDecompressedColumn(idx, IDX_CONNECT_TIMES);
-                sendTimes = readDecompressedColumn(idx, IDX_SEND_TIMES);
-                busyTimes = readDecompressedColumn(idx, IDX_SERVER_BUSY_TIMES);
-                receiveTimes = readDecompressedColumn(idx, IDX_RECEIVE_TIMES);
-                ttfbTimes = readDecompressedColumn(idx, IDX_TTFB);
-                ttlbTimes = readDecompressedColumn(idx, IDX_TTLB);
+                final int baseMask = SUMMARY_METRIC_MASK | (includeUrlHashes ? (1 << IDX_URL_HASHES) : 0);
+                final int metricMask = computeMetricReadMask(
+                    baseMask,
+                    needTimer, timerIds, constTimerId,
+                    needAgent, agentIds, constAgentId,
+                    needUsedIp, usedIpIds, constUsedIpId,
+                    needMethod, methodIds, constMethodId,
+                    needContentType, contentTypeIds, constContentTypeId
+                );
+                final int[][] cols = readDecompressedColumns(idx, metricMask);
+                bytesSent = cols[IDX_BYTES_SENT];
+                bytesReceived = cols[IDX_BYTES_RECEIVED];
+                dnsTimes = cols[IDX_DNS_TIMES];
+                connectTimes = cols[IDX_CONNECT_TIMES];
+                sendTimes = cols[IDX_SEND_TIMES];
+                busyTimes = cols[IDX_SERVER_BUSY_TIMES];
+                receiveTimes = cols[IDX_RECEIVE_TIMES];
+                ttfbTimes = cols[IDX_TTFB];
+                ttlbTimes = cols[IDX_TTLB];
                 if (includeUrlHashes)
                 {
-                    urlHashes = readDecompressedColumn(idx, IDX_URL_HASHES);
+                    urlHashes = cols[IDX_URL_HASHES];
                 }
-                if (needTimer && timerIds == null && constTimerId < 0)
+                if ((metricMask & (1 << IDX_TIMER_IDS)) != 0)
                 {
-                    timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
+                    timerIds = cols[IDX_TIMER_IDS];
                     timerId = timerIds[i];
                 }
-                if (needAgent && agentIds == null && constAgentId < 0)
+                if ((metricMask & (1 << IDX_AGENT_IDS)) != 0)
                 {
-                    agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
+                    agentIds = cols[IDX_AGENT_IDS];
                     agentId = agentIds[i];
                 }
-                if (needUsedIp && usedIpIds == null && constUsedIpId < 0)
+                if ((metricMask & (1 << IDX_USED_IPS)) != 0)
                 {
-                    usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                     if (idx.singleUsedIpId >= 0)
                     {
                         constUsedIpId = idx.singleUsedIpId;
@@ -2480,12 +2845,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        usedIpIds = cols[IDX_USED_IPS];
                         usedIpId = usedIpIds[i];
                     }
                 }
-                if (needMethod && methodIds == null && constMethodId < 0)
+                if ((metricMask & (1 << IDX_HTTP_METHODS)) != 0)
                 {
-                    methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                     if (idx.singleMethodId >= 0)
                     {
                         constMethodId = idx.singleMethodId;
@@ -2494,12 +2859,12 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        methodIds = cols[IDX_HTTP_METHODS];
                         methodId = methodIds[i];
                     }
                 }
-                if (needContentType && contentTypeIds == null && constContentTypeId < 0)
+                if ((metricMask & (1 << IDX_CONTENT_TYPES)) != 0)
                 {
-                    contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                     if (idx.singleContentTypeId >= 0)
                     {
                         constContentTypeId = idx.singleContentTypeId;
@@ -2508,6 +2873,7 @@ public class ColumnarQueryEngine
                     }
                     else
                     {
+                        contentTypeIds = cols[IDX_CONTENT_TYPES];
                         contentTypeId = contentTypeIds[i];
                     }
                 }
@@ -3269,25 +3635,37 @@ public class ColumnarQueryEngine
         final RoaringBitmap failedRows = (idx != null) ? idx.failedRows : fallbackRc.getFailedRows();
         final boolean hasFailedRows = (idx != null) ? idx.hasFailedRows : (failedRows != null && !failedRows.isEmpty());
 
-        final int[] timeOffsets = (idx != null)
-            ? readDecompressedColumn(idx, IDX_TIME_OFFSETS)
-            : FastIntegerCodec.decompress(fallbackRc.getCompTimeOffsets());
-        final int[] runTimes = (idx != null)
-            ? readDecompressedColumn(idx, IDX_RUN_TIMES)
-            : FastIntegerCodec.decompress(fallbackRc.getCompRunTimes());
-
+        final int[] timeOffsets;
+        final int[] runTimes;
         final int constStatus;
         final int[] statusCodes;
-        int bounds = idx != null ? idx.statusCodeBounds : -1;
-        if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
+
+        int[] timerIds = null;
+        final int constTimerId = (idx != null) ? idx.singleTimerId : -1;
+        int[] agentIds = null;
+        final int constAgentId = (idx != null) ? idx.singleAgentId : -1;
+        int[] usedIpIds = null;
+        int constUsedIpId = (idx != null && idx.singleUsedIpId >= 0) ? idx.singleUsedIpId : -1;
+        int[] methodIds = null;
+        int constMethodId = (idx != null && idx.singleMethodId >= 0) ? idx.singleMethodId : -1;
+        int[] contentTypeIds = null;
+        int constContentTypeId = (idx != null && idx.singleContentTypeId >= 0) ? idx.singleContentTypeId : -1;
+
+        if (idx != null)
         {
-            constStatus = unpackMinStatus(bounds);
-            statusCodes = null;
-        }
-        else if (idx != null)
-        {
-            final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-            bounds = idx.statusCodeBounds;
+            int bounds = idx.statusCodeBounds;
+            final boolean needStatusCol = !(bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds));
+            final int filterMask = computeFilterReadMask(
+                filter, needStatusCol, constTimerId, constAgentId, constUsedIpId, constMethodId, constContentTypeId
+            );
+            final int[][] fCols = readDecompressedColumns(idx, filterMask);
+
+            timeOffsets = fCols[IDX_TIME_OFFSETS];
+            runTimes = fCols[IDX_RUN_TIMES];
+            if (needStatusCol)
+            {
+                bounds = idx.statusCodeBounds;
+            }
             if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
             {
                 constStatus = unpackMinStatus(bounds);
@@ -3296,73 +3674,76 @@ public class ColumnarQueryEngine
             else
             {
                 constStatus = -1;
-                statusCodes = sc;
+                statusCodes = fCols[IDX_RESPONSE_CODES];
+            }
+
+            if ((filterMask & (1 << IDX_TIMER_IDS)) != 0)
+            {
+                timerIds = fCols[IDX_TIMER_IDS];
+            }
+            if ((filterMask & (1 << IDX_AGENT_IDS)) != 0)
+            {
+                agentIds = fCols[IDX_AGENT_IDS];
+            }
+            if ((filterMask & (1 << IDX_USED_IPS)) != 0)
+            {
+                if (idx.singleUsedIpId >= 0)
+                {
+                    constUsedIpId = idx.singleUsedIpId;
+                }
+                else
+                {
+                    usedIpIds = fCols[IDX_USED_IPS];
+                }
+            }
+            if ((filterMask & (1 << IDX_HTTP_METHODS)) != 0)
+            {
+                if (idx.singleMethodId >= 0)
+                {
+                    constMethodId = idx.singleMethodId;
+                }
+                else
+                {
+                    methodIds = fCols[IDX_HTTP_METHODS];
+                }
+            }
+            if ((filterMask & (1 << IDX_CONTENT_TYPES)) != 0)
+            {
+                if (idx.singleContentTypeId >= 0)
+                {
+                    constContentTypeId = idx.singleContentTypeId;
+                }
+                else
+                {
+                    contentTypeIds = fCols[IDX_CONTENT_TYPES];
+                }
             }
         }
         else
         {
+            timeOffsets = FastIntegerCodec.decompress(fallbackRc.getCompTimeOffsets());
+            runTimes = FastIntegerCodec.decompress(fallbackRc.getCompRunTimes());
             constStatus = -1;
             statusCodes = FastIntegerCodec.decompress(fallbackRc.getCompResponseCodes());
-        }
-
-        // Read filter columns upfront only if actively filtered (or resolve via O(1) chunk hints)
-        int[] timerIds = null;
-        final int constTimerId = (idx != null) ? idx.singleTimerId : -1;
-        if (filter.timerIds != null && constTimerId < 0)
-        {
-            timerIds = (idx != null)
-                ? readDecompressedColumn(idx, IDX_TIMER_IDS)
-                : FastIntegerCodec.decompress(fallbackRc.getCompTimerNameIds());
-        }
-
-        int[] agentIds = null;
-        final int constAgentId = (idx != null) ? idx.singleAgentId : -1;
-        if (filter.agentTestCaseIds != null && constAgentId < 0)
-        {
-            agentIds = (idx != null)
-                ? readDecompressedColumn(idx, IDX_AGENT_IDS)
-                : FastIntegerCodec.decompress(fallbackRc.getCompAgentTestCaseIds());
-        }
-
-        int[] usedIpIds = null;
-        int constUsedIpId = (idx != null && idx.singleUsedIpId >= 0) ? idx.singleUsedIpId : -1;
-        if (filter.usedIpIds != null && constUsedIpId < 0)
-        {
-            usedIpIds = (idx != null)
-                ? readDecompressedColumn(idx, IDX_USED_IPS)
-                : FastIntegerCodec.decompress(fallbackRc.getCompUsedIps());
-            if (idx != null && idx.singleUsedIpId >= 0)
+            if (filter.timerIds != null)
             {
-                constUsedIpId = idx.singleUsedIpId;
-                usedIpIds = null;
+                timerIds = FastIntegerCodec.decompress(fallbackRc.getCompTimerNameIds());
             }
-        }
-
-        int[] methodIds = null;
-        int constMethodId = (idx != null && idx.singleMethodId >= 0) ? idx.singleMethodId : -1;
-        if (filter.httpMethodIds != null && constMethodId < 0)
-        {
-            methodIds = (idx != null)
-                ? readDecompressedColumn(idx, IDX_HTTP_METHODS)
-                : FastIntegerCodec.decompress(fallbackRc.getCompHttpMethods());
-            if (idx != null && idx.singleMethodId >= 0)
+            if (filter.agentTestCaseIds != null)
             {
-                constMethodId = idx.singleMethodId;
-                methodIds = null;
+                agentIds = FastIntegerCodec.decompress(fallbackRc.getCompAgentTestCaseIds());
             }
-        }
-
-        int[] contentTypeIds = null;
-        int constContentTypeId = (idx != null && idx.singleContentTypeId >= 0) ? idx.singleContentTypeId : -1;
-        if (filter.contentTypeIds != null && constContentTypeId < 0)
-        {
-            contentTypeIds = (idx != null)
-                ? readDecompressedColumn(idx, IDX_CONTENT_TYPES)
-                : FastIntegerCodec.decompress(fallbackRc.getCompContentTypes());
-            if (idx != null && idx.singleContentTypeId >= 0)
+            if (filter.usedIpIds != null)
             {
-                constContentTypeId = idx.singleContentTypeId;
-                contentTypeIds = null;
+                usedIpIds = FastIntegerCodec.decompress(fallbackRc.getCompUsedIps());
+            }
+            if (filter.httpMethodIds != null)
+            {
+                methodIds = FastIntegerCodec.decompress(fallbackRc.getCompHttpMethods());
+            }
+            if (filter.contentTypeIds != null)
+            {
+                contentTypeIds = FastIntegerCodec.decompress(fallbackRc.getCompContentTypes());
             }
         }
 
@@ -3409,21 +3790,30 @@ public class ColumnarQueryEngine
             {
                 if (idx != null)
                 {
-                    if (timerIds == null && constTimerId < 0) timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
-                    if (agentIds == null && constAgentId < 0) agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
-                    if (usedIpIds == null && constUsedIpId < 0) usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
-                    if (methodIds == null && constMethodId < 0) methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
-                    if (contentTypeIds == null && constContentTypeId < 0) contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
-                    bytesSent = readDecompressedColumn(idx, IDX_BYTES_SENT);
-                    bytesReceived = readDecompressedColumn(idx, IDX_BYTES_RECEIVED);
-                    dnsTimes = readDecompressedColumn(idx, IDX_DNS_TIMES);
-                    connectTimes = readDecompressedColumn(idx, IDX_CONNECT_TIMES);
-                    sendTimes = readDecompressedColumn(idx, IDX_SEND_TIMES);
-                    busyTimes = readDecompressedColumn(idx, IDX_SERVER_BUSY_TIMES);
-                    receiveTimes = readDecompressedColumn(idx, IDX_RECEIVE_TIMES);
-                    ttfbTimes = readDecompressedColumn(idx, IDX_TTFB);
-                    ttlbTimes = readDecompressedColumn(idx, IDX_TTLB);
-                    userNumbers = readDecompressedColumn(idx, IDX_USER_NUMBERS);
+                    final int detailMask = computeMetricReadMask(
+                        SUMMARY_METRIC_MASK | (1 << IDX_USER_NUMBERS),
+                        true, timerIds, constTimerId,
+                        true, agentIds, constAgentId,
+                        true, usedIpIds, constUsedIpId,
+                        true, methodIds, constMethodId,
+                        true, contentTypeIds, constContentTypeId
+                    );
+                    final int[][] dCols = readDecompressedColumns(idx, detailMask);
+                    if ((detailMask & (1 << IDX_TIMER_IDS)) != 0) timerIds = dCols[IDX_TIMER_IDS];
+                    if ((detailMask & (1 << IDX_AGENT_IDS)) != 0) agentIds = dCols[IDX_AGENT_IDS];
+                    if ((detailMask & (1 << IDX_USED_IPS)) != 0) usedIpIds = dCols[IDX_USED_IPS];
+                    if ((detailMask & (1 << IDX_HTTP_METHODS)) != 0) methodIds = dCols[IDX_HTTP_METHODS];
+                    if ((detailMask & (1 << IDX_CONTENT_TYPES)) != 0) contentTypeIds = dCols[IDX_CONTENT_TYPES];
+                    bytesSent = dCols[IDX_BYTES_SENT];
+                    bytesReceived = dCols[IDX_BYTES_RECEIVED];
+                    dnsTimes = dCols[IDX_DNS_TIMES];
+                    connectTimes = dCols[IDX_CONNECT_TIMES];
+                    sendTimes = dCols[IDX_SEND_TIMES];
+                    busyTimes = dCols[IDX_SERVER_BUSY_TIMES];
+                    receiveTimes = dCols[IDX_RECEIVE_TIMES];
+                    ttfbTimes = dCols[IDX_TTFB];
+                    ttlbTimes = dCols[IDX_TTLB];
+                    userNumbers = dCols[IDX_USER_NUMBERS];
                 }
                 else
                 {
@@ -3544,20 +3934,42 @@ public class ColumnarQueryEngine
             failedRows = idx.failedRows;
             hasFailedRows = idx.hasFailedRows;
             int bounds = idx.statusCodeBounds;
+            int[] preReadStatus = null;
+            if (!noStatusFilter && bounds < 0)
+            {
+                preReadStatus = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
+                bounds = idx.statusCodeBounds;
+                if (canPruneByStatusBounds(bounds, hasFailedRows, filter))
+                {
+                    return 0;
+                }
+            }
+
+            final boolean needStatusCol = !noStatusFilter && preReadStatus == null
+                && !(bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds));
+            int mask = 0;
+            if (!allTimeMatch) mask |= (1 << IDX_TIME_OFFSETS);
+            if (!noMinRunTime) mask |= (1 << IDX_RUN_TIMES);
+            if (needStatusCol) mask |= (1 << IDX_RESPONSE_CODES);
+            if (!allTimerMatch && constTimerId < 0) mask |= (1 << IDX_TIMER_IDS);
+            if (!allAgentMatch && constAgentId < 0) mask |= (1 << IDX_AGENT_IDS);
+            if (!allUsedIpMatch && constUsedIpId < 0) mask |= (1 << IDX_USED_IPS);
+            if (!allMethodMatch && constMethodId < 0) mask |= (1 << IDX_HTTP_METHODS);
+            if (!allContentTypeMatch && constContentTypeId < 0) mask |= (1 << IDX_CONTENT_TYPES);
+
+            final int[][] cols = mask != 0 ? readDecompressedColumns(idx, mask) : null;
+
             if (noStatusFilter)
             {
                 constStatus = 200;
                 statusCodes = null;
             }
-            else if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
-            {
-                constStatus = unpackMinStatus(bounds);
-                statusCodes = null;
-            }
             else
             {
-                final int[] sc = readDecompressedColumn(idx, IDX_RESPONSE_CODES);
-                bounds = idx.statusCodeBounds;
+                if (needStatusCol)
+                {
+                    bounds = idx.statusCodeBounds;
+                }
                 if (bounds >= 0 && unpackMinStatus(bounds) == unpackMaxStatus(bounds))
                 {
                     constStatus = unpackMinStatus(bounds);
@@ -3566,42 +3978,48 @@ public class ColumnarQueryEngine
                 else
                 {
                     constStatus = -1;
-                    statusCodes = sc;
+                    statusCodes = preReadStatus != null ? preReadStatus : cols[IDX_RESPONSE_CODES];
                 }
             }
-            timeOffsets = allTimeMatch ? null : readDecompressedColumn(idx, IDX_TIME_OFFSETS);
-            runTimes = noMinRunTime ? null : readDecompressedColumn(idx, IDX_RUN_TIMES);
 
-            if (!allTimerMatch && constTimerId < 0) timerIds = readDecompressedColumn(idx, IDX_TIMER_IDS);
-            if (!allAgentMatch && constAgentId < 0) agentIds = readDecompressedColumn(idx, IDX_AGENT_IDS);
-            if (!allUsedIpMatch && constUsedIpId < 0)
+            timeOffsets = (mask & (1 << IDX_TIME_OFFSETS)) != 0 ? cols[IDX_TIME_OFFSETS] : null;
+            runTimes = (mask & (1 << IDX_RUN_TIMES)) != 0 ? cols[IDX_RUN_TIMES] : null;
+            if ((mask & (1 << IDX_TIMER_IDS)) != 0) timerIds = cols[IDX_TIMER_IDS];
+            if ((mask & (1 << IDX_AGENT_IDS)) != 0) agentIds = cols[IDX_AGENT_IDS];
+            if ((mask & (1 << IDX_USED_IPS)) != 0)
             {
-                usedIpIds = readDecompressedColumn(idx, IDX_USED_IPS);
                 if (idx.singleUsedIpId >= 0)
                 {
                     constUsedIpId = idx.singleUsedIpId;
-                    usedIpIds = null;
                     if (!filter.usedIpIds.contains(constUsedIpId)) return 0;
                 }
+                else
+                {
+                    usedIpIds = cols[IDX_USED_IPS];
+                }
             }
-            if (!allMethodMatch && constMethodId < 0)
+            if ((mask & (1 << IDX_HTTP_METHODS)) != 0)
             {
-                methodIds = readDecompressedColumn(idx, IDX_HTTP_METHODS);
                 if (idx.singleMethodId >= 0)
                 {
                     constMethodId = idx.singleMethodId;
-                    methodIds = null;
                     if (!filter.httpMethodIds.contains(constMethodId)) return 0;
                 }
+                else
+                {
+                    methodIds = cols[IDX_HTTP_METHODS];
+                }
             }
-            if (!allContentTypeMatch && constContentTypeId < 0)
+            if ((mask & (1 << IDX_CONTENT_TYPES)) != 0)
             {
-                contentTypeIds = readDecompressedColumn(idx, IDX_CONTENT_TYPES);
                 if (idx.singleContentTypeId >= 0)
                 {
                     constContentTypeId = idx.singleContentTypeId;
-                    contentTypeIds = null;
                     if (!filter.contentTypeIds.contains(constContentTypeId)) return 0;
+                }
+                else
+                {
+                    contentTypeIds = cols[IDX_CONTENT_TYPES];
                 }
             }
         }
@@ -3931,14 +4349,22 @@ public class ColumnarQueryEngine
 
                 final RequestChunk fallbackRc = (idx == null) ? RequestChunkHandler.loadSelectedColumns(chunk, reqMask) : null;
                 final long baseTime = chunk.getMinTime();
+                final int[][] pass1Cols = (idx != null)
+                    ? readDecompressedColumns(
+                        idx,
+                        (1 << IDX_TIME_OFFSETS)
+                        | (1 << IDX_USER_NUMBERS)
+                        | (idx.singleAgentId < 0 ? (1 << IDX_AGENT_IDS) : 0)
+                    )
+                    : null;
                 final int[] timeOffsets = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_TIME_OFFSETS)
+                    ? pass1Cols[IDX_TIME_OFFSETS]
                     : FastIntegerCodec.decompress(fallbackRc.getCompTimeOffsets());
                 final int[] agentIds = (idx != null)
-                    ? (idx.singleAgentId >= 0 ? null : readDecompressedColumn(idx, IDX_AGENT_IDS))
+                    ? (idx.singleAgentId >= 0 ? null : pass1Cols[IDX_AGENT_IDS])
                     : FastIntegerCodec.decompress(fallbackRc.getCompAgentTestCaseIds());
                 final int[] userNums = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_USER_NUMBERS)
+                    ? pass1Cols[IDX_USER_NUMBERS]
                     : FastIntegerCodec.decompress(fallbackRc.getCompUserNumbers());
 
                 // First pass: check if this chunk contains any rows for our target virtual user in the time window
@@ -3967,50 +4393,58 @@ public class ColumnarQueryEngine
                 }
 
                 // Decompress the remaining columns and load forensic tail only for this matching chunk
+                final int pass2Mask = (1 << IDX_RUN_TIMES)
+                                      | (1 << IDX_RESPONSE_CODES)
+                                      | SUMMARY_METRIC_MASK
+                                      | (1 << IDX_HTTP_METHODS)
+                                      | (1 << IDX_CONTENT_TYPES)
+                                      | (1 << IDX_USED_IPS)
+                                      | (idx != null && idx.singleTimerId < 0 ? (1 << IDX_TIMER_IDS) : 0);
+                final int[][] pass2Cols = (idx != null) ? readDecompressedColumns(idx, pass2Mask) : null;
                 final int[] timerIds = (idx != null)
-                    ? (idx.singleTimerId >= 0 ? null : readDecompressedColumn(idx, IDX_TIMER_IDS))
+                    ? (idx.singleTimerId >= 0 ? null : pass2Cols[IDX_TIMER_IDS])
                     : FastIntegerCodec.decompress(fallbackRc.getCompTimerNameIds());
                 final int[] runTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_RUN_TIMES)
+                    ? pass2Cols[IDX_RUN_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompRunTimes());
                 final int[] statusCodes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_RESPONSE_CODES)
+                    ? pass2Cols[IDX_RESPONSE_CODES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompResponseCodes());
                 final int[] bytesSent = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_BYTES_SENT)
+                    ? pass2Cols[IDX_BYTES_SENT]
                     : FastIntegerCodec.decompress(fallbackRc.getCompBytesSent());
                 final int[] bytesReceived = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_BYTES_RECEIVED)
+                    ? pass2Cols[IDX_BYTES_RECEIVED]
                     : FastIntegerCodec.decompress(fallbackRc.getCompBytesReceived());
                 final int[] dnsTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_DNS_TIMES)
+                    ? pass2Cols[IDX_DNS_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompDnsTimes());
                 final int[] connectTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_CONNECT_TIMES)
+                    ? pass2Cols[IDX_CONNECT_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompConnectTimes());
                 final int[] sendTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_SEND_TIMES)
+                    ? pass2Cols[IDX_SEND_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompSendTimes());
                 final int[] busyTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_SERVER_BUSY_TIMES)
+                    ? pass2Cols[IDX_SERVER_BUSY_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompServerBusyTimes());
                 final int[] receiveTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_RECEIVE_TIMES)
+                    ? pass2Cols[IDX_RECEIVE_TIMES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompReceiveTimes());
                 final int[] ttfbTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_TTFB)
+                    ? pass2Cols[IDX_TTFB]
                     : FastIntegerCodec.decompress(fallbackRc.getCompTimeToFirstBytes());
                 final int[] ttlbTimes = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_TTLB)
+                    ? pass2Cols[IDX_TTLB]
                     : FastIntegerCodec.decompress(fallbackRc.getCompTimeToLastBytes());
                 final int[] methodIds = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_HTTP_METHODS)
+                    ? pass2Cols[IDX_HTTP_METHODS]
                     : FastIntegerCodec.decompress(fallbackRc.getCompHttpMethods());
                 final int[] contentTypeIds = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_CONTENT_TYPES)
+                    ? pass2Cols[IDX_CONTENT_TYPES]
                     : FastIntegerCodec.decompress(fallbackRc.getCompContentTypes());
                 final int[] usedIpIds = (idx != null)
-                    ? readDecompressedColumn(idx, IDX_USED_IPS)
+                    ? pass2Cols[IDX_USED_IPS]
                     : FastIntegerCodec.decompress(fallbackRc.getCompUsedIps());
                 final RoaringBitmap failedRows = (idx != null) ? idx.failedRows : fallbackRc.getFailedRows();
                 final Map<Integer, RequestChunk.ForensicDetails> forensics = RequestChunk.loadForensicDetails(chunk);

@@ -196,4 +196,56 @@ public class FastIntegerCodecTest
         Assert.assertTrue(restored.getUsedIpIds().contains(usedIpId));
         Assert.assertFalse(restored.getUsedIpIds().contains(methodId));
     }
+
+    @Test
+    public void testDecompressToWithBoundedLengthOversizedBuffer()
+    {
+        // Exercise constant-RLE, exact 128-aligned FastPFOR128, and non-aligned VariableByte tail
+        final int[][] samples = new int[3][];
+
+        samples[0] = new int[64_000];
+        java.util.Arrays.fill(samples[0], 200);
+
+        samples[1] = new int[64_000];
+        final Random random = new Random(99L);
+        for (int i = 0; i < samples[1].length; i++)
+        {
+            samples[1][i] = random.nextInt(5000);
+        }
+
+        samples[2] = new int[1_005];
+        for (int i = 0; i < samples[2].length; i++)
+        {
+            samples[2][i] = (i * 17) % 973;
+        }
+
+        final int[] reuseBuf = new int[64_000];
+        final int[] oversized = new int[70_000];
+
+        for (int s = 0; s < samples.length; s++)
+        {
+            final int[] original = samples[s];
+            final int[] compressed = FastIntegerCodec.compress(original);
+
+            java.util.Arrays.fill(oversized, 0xDEAD_BEEF);
+            System.arraycopy(compressed, 0, oversized, 0, compressed.length);
+
+            Assert.assertEquals(FastIntegerCodec.isConstant(compressed),
+                                FastIntegerCodec.isConstant(oversized, compressed.length));
+            if (s == 0)
+            {
+                Assert.assertTrue(FastIntegerCodec.isConstant(oversized, compressed.length));
+                Assert.assertFalse("Unbounded check must not treat oversized scratch buffer as 3-word constant tuple",
+                                   FastIntegerCodec.isConstant(oversized));
+            }
+
+            java.util.Arrays.fill(reuseBuf, -1);
+            final int[] out = FastIntegerCodec.decompressTo(oversized, compressed.length, reuseBuf);
+            Assert.assertSame(reuseBuf, out);
+            for (int i = 0; i < original.length; i++)
+            {
+                Assert.assertEquals("Mismatch at sample " + s + " index " + i, original[i], out[i]);
+            }
+        }
+    }
 }

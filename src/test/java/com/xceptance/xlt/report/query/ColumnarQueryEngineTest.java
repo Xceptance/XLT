@@ -898,4 +898,193 @@ public class ColumnarQueryEngineTest
             });
         }
     }
+
+    @Test
+    public void testCoalescedAndConstantColumnOptimizationsMatchUnindexedMode() throws Exception
+    {
+        final File cacheDir = tempFolder.newFolder("cache-coalesced");
+        final File resultsDir = tempFolder.newFolder("results-coalesced");
+
+        final TelemetryIngestionCollector memCollector = new TelemetryIngestionCollector();
+        final TelemetryIngestionCollector diskCollector = new TelemetryIngestionCollector(cacheDir);
+
+        // Thread 1 produces a constant-heavy chunk (all status=200, GET, text/html, 10.0.0.1, dns=0, connect=0)
+        final Runnable chunk1Task = () -> {
+            for (int i = 0; i < 120; i++)
+            {
+                final RequestData r = new RequestData("Browse");
+                r.setRawName("Browse.1");
+                r.setTime(BASE_TIME + i * 50L);
+                r.setRunTime(40 + (i % 25));
+                r.setResponseCode(200);
+                r.setFailed(false);
+                r.setAgentName("agent-1");
+                r.setTransactionName("TBrowse");
+                r.setTestUserNumber("0");
+                r.setHttpMethod("GET");
+                r.setContentType("text/html");
+                r.setUsedIpAddress("10.0.0.1");
+                r.setUrl("https://shop.example.com/browse?p=" + (i % 15));
+                r.setBytesSent(180);
+                r.setBytesReceived(2048 + i);
+                r.setDnsTime(0);
+                r.setConnectTime(0);
+                r.setSendTime(1);
+                r.setServerBusyTime(30 + (i % 20));
+                r.setReceiveTime(5);
+                r.setTimeToFirstBytes(35);
+                r.setTimeToLastBytes(40 + (i % 25));
+                memCollector.collect(r);
+                diskCollector.collect(r);
+            }
+        };
+
+        // Thread 2 produces a mixed chunk (200 & 503, GET & POST, varied IPs/content-types/network timings)
+        final Runnable chunk2Task = () -> {
+            final TransactionData tx = new TransactionData("TCheckout");
+            tx.setTime(BASE_TIME + 10_000L);
+            tx.setRunTime(4_000);
+            tx.setFailed(true);
+            tx.setFailedActionName("Checkout");
+            tx.setFailureStackTrace("java.lang.RuntimeException: 503");
+            tx.setAgentName("agent-2");
+            tx.setTransactionName("TCheckout");
+            tx.setTestUserNumber("3");
+            memCollector.collect(tx);
+            diskCollector.collect(tx);
+
+            for (int i = 0; i < 120; i++)
+            {
+                final boolean isErr = (i % 12 == 0);
+                final RequestData r = createRequest(
+                    isErr ? "Checkout" : "Cart",
+                    isErr ? "Checkout.submit" : "Cart.view",
+                    BASE_TIME + 10_050L + i * 30L,
+                    isErr ? (1200 + i * 5) : (85 + (i % 40)),
+                    isErr ? 503 : 200,
+                    isErr,
+                    "agent-2",
+                    "TCheckout",
+                    String.valueOf(i % 4),
+                    (i % 3 == 0) ? "POST" : "GET",
+                    (i % 2 == 0) ? "application/json" : "text/html",
+                    (i % 2 == 0) ? "10.0.0.2" : "10.0.0.3",
+                    "https://shop.example.com/checkout/" + (i % 30),
+                    "req-" + i,
+                    "resp-" + i,
+                    (i % 3 == 0) ? "item=" + i : ""
+                );
+                memCollector.collect(r);
+                diskCollector.collect(r);
+            }
+        };
+
+        final Thread t1 = new Thread(chunk1Task, "ingest-chunk1");
+        final Thread t2 = new Thread(chunk2Task, "ingest-chunk2");
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        try (final TelemetryStore memStorage = memCollector.finish();
+             final TelemetryStore builtDisk = diskCollector.finish())
+        {
+            builtDisk.saveToDirectory(cacheDir);
+            try (final TelemetryStore diskStorage = TelemetryStore.loadFromDirectory(cacheDir))
+            {
+                final ColumnarQueryEngine refEngine = new ColumnarQueryEngine(memStorage, resultsDir, false, false);
+                final ColumnarQueryEngine eagerDiskEngine = new ColumnarQueryEngine(diskStorage, resultsDir, true, false);
+                final ColumnarQueryEngine lazyDiskEngine = new ColumnarQueryEngine(diskStorage, resultsDir, false, false);
+
+                assertEquals("DISK", refEngine.getMemoryMode());
+                assertEquals("INDEXED", eagerDiskEngine.getMemoryMode());
+
+                final MetadataResponse refMeta = refEngine.getMetadata();
+                final MetadataResponse eagerMeta = eagerDiskEngine.getMetadata();
+                assertEquals(refMeta.totalRecords(), eagerMeta.totalRecords());
+                assertEquals(refMeta.timers(), eagerMeta.timers());
+                assertEquals(refMeta.httpMethods(), eagerMeta.httpMethods());
+                assertEquals(refMeta.contentTypes(), eagerMeta.contentTypes());
+                assertEquals(refMeta.usedIps(), eagerMeta.usedIps());
+
+                final List<QueryModels.DashboardQuerySpec> dashSpecs = List.of(
+                    new QueryModels.DashboardQuerySpec(
+                        "R", 0L, 0L, 1000,
+                        null, null, null, null, null, null, null,
+                        null, null, false, null, "USED_IP", "TIMER"
+                    ),
+                    new QueryModels.DashboardQuerySpec(
+                        "R", 0L, 0L, 1000,
+                        null, null, null, null, null, List.of("POST"), null,
+                        500, 599, true, 500, "HTTP_METHOD", "CONTENT_TYPE"
+                    ),
+                    new QueryModels.DashboardQuerySpec(
+                        "R", BASE_TIME + 1000L, BASE_TIME + 13_000L, 2000,
+                        null, null, null, null, List.of("10.0.0.1"), List.of("GET"), List.of("text/html"),
+                        200, 299, false, null, "NONE", "TIMER"
+                    )
+                );
+
+                for (final QueryModels.DashboardQuerySpec spec : dashSpecs)
+                {
+                    final QueryModels.DashboardResponse expected = refEngine.queryDashboard(spec);
+                    for (final ColumnarQueryEngine candidate : List.of(eagerDiskEngine, lazyDiskEngine))
+                    {
+                        final QueryModels.DashboardResponse actual = candidate.queryDashboard(spec);
+                        assertEquals(expected.timeSeries().rowsMatched(), actual.timeSeries().rowsMatched());
+                        assertEquals(expected.timeSeries().bucketCount(), actual.timeSeries().bucketCount());
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().count(), actual.timeSeries().count());
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().errors(), actual.timeSeries().errors());
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().bytesSent(), actual.timeSeries().bytesSent());
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().bytesReceived(), actual.timeSeries().bytesReceived());
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().avgDns(), actual.timeSeries().avgDns(), 0.001);
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().avgConnect(), actual.timeSeries().avgConnect(), 0.001);
+                        org.junit.Assert.assertArrayEquals(expected.timeSeries().p95(), actual.timeSeries().p95(), 0.001);
+                        assertEquals(expected.summaryTable().totalRowsMatched(), actual.summaryTable().totalRowsMatched());
+                        assertEquals(expected.summaryTable().rows(), actual.summaryTable().rows());
+                        assertEquals(expected.summaryTable().overall(), actual.summaryTable().overall());
+                    }
+                }
+
+                // Standalone TimeSeries, SummaryTable, Inspect, and Session checks
+                final TimeSeriesQuerySpec tsSpec = new TimeSeriesQuerySpec(
+                    "R", 0L, 0L, 1000,
+                    null, null, null, null, null, null, null,
+                    null, null, false, null, "USED_IP"
+                );
+                final TimeSeriesResponse refTs = refEngine.queryTimeSeries(tsSpec);
+                final TimeSeriesResponse eagerTs = eagerDiskEngine.queryTimeSeries(tsSpec);
+                assertEquals(refTs.rowsMatched(), eagerTs.rowsMatched());
+                org.junit.Assert.assertArrayEquals(refTs.count(), eagerTs.count());
+                assertEquals(refTs.series().size(), eagerTs.series().size());
+
+                final SummaryTableQuerySpec sumSpec = new SummaryTableQuerySpec(
+                    "R", 0L, 0L, null, null, null, null, null, null, null,
+                    null, null, false, null, "CONTENT_TYPE"
+                );
+                final SummaryTableResponse refSum = refEngine.querySummaryTable(sumSpec);
+                final SummaryTableResponse eagerSum = eagerDiskEngine.querySummaryTable(sumSpec);
+                assertEquals(refSum.totalRowsMatched(), eagerSum.totalRowsMatched());
+                assertEquals(refSum.rows(), eagerSum.rows());
+
+                final InspectQuerySpec inspSpec = new InspectQuerySpec(
+                    "SLOWEST_REQUESTS", 10, 0L, 0L,
+                    null, null, null, null, null, null, null,
+                    null, null, false, null
+                );
+                final InspectResponse refInsp = refEngine.inspectOutliers(inspSpec);
+                final InspectResponse eagerInsp = eagerDiskEngine.inspectOutliers(inspSpec);
+                assertEquals(refInsp.totalMatchingCount(), eagerInsp.totalMatchingCount());
+                assertEquals(refInsp.records(), eagerInsp.records());
+
+                final SessionQuerySpec sessSpec = new SessionQuerySpec(
+                    "agent-2", "TCheckout", "3", BASE_TIME + 10_500L, 10_000L
+                );
+                final SessionResponse refSess = refEngine.traceUserSession(sessSpec);
+                final SessionResponse eagerSess = eagerDiskEngine.traceUserSession(sessSpec);
+                assertEquals(refSess.items().size(), eagerSess.items().size());
+                assertEquals(refSess.items(), eagerSess.items());
+            }
+        }
+    }
 }
