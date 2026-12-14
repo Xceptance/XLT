@@ -1028,4 +1028,180 @@ public class ModernComparisonReportGeneratorTest
         assertEquals(Boolean.FALSE, items.get(1).get("isAggregate"));
         assertEquals(5, ((Number) ((List<Map<String, Object>>) items.get(1).get("runs")).get(0).get("count")).intValue());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDiffBundlesSelfContainedTimeSeriesShardsAndSummaryTimeSeries() throws Exception
+    {
+        final File run1Dir = tempFolder.newFolder("ts-run-1");
+        final File run2Dir = tempFolder.newFolder("ts-run-2");
+        final File outDir = tempFolder.newFolder("ts-diff-out");
+
+        final String xmlTemplate = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testreport>
+              <configuration><projectName>OverlayShop</projectName></configuration>
+              <general>
+                <startTime>%s</startTime>
+                <endTime>%s</endTime>
+                <duration>120</duration>
+                <maxConcurrentUsers>%d</maxConcurrentUsers>
+              </general>
+              <summary>
+                <transactions><name>All Transactions</name><count>100</count><mean>%d</mean><min>50</min><max>400</max></transactions>
+                <timeSeries>
+                  <interval>60</interval>
+                  <buckets>2</buckets>
+                  <sourceResolution>1</sourceResolution>
+                  <rows>
+                    <row>
+                      <elapsed>0</elapsed>
+                      <time>%s</time>
+                      <transactionMean>%d</transactionMean>
+                      <transactionCountPerSecond>1.5</transactionCountPerSecond>
+                      <transactionErrorsPerSecond>0.0</transactionErrorsPerSecond>
+                      <actionMean>80</actionMean>
+                      <actionCountPerSecond>3.0</actionCountPerSecond>
+                      <actionErrorsPerSecond>0.0</actionErrorsPerSecond>
+                      <requestMean>25</requestMean>
+                      <requestCountPerSecond>12.0</requestCountPerSecond>
+                      <requestErrorsPerSecond>0.0</requestErrorsPerSecond>%s
+                    </row>
+                    <row>
+                      <elapsed>60</elapsed>
+                      <time>%s</time>
+                      <transactionMean>%d</transactionMean>
+                      <transactionCountPerSecond>2.0</transactionCountPerSecond>
+                      <transactionErrorsPerSecond>0.1</transactionErrorsPerSecond>
+                      <actionMean>95</actionMean>
+                      <actionCountPerSecond>3.5</actionCountPerSecond>
+                      <actionErrorsPerSecond>0.1</actionErrorsPerSecond>
+                      <requestMean>30</requestMean>
+                      <requestCountPerSecond>15.0</requestCountPerSecond>
+                      <requestErrorsPerSecond>0.0</requestErrorsPerSecond>%s
+                    </row>
+                  </rows>
+                </timeSeries>
+              </summary>
+              <transactions>
+                <transaction><name>TBrowse</name><count>100</count><mean>%d</mean><min>50</min><max>400</max></transaction>
+              </transactions>
+              <actions/>
+              <requests/>
+            </testreport>
+            """;
+
+        final File xml1File = new File(run1Dir, XltConstants.LOAD_REPORT_XML_FILENAME);
+        final File xml2File = new File(run2Dir, XltConstants.LOAD_REPORT_XML_FILENAME);
+        Files.writeString(xml1File.toPath(),
+                          String.format(Locale.US, xmlTemplate,
+                                        "2026-09-24 08:00:00 UTC", "2026-09-24 08:02:00 UTC", 45,
+                                        200, "2026-09-24 08:00:00 UTC", 190, "\n                      <concurrentUsers>30</concurrentUsers>",
+                                        "2026-09-24 08:01:00 UTC", 210, "\n                      <concurrentUsers>45</concurrentUsers>", 200),
+                          StandardCharsets.UTF_8);
+        Files.writeString(xml2File.toPath(),
+                          String.format(Locale.US, xmlTemplate,
+                                        "2026-09-25 10:00:00 UTC", "2026-09-25 10:02:00 UTC", 50,
+                                        260, "2026-09-25 10:00:00 UTC", 240, "",
+                                        "2026-09-25 10:01:00 UTC", 280, "", 260),
+                          StandardCharsets.UTF_8);
+
+        // Run 1 uses modern sharded charts/series/transactions-0.js
+        final File run1SeriesDir = new File(run1Dir, "charts/series");
+        assertTrue(run1SeriesDir.mkdirs());
+        final String run1ShardContent =
+            "window.__xltRegisterChartSeriesBatch&&window.__xltRegisterChartSeriesBatch("
+            + "{\"charts/transactions/All Transactions.json\":{\"t0\":1790236800000,\"s\":1000,\"d\":[[0,190,100,300,1.5],[60,210,120,340,2.0]]},"
+            + "\"charts/transactions/TBrowse.json\":{\"t0\":1790236800000,\"s\":1000,\"d\":[[0,185,95,290,1.4],[60,205,110,330,1.9]]}});\n";
+        Files.writeString(new File(run1SeriesDir, "transactions-0.js").toPath(), run1ShardContent, StandardCharsets.UTF_8);
+
+        // Run 2 uses legacy loose charts/transactions/*.json files
+        final File run2TxChartsDir = new File(run2Dir, "charts/transactions");
+        assertTrue(run2TxChartsDir.mkdirs());
+        final File run2AllJson = new File(run2TxChartsDir, "All Transactions.json");
+        final File run2BrowseJson = new File(run2TxChartsDir, "TBrowse.json");
+        Files.writeString(run2AllJson.toPath(),
+                          "[[1790330400000,240,110,360,1.6],[1790330460000,280,140,420,2.1]]",
+                          StandardCharsets.UTF_8);
+        Files.writeString(run2BrowseJson.toPath(),
+                          "[[1790330400000,235,105,355,1.5],[1790330460000,275,135,410,2.0]]",
+                          StandardCharsets.UTF_8);
+
+        final Document doc1 = ModernReportGenerator.parseXmlDocument(xml1File);
+        final Document doc2 = ModernReportGenerator.parseXmlDocument(xml2File);
+        final List<ModernComparisonReportGenerator.RunInput> inputs = List.of(
+            new ModernComparisonReportGenerator.RunInput("run-1", run1Dir, doc1),
+            new ModernComparisonReportGenerator.RunInput("run-2", run2Dir, doc2));
+
+        new ModernComparisonReportGenerator().generateFromTestReports("diff", "OverlayShop", inputs, new File("config"), outDir, false);
+
+        // Source legacy JSON files must remain completely untouched
+        assertTrue("Source loose JSON files must not be modified or deleted", run2AllJson.isFile());
+        assertTrue("Source loose JSON files must not be modified or deleted", run2BrowseJson.isFile());
+
+        // Self-contained sharded bundles and dynamic chart JS must exist in diff output
+        final File outShard0 = new File(outDir, "charts/series/r0-transactions-0.js");
+        final File outShard1 = new File(outDir, "charts/series/r1-transactions-0.js");
+        assertTrue("Expected self-contained shard for run 0", outShard0.isFile());
+        assertTrue("Expected self-contained shard for run 1", outShard1.isFile());
+        assertTrue("Expected comparison-dynamic-chart.js asset", new File(outDir, "js/comparison-dynamic-chart.js").isFile());
+
+        final String shard0Raw = Files.readString(outShard0.toPath(), StandardCharsets.UTF_8);
+        final String shard1Raw = Files.readString(outShard1.toPath(), StandardCharsets.UTF_8);
+        assertTrue(shard0Raw.startsWith("window.__xltRegisterComparisonSeriesBatch&&window.__xltRegisterComparisonSeriesBatch(0,{"));
+        assertTrue(shard1Raw.startsWith("window.__xltRegisterComparisonSeriesBatch&&window.__xltRegisterComparisonSeriesBatch(1,{"));
+        assertTrue(shard1Raw.contains("\"t0\":1790330400000"));
+
+        // Metadata capability flag and maxConcurrentUsers
+        final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
+        final Map<String, Object> caps = (Map<String, Object>) meta.get("capabilities");
+        assertEquals(Boolean.TRUE, caps.get("hasTimeSeries"));
+        final List<Map<String, Object>> metaRuns = (List<Map<String, Object>>) meta.get("runs");
+        assertEquals(45, ((Number) metaRuns.get(0).get("maxConcurrentUsers")).intValue());
+        assertEquals(50, ((Number) metaRuns.get(1).get("maxConcurrentUsers")).intValue());
+
+        // Overview summary timeSeries bundled compactly (run 0 with concurrentUsers, run 1 legacy without)
+        final Map<String, Object> overview = readJsBundle(new File(outDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        final List<Map<String, Object>> ovTs = (List<Map<String, Object>>) overview.get("timeSeries");
+        assertNotNull(ovTs);
+        assertEquals(2, ovTs.size());
+        assertEquals(60, ((Number) ovTs.get(0).get("interval")).intValue());
+        assertEquals(Boolean.TRUE, ovTs.get(0).get("hasConcurrentUsers"));
+        assertNull(ovTs.get(1).get("hasConcurrentUsers"));
+        final List<List<Number>> ovRows0 = (List<List<Number>>) ovTs.get(0).get("rows");
+        final List<List<Number>> ovRows1 = (List<List<Number>>) ovTs.get(1).get("rows");
+        assertEquals(2, ovRows0.size());
+        assertEquals(11, ovRows0.get(0).size());
+        assertEquals(30, ovRows0.get(0).get(10).intValue());
+        assertEquals(45, ovRows0.get(1).get(10).intValue());
+        assertEquals(10, ovRows1.get(0).size());
+        assertEquals(190, ovRows0.get(0).get(1).intValue());
+
+        // Transaction items carry seriesKey and per-run seriesShard pointers
+        final Map<String, Object> txBundle = readJsBundle(new File(outDir, "js/transactions-data.js"), "XLT_TRANSACTIONS");
+        final List<Map<String, Object>> txItems = (List<Map<String, Object>>) txBundle.get("items");
+        final Map<String, Object> browse = findByName(txItems, "TBrowse");
+        assertNotNull(browse);
+        assertEquals("charts/transactions/TBrowse.json", browse.get("seriesKey"));
+        final List<Map<String, Object>> browseRuns = (List<Map<String, Object>>) browse.get("runs");
+        assertEquals("charts/series/r0-transactions-0.js", browseRuns.get(0).get("seriesShard"));
+        assertEquals("charts/series/r1-transactions-0.js", browseRuns.get(1).get("seriesShard"));
+
+        // Trend reports must skip time-series bundling altogether
+        final File trendOutDir = tempFolder.newFolder("ts-trend-out");
+        new ModernComparisonReportGenerator().generateFromTestReports("trend", "OverlayShop", inputs, new File("config"), trendOutDir, false);
+        assertFalse("Trend reports should not copy charts/series shards", new File(trendOutDir, "charts/series").exists());
+        final Map<String, Object> trendMeta = readJsBundle(new File(trendOutDir, "js/report-meta.js"), "XLT_META");
+        assertEquals(Boolean.FALSE, ((Map<String, Object>) trendMeta.get("capabilities")).get("hasTimeSeries"));
+        final Map<String, Object> trendOverview = readJsBundle(new File(trendOutDir, "js/overview-data.js"), "XLT_OVERVIEW");
+        assertNull("Trend overview should omit timeSeries", trendOverview.get("timeSeries"));
+        final Map<String, Object> trendTx = readJsBundle(new File(trendOutDir, "js/transactions-data.js"), "XLT_TRANSACTIONS");
+        final Map<String, Object> trendBrowse = findByName((List<Map<String, Object>>) trendTx.get("items"), "TBrowse");
+        assertNull(trendBrowse.get("seriesKey"));
+
+        // Classic cleanup removes self-contained diff shards and comparison-dynamic-chart.js
+        ModernComparisonReportGenerator.cleanStaleModernArtifacts(outDir, List.of("index.html"));
+        assertFalse(new File(outDir, "charts/series").exists());
+        assertFalse(new File(outDir, "js/comparison-dynamic-chart.js").exists());
+    }
 }

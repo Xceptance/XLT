@@ -59,7 +59,10 @@ function createMockElement(tagName, opts = {}) {
     textContent: opts.textContent || "",
     innerHTML: opts.innerHTML || "",
     hidden: Boolean(opts.hidden),
-    style: opts.style ? { ...opts.style } : {},
+    style: Object.assign(
+      { setProperty(k, v) { this[k] = v; } },
+      opts.style || {}
+    ),
     children: opts.children ? [...opts.children] : [],
     parentNode: null,
     isConnected: true,
@@ -94,6 +97,17 @@ function createMockElement(tagName, opts = {}) {
       }
       child.parentNode = el;
       el.children.push(child);
+      return child;
+    },
+    insertBefore(child, refNode) {
+      if (child.parentNode && child.parentNode.children) {
+        const oldIdx = child.parentNode.children.indexOf(child);
+        if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+      }
+      child.parentNode = el;
+      const idx = refNode ? el.children.indexOf(refNode) : -1;
+      if (idx >= 0) el.children.splice(idx, 0, child);
+      else el.children.push(child);
       return child;
     },
     removeChild(child) {
@@ -182,6 +196,12 @@ function matchesSimpleSelector(el, selector) {
     if (s === "[data-copy-table], [data-table]") return el.hasAttribute("data-copy-table") || el.hasAttribute("data-table");
     if (s.startsWith("#")) return el.id === s.slice(1);
     if (s.startsWith(".")) return el.classList.contains(s.slice(1));
+    if (s.includes("[") && s.endsWith("]") && !s.startsWith("[")) {
+      const bIdx = s.indexOf("[");
+      const tag = s.slice(0, bIdx);
+      const attrPart = s.slice(bIdx);
+      return (!tag || el.tagName.toLowerCase() === tag.toLowerCase()) && matchesSimpleSelector(el, attrPart);
+    }
     if (s.startsWith("[") && s.endsWith("]")) {
       const eq = s.indexOf("=");
       if (eq === -1) return el.hasAttribute(s.slice(1, -1));
@@ -222,7 +242,16 @@ function createSandbox(overrides = {}) {
     dispatchEvent(evt) {
       (docListeners.get(evt.type) || []).forEach((fn) => fn(evt));
     },
-    getElementById(id) { return byId.get(id) || null; },
+    getElementById(id) {
+      if (byId.has(id)) return byId.get(id);
+      for (const root of byId.values()) {
+        if (root && typeof root.querySelector === "function") {
+          const found = root.querySelector("#" + id);
+          if (found) return found;
+        }
+      }
+      return null;
+    },
     querySelector(sel) {
       const list = this.querySelectorAll(sel);
       return list.length ? list[0] : null;
@@ -1381,4 +1410,344 @@ test("chart-lightbox.js & workbench.js: lightbox follows exact workbench order, 
   lbNext.dispatchEvent({ type: "click" });
   assert.equal(lbTitle.textContent, "Action_03 — Overview");
   assert.equal(lbCounter.textContent, "Action 3 of 38");
+});
+
+test("comparison-dynamic-chart.js & comparison-workbench.js: self-contained diff overlay loads per-run shards, supports Overlay/Delta/Smooth/Progress, and hides on trend", async () => {
+  const wbSection = createMockElement("section", { id: "workbench-section" });
+  const wbBody = createMockElement("div", { id: "wb-body" });
+  const wbName = createMockElement("span", { id: "wb-name" });
+  const wbBadge = createMockElement("span", { id: "wb-badge" });
+  const wbCounter = createMockElement("span", { id: "wb-counter" });
+  const wbPrev = createMockElement("button", { id: "wb-prev" });
+  const wbNext = createMockElement("button", { id: "wb-next" });
+  const wbKpis = createMockElement("div", { id: "wb-kpis" });
+  const wbTabs = createMockElement("div", { id: "wb-tabs" });
+  const wbStage = createMockElement("div", { id: "wb-stage" });
+  const ovBarEl = createMockElement("div", { id: "wb-overlay-controls" });
+  const ovSummaryEl = createMockElement("div", { id: "wb-overlay-summary" });
+  const ovStatusEl = createMockElement("span", { id: "wb-overlay-status" });
+  // Parse <button ...> tags from innerHTML into mock child elements so toolbar/tab queries & clicks work
+  const attachButtonHtmlParser = (hostEl) => {
+    let raw = "";
+    Object.defineProperty(hostEl, "innerHTML", {
+      get() { return raw; },
+      set(html) {
+        raw = String(html || "");
+        hostEl.children = [];
+        const re = /<button\b([^>]*)>/gi;
+        let m;
+        while ((m = re.exec(raw)) !== null) {
+          const attrStr = m[1];
+          const attrs = {};
+          const attrRe = /([a-zA-Z0-9_-]+)(?:="([^"]*)")?/g;
+          let am;
+          while ((am = attrRe.exec(attrStr)) !== null) {
+            attrs[am[1]] = am[2] !== undefined ? am[2] : "";
+          }
+          hostEl.appendChild(createMockElement("button", { className: attrs.class || "", attrs }));
+        }
+      }
+    });
+  };
+  attachButtonHtmlParser(wbTabs);
+  attachButtonHtmlParser(ovBarEl);
+  wbBody.appendChild(ovBarEl);
+  wbBody.appendChild(ovSummaryEl);
+  wbBody.appendChild(ovStatusEl);
+  wbBody.appendChild(wbStage);
+  wbSection.appendChild(wbBody);
+
+  const toolbar = createMockElement("div", { id: "cmp-table-controls" });
+  const searchInput = createMockElement("input", { id: "dir-filter-input" });
+  const thead = createMockElement("thead");
+  const tbody = createMockElement("tbody");
+  const tfoot = createMockElement("tfoot");
+  const dirTable = createMockElement("table", { id: "dir-table", children: [thead, tbody, tfoot] });
+  dirTable.tHead = thead;
+  dirTable.tBodies = [tbody];
+  dirTable.tFoot = tfoot;
+
+  let shardLoads = [];
+  let lastChartOpt = null;
+  let chartInitCount = 0;
+  let chartDisposeCount = 0;
+
+  const { context, window, document } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "diff",
+      defaultBaselineIdx: 0,
+      defaultTargetIdx: 1,
+      capabilities: { hasTimeSeries: true },
+      runs: [
+        { idx: 0, name: "BaselineRun", startTime: "2026-09-24 08:00:00 UTC", startTimeMs: 1790236800000, durationSec: 120 },
+        { idx: 1, name: "TargetRun", startTime: "2026-09-25 10:00:00 UTC", startTimeMs: 1790330400000, durationSec: 120 }
+      ],
+      testReportConfig: { runtimePercentiles: ["50", "95"] }
+    },
+    elementsById: {
+      "workbench-section": wbSection,
+      "wb-body": wbBody,
+      "wb-name": wbName,
+      "wb-badge": wbBadge,
+      "wb-counter": wbCounter,
+      "wb-prev": wbPrev,
+      "wb-next": wbNext,
+      "wb-kpis": wbKpis,
+      "wb-tabs": wbTabs,
+      "wb-stage": wbStage,
+      "wb-overlay-controls": ovBarEl,
+      "wb-overlay-summary": ovSummaryEl,
+      "wb-overlay-status": ovStatusEl,
+      "cmp-table-controls": toolbar,
+      "dir-filter-input": searchInput,
+      "dir-table": dirTable
+    },
+    queryMap: {
+      "#dir-table thead": [thead],
+      "#dir-table tbody": [tbody],
+      "#dir-table tfoot": [tfoot]
+    }
+  });
+
+  // Mock ECharts 6 instance
+  window.echarts = {
+    init() {
+      chartInitCount++;
+      let disposed = false;
+      const handlers = Object.create(null);
+      return {
+        isDisposed: () => disposed,
+        dispose() { disposed = true; chartDisposeCount++; },
+        clear() {},
+        resize() {},
+        showLoading() {},
+        hideLoading() {},
+        on(ev, fn) { handlers[ev] = fn; },
+        dispatchAction() {},
+        getOption: () => lastChartOpt,
+        setOption(opt) { lastChartOpt = opt; }
+      };
+    }
+  };
+  context.echarts = window.echarts;
+
+  // Intercept dynamic <script> shard loading and deliver self-contained compact batches
+  const origAppend = document.head.appendChild.bind(document.head);
+  document.head.appendChild = (node) => {
+    origAppend(node);
+    if (node.tagName === "SCRIPT" && node.src) {
+      shardLoads.push(node.src);
+      queueMicrotask(() => {
+        if (node.src === "charts/series/r0-transactions-0.js") {
+          window.__xltRegisterComparisonSeriesBatch(0, {
+            "charts/transactions/Checkout.json": {
+              t0: 1790236800000,
+              s: 1000,
+              d: [[0, 100, 80, 140, 2], [30, 110, 90, 150, 2.5], [30, 105, 85, 145, 2.4], [30, 120, 95, 160, 2.2]]
+            },
+            "charts/transactions/OnlyA.json": {
+              t0: 1790236800000,
+              s: 1000,
+              d: [[0, 90, 70, 120, 1], [60, 95, 75, 130, 1.2]]
+            }
+          });
+          node.onload && node.onload();
+        } else if (node.src === "charts/series/r1-transactions-0.js") {
+          window.__xltRegisterComparisonSeriesBatch(1, {
+            "charts/transactions/Checkout.json": {
+              t0: 1790330400000,
+              s: 1000,
+              d: [[0, 130, 100, 190, 2.1], [30, 160, 120, 240, 2.6], [30, 180, 130, 260, 2.3], [30, 175, 125, 255, 2.2]]
+            }
+          });
+          node.onload && node.onload();
+        } else {
+          node.onerror && node.onerror();
+        }
+      });
+    }
+    return node;
+  };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-dynamic-chart.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-workbench.js"), context);
+
+  window.XltComparisonWorkbench.init({
+    badgeLabel: "TX",
+    valueUnit: "ms",
+    showErrors: true,
+    items: [
+      {
+        key: "Checkout",
+        name: "Checkout",
+        seriesKey: "charts/transactions/Checkout.json",
+        runs: [
+          { count: 100, rate: 2.2, cph: 7920, errors: 0, mean: 109, min: 80, max: 160, percentiles: { "50": 105, "95": 150 }, seriesShard: "charts/series/r0-transactions-0.js" },
+          { count: 105, rate: 2.3, cph: 8280, errors: 0, mean: 161, min: 100, max: 260, percentiles: { "50": 160, "95": 240 }, seriesShard: "charts/series/r1-transactions-0.js" }
+        ]
+      },
+      {
+        key: "OnlyA",
+        name: "OnlyA",
+        seriesKey: "charts/transactions/OnlyA.json",
+        runs: [
+          { count: 50, rate: 1.1, cph: 3960, errors: 0, mean: 92, min: 70, max: 130, percentiles: { "50": 90, "95": 120 }, seriesShard: "charts/series/r0-transactions-0.js" },
+          null
+        ]
+      }
+    ]
+  });
+
+  // Flush microtasks for async shard loading
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Timeline Overlay tab must be present and active by default on diff reports with series data
+  assert.match(wbTabs.innerHTML, /data-wb-tab="timeline"/);
+  assert.deepEqual(shardLoads.sort(), [
+    "charts/series/r0-transactions-0.js",
+    "charts/series/r1-transactions-0.js"
+  ]);
+  assert.ok(lastChartOpt && lastChartOpt.series.length === 2, "Expected Baseline A and Target B mean lines in Overlay mode");
+  assert.equal(lastChartOpt.xAxis.name, "Elapsed Time");
+
+  // Tooltip formatter pairs A & B at elapsed offset and shows Δ (B − A)
+  const tipHtml = lastChartOpt.tooltip.formatter([{ value: [30, 160] }]);
+  assert.match(tipHtml, /Elapsed \+00:30/);
+  assert.match(tipHtml, /Baseline \(A\) Mean/);
+  assert.match(tipHtml, /Target \(B\) Mean/);
+  assert.match(tipHtml, /Δ \(B − A\)/);
+
+  // Live window summary strip populated
+  const summaryEl = wbBody.children.find((c) => c.id === "wb-overlay-summary");
+  assert.ok(summaryEl && !summaryEl.hidden, "Expected overlay window summary strip to be visible");
+  assert.match(summaryEl.innerHTML, /Window Mean/);
+  assert.match(summaryEl.innerHTML, /Peak Slowdown/);
+
+  // Switch to Delta (B - A) mode and Smooth + 0-100% progress alignment
+  const ovBar = wbBody.children.find((c) => c.id === "wb-overlay-controls");
+  assert.ok(ovBar && !ovBar.hidden, "Expected overlay toolbar to be visible");
+  const deltaBtn = ovBar.querySelector('[data-ov-view="delta"]');
+  const smoothBtn = ovBar.querySelector('[data-ov-layer="smooth"]');
+  const progBtn = ovBar.querySelector('[data-ov-align="progress"]');
+  assert.ok(deltaBtn && smoothBtn && progBtn);
+
+  const clickInContainer = (container, btn) => {
+    container.dispatchEvent({ type: "click", target: btn });
+  };
+
+  deltaBtn.dispatchEvent({ type: "click" });
+  clickInContainer(ovBar, deltaBtn);
+  assert.equal(lastChartOpt.series.some((s) => s.id === "cmp-delta-pos" && s.lineStyle.color === "#dc2626"), true, "Expected positive slowdown delta series in red");
+  assert.equal(lastChartOpt.series.some((s) => s.id === "cmp-delta-neg" && s.lineStyle.color === "#16a34a"), true, "Expected negative speedup delta series in green");
+
+  clickInContainer(ovBar, smoothBtn);
+  assert.equal(lastChartOpt.series.some((s) => s.id === "cmp-delta-raw"), true);
+
+  clickInContainer(ovBar, progBtn);
+  assert.equal(lastChartOpt.xAxis.name, "Run Progress [%]");
+
+  // Switching to item with only Run A data gracefully disables Delta button via aria-disabled="true"
+  wbNext.dispatchEvent({ type: "click" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(wbName.textContent, "OnlyA");
+  // Shard 0 was already loaded, so no duplicate script load
+  assert.equal(shardLoads.length, 2);
+  const deltaBtnAfter = ovBar.querySelector('[data-ov-view="delta"]');
+  assert.equal(deltaBtnAfter.getAttribute("aria-disabled"), "true");
+
+  // Switching away from Timeline Overlay to Latency Profile disposes overlay chart cleanly
+  const profileTab = wbTabs.querySelector('[data-wb-tab="profile"]');
+  assert.ok(profileTab);
+  const prevDisposes = chartDisposeCount;
+  clickInContainer(wbTabs, profileTab);
+  assert.ok(chartDisposeCount > prevDisposes, "Expected overlay ECharts instance to dispose when switching to Latency Profile");
+  assert.equal(ovBar.hidden, true);
+  assert.equal(lastChartOpt.series[0].type, "bar");
+
+  // Overview 2x2 Telemetry Grid renders all 4 synced panels (Users, Req/s, Runtime, Tx Errors) + fallback for older reports
+  const connectedGroups = [];
+  const optsByContainer = new Map();
+  const prevInit = window.echarts.init;
+  window.echarts.connect = (grp) => { connectedGroups.push(grp); };
+  window.echarts.init = (dom) => {
+    const inst = prevInit(dom);
+    const origSet = inst.setOption.bind(inst);
+    inst.setOption = (opt) => {
+      optsByContainer.set(dom.id, opt);
+      origSet(opt);
+    };
+    return inst;
+  };
+  const gridPanels = {
+    users: createMockElement("div", { id: "chart-ov-users" }),
+    rps: createMockElement("div", { id: "chart-ov-rps" }),
+    runtime: createMockElement("div", { id: "chart-ov-runtime" }),
+    errors: createMockElement("div", { id: "chart-ov-errors" })
+  };
+  const gridBar = createMockElement("div", { id: "cmp-ov-grid-bar" });
+  attachButtonHtmlParser(gridBar);
+  window.XltComparisonDynamicChart._setPrefs({ viewMode: "overlay", alignMode: "elapsed", showSmooth: false });
+
+  // 1) With full concurrentUsers column (index 10)
+  window.XltComparisonDynamicChart.renderOverviewGrid({
+    baseIdx: 0,
+    targetIdx: 1,
+    baseRun: { name: "BaselineRun", startTime: "2026-09-24 08:00:00 UTC", startTimeMs: 1790236800000, durationSec: 120, maxConcurrentUsers: 45 },
+    targetRun: { name: "TargetRun", startTime: "2026-09-25 10:00:00 UTC", startTimeMs: 1790330400000, durationSec: 120, maxConcurrentUsers: 50 },
+    tsA: { interval: 60, hasConcurrentUsers: true, rows: [[0, 190, 1.5, 0.0, 80, 3.0, 0.0, 25, 12.0, 0.0, 30], [60, 210, 2.0, 0.05, 95, 3.5, 0.05, 30, 15.0, 0.0, 45]] },
+    tsB: { interval: 60, hasConcurrentUsers: true, rows: [[0, 240, 1.6, 0.0, 90, 3.1, 0.0, 28, 13.0, 0.0, 35], [60, 280, 2.1, 0.15, 105, 3.6, 0.10, 34, 16.0, 0.0, 50]] },
+    panels: gridPanels,
+    toolbarEl: gridBar
+  });
+  assert.equal(connectedGroups.includes("xlt-cmp-overview-grid"), true, "Expected echarts.connect to sync all 4 overview charts");
+  assert.equal(optsByContainer.get("chart-ov-users").series.length, 2);
+  assert.equal(optsByContainer.get("chart-ov-rps").series.length, 2);
+  assert.equal(optsByContainer.get("chart-ov-runtime").series.length, 2);
+  assert.equal(optsByContainer.get("chart-ov-errors").series.length, 2);
+
+  // Switch grid to Delta mode: Req/s (higher=good) uses green for gt:0 while Runtime (lower=good) uses red for gt:0
+  const gridDeltaBtn = gridBar.querySelector('[data-ovg-view="delta"]');
+  assert.ok(gridDeltaBtn);
+  clickInContainer(gridBar, gridDeltaBtn);
+  assert.equal(optsByContainer.get("chart-ov-rps").series.find((s) => s.id === "ovg-delta-pos").lineStyle.color, "#16a34a");
+  assert.equal(optsByContainer.get("chart-ov-runtime").series.find((s) => s.id === "ovg-delta-pos").lineStyle.color, "#dc2626");
+
+  // 2) Legacy reports without concurrentUsers column fall back to Peak/Configured Users bar chart
+  window.XltComparisonDynamicChart._setPrefs({ viewMode: "overlay" });
+  window.XltComparisonDynamicChart.renderOverviewGrid({
+    baseIdx: 0,
+    targetIdx: 1,
+    baseRun: { name: "BaselineRun", startTimeMs: 1790236800000, durationSec: 120, maxConcurrentUsers: 45 },
+    targetRun: { name: "TargetRun", startTimeMs: 1790330400000, durationSec: 120, maxConcurrentUsers: 50 },
+    tsA: { interval: 60, rows: [[0, 190, 1.5, 0.0, 80, 3.0, 0.0, 25, 12.0, 0.0]] },
+    tsB: { interval: 60, rows: [[0, 240, 1.6, 0.0, 90, 3.1, 0.0, 28, 13.0, 0.0]] },
+    panels: gridPanels,
+    toolbarEl: gridBar
+  });
+  assert.equal(optsByContainer.get("chart-ov-users").series[0].type, "bar");
+
+  // Values-only viewMode ("values"): persists state, omits pill, and colors target number semantically
+  window.XLT_CMP.setState({ viewMode: "values" }, true);
+  assert.equal(window.XLT_CMP.getState().viewMode, "values");
+  const slowCell = window.XLT_CMP.buildComparisonCellData(
+    window.XLT_CMP.calcDelta(100, 150),
+    (n) => String(Math.round(n)),
+    "ms",
+    "lower",
+    "values"
+  );
+  assert.match(slowCell.html, /cmp-cell-values/);
+  assert.match(slowCell.html, /cmp-cell-target delta-bad">150 ms</);
+  assert.doesNotMatch(slowCell.html, /cmp-delta-pill/);
+  const fastCell = window.XLT_CMP.buildComparisonCellData(
+    window.XLT_CMP.calcDelta(150, 100),
+    (n) => String(Math.round(n)),
+    "ms",
+    "lower",
+    "values"
+  );
+  assert.match(fastCell.html, /cmp-cell-target delta-good">100 ms</);
 });

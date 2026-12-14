@@ -70,7 +70,7 @@
 
     var baseIdx = Number.isInteger(pBase) && pBase >= 0 && pBase <= maxIdx ? pBase : defBase;
     var targetIdx = Number.isInteger(pTarget) && pTarget >= 0 && pTarget <= maxIdx ? pTarget : defTarget;
-    var viewMode = pView === "pct" ? "pct" : "inline";
+    var viewMode = (pView === "pct" || pView === "values") ? pView : "inline";
     var sortBasis = (pBasis === "abs" || pBasis === "target" || pBasis === "rel") ? pBasis : "rel";
 
     return { baseIdx: baseIdx, targetIdx: targetIdx, viewMode: viewMode, sortBasis: sortBasis };
@@ -128,7 +128,7 @@
       var nt = Math.max(0, Math.min(maxIdx, Number(patch.targetIdx) || 0));
       if (nt !== state.targetIdx) { state.targetIdx = nt; changed = true; }
     }
-    if (patch.viewMode === "inline" || patch.viewMode === "pct") {
+    if (patch.viewMode === "inline" || patch.viewMode === "values" || patch.viewMode === "pct") {
       if (patch.viewMode !== state.viewMode) { state.viewMode = patch.viewMode; changed = true; }
     }
     if (patch.sortBasis === "rel" || patch.sortBasis === "abs" || patch.sortBasis === "target") {
@@ -698,6 +698,19 @@
           tdClass: ""
         };
       }
+      if (viewMode === "values") {
+        return {
+          html:
+            '<span class="cmp-cell cmp-cell-values">' +
+              '<span class="cmp-cell-base">—</span>' +
+              '<span class="cmp-cell-arrow">→</span>' +
+              '<span class="' + targetCls + " " + pClass + '">' + esc(bStr) + "</span>" +
+            "</span>",
+          title: addedTitle,
+          copyText: addedCopy,
+          tdClass: ""
+        };
+      }
       return {
         html:
           '<span class="cmp-cell">' +
@@ -719,6 +732,19 @@
       if (viewMode === "pct") {
         return {
           html: '<span class="cmp-delta-pill delta-removed">Removed</span>',
+          title: removedTitle,
+          copyText: removedCopy,
+          tdClass: ""
+        };
+      }
+      if (viewMode === "values") {
+        return {
+          html:
+            '<span class="cmp-cell cmp-cell-values">' +
+              '<span class="cmp-cell-base">' + esc(aStr) + "</span>" +
+              '<span class="cmp-cell-arrow">→</span>' +
+              '<span class="cmp-cell-target delta-removed">—</span>' +
+            "</span>",
           title: removedTitle,
           copyText: removedCopy,
           tdClass: ""
@@ -750,6 +776,20 @@
         html: '<span class="cmp-delta-pill ' + pClass + '">' + esc(pillText) + "</span>",
         title: titleText,
         copyText: pillText + " (" + sA + u + " → " + sB + u + ")",
+        tdClass: ""
+      };
+    }
+
+    if (viewMode === "values") {
+      return {
+        html:
+          '<span class="cmp-cell cmp-cell-values">' +
+            '<span class="cmp-cell-base">' + esc(sA) + "</span>" +
+            '<span class="cmp-cell-arrow">→</span>' +
+            '<span class="' + targetCls + " " + pClass + '">' + esc(sB + u) + "</span>" +
+          "</span>",
+        title: titleText,
+        copyText: sA + u + " → " + sB + u,
         tdClass: ""
       };
     }

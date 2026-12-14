@@ -178,5 +178,38 @@ public class TimeSeriesDownsamplerTest
             {
                 0.0, 0.0
             }, TimeSeriesDownsampler.ratePerBucket(null, 0, 2, 60), 0.001);
+        Assert.assertArrayEquals(new int[]
+            {
+                0, 0
+            }, TimeSeriesDownsampler.meanValuePerBucket(null, 0, 2, 60));
+    }
+
+    @Test
+    public void testMeanValuePerBucketAveragesGaugeValues()
+    {
+        final ValueSet users = new ValueSet();
+        // bucket 0 (0..9s): 5s at 10 users + 5s at 20 users -> mean 15
+        for (int s = 0; s < 5; s++)
+        {
+            users.addOrUpdateValue(s * 1000L, 10);
+        }
+        for (int s = 5; s < 10; s++)
+        {
+            users.addOrUpdateValue(s * 1000L, 20);
+        }
+        // bucket 1 (10..12s): 30, 31, 32 -> mean 31; bucket 2 (20..29s): no data -> 0
+        users.addOrUpdateValue(10_000L, 30);
+        users.addOrUpdateValue(11_000L, 31);
+        users.addOrUpdateValue(12_000L, 32);
+
+        final int[] means = TimeSeriesDownsampler.meanValuePerBucket(users, 0, 3, 10);
+        Assert.assertArrayEquals(new int[]
+            {
+                15, 31, 0
+            }, means);
+        Assert.assertArrayEquals(new int[]
+            {
+                0, 0
+            }, TimeSeriesDownsampler.meanValuePerBucket(new ValueSet(), 0, 2, 10));
     }
 }

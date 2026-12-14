@@ -1018,7 +1018,7 @@
             }
           },
           legend: { bottom: 4, textStyle: { color: pal.muted, fontSize: 11 } },
-          grid: { left: 155, right: 24, top: 14, bottom: 42 },
+          grid: { left: 155, right: 24, top: 14, bottom: 54 },
           xAxis: {
             type: "value",
             axisLabel: { color: pal.muted, fontSize: 11, formatter: fmtCompactCount },
@@ -1077,7 +1077,7 @@
             }
           },
           legend: { bottom: 4, type: "scroll", textStyle: { color: pal.muted, fontSize: 11 } },
-          grid: { left: 56, right: 20, top: 20, bottom: 48 },
+          grid: { left: 56, right: 20, top: 20, bottom: 56 },
           xAxis: {
             type: "category",
             data: axisLabels,
@@ -1140,7 +1140,7 @@
           }
         },
         legend: { bottom: 4, type: "scroll", textStyle: { color: pal.muted, fontSize: 11 } },
-        grid: { left: 58, right: 20, top: 20, bottom: 48 },
+        grid: { left: 58, right: 20, top: 20, bottom: 56 },
         xAxis: {
           type: "category",
           data: axisLabels,
@@ -1234,7 +1234,7 @@
           }
         },
         legend: { bottom: 4, type: "scroll", textStyle: { color: pal.muted, fontSize: 11 } },
-        grid: { left: 58, right: 20, top: 20, bottom: 48 },
+        grid: { left: 58, right: 20, top: 20, bottom: 56 },
         xAxis: {
           type: "category",
           data: axisLabels,

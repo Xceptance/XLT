@@ -85,6 +85,57 @@
 
     <section class="kpi-grid-5" id="sec-kpis"></section>
 
+    <section class="card" id="sec-diff-telemetry" hidden>
+      <div class="card-header">
+        <div class="card-title">
+          <span>Run Telemetry Overlays (A vs B)</span>
+          <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-cmp-diff-telemetry" popovertarget="tip-cmp-diff-telemetry" popovertargetaction="show" aria-label="About Run Telemetry Overlays"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-cmp-diff-telemetry" class="info-tip-popover" popover="hint">Synced 2×2 comparison of Concurrent Users, Requests/s, Request Runtime, and Transaction Errors. Hovering or drag-zooming any chart moves the crosshair and zoom window across all four panels in lockstep.</div></span>
+        </div>
+        <div class="cmp-series-bar cmp-series-bar-inline" id="cmp-ov-grid-bar" role="toolbar" focusgroup="toolbar wrap" aria-label="Overview telemetry overlay controls" hidden></div>
+      </div>
+      <div class="card-body">
+        <span class="sr-only" id="cmp-ov-grid-status" role="status" aria-live="polite"></span>
+        <div class="charts-grid-2 cmp-telemetry-grid">
+          <div class="card cmp-telemetry-card">
+            <div class="card-header">
+              <span class="card-title">Concurrent Users</span>
+              <span class="cmp-telemetry-badge" id="badge-ov-users"></span>
+            </div>
+            <div class="card-body">
+              <div class="cmp-chart-box is-compact" id="chart-ov-users"></div>
+            </div>
+          </div>
+          <div class="card cmp-telemetry-card">
+            <div class="card-header">
+              <span class="card-title">Requests per Second</span>
+              <span class="cmp-telemetry-badge" id="badge-ov-rps"></span>
+            </div>
+            <div class="card-body">
+              <div class="cmp-chart-box is-compact" id="chart-ov-rps"></div>
+            </div>
+          </div>
+          <div class="card cmp-telemetry-card">
+            <div class="card-header">
+              <span class="card-title">Request Runtime</span>
+              <span class="cmp-telemetry-badge" id="badge-ov-runtime"></span>
+            </div>
+            <div class="card-body">
+              <div class="cmp-chart-box is-compact" id="chart-ov-runtime"></div>
+            </div>
+          </div>
+          <div class="card cmp-telemetry-card">
+            <div class="card-header">
+              <span class="card-title">Transaction Errors</span>
+              <span class="cmp-telemetry-badge" id="badge-ov-errors"></span>
+            </div>
+            <div class="card-body">
+              <div class="cmp-chart-box is-compact" id="chart-ov-errors"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="charts-grid-2" id="sec-charts">
       <div class="card">
         <div class="card-header">
@@ -159,6 +210,7 @@
   <script src="js/comparison-nav.js"></script>
   <script>window.XLT_LOADER&&window.XLT_LOADER.step(25,"Loading chart engine…");</script>
   <script src="js/echarts-6.0.0.min.js"></script>
+  <script src="js/comparison-dynamic-chart.js"></script>
   <script>window.XLT_LOADER&&window.XLT_LOADER.step(55,"Loading overview data…");</script>
   <script src="js/overview-data.js"></script>
   <script>window.XLT_LOADER&&window.XLT_LOADER.step(82,"Rendering overview…");</script>

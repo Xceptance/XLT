@@ -175,6 +175,51 @@ public final class TimeSeriesDownsampler
     }
 
     /**
+     * Reduces a per-second gauge value set (such as concurrent users) to buckets of the given interval, returning the
+     * rounded arithmetic mean per bucket.
+     *
+     * @param values
+     *            the collected per-second gauge values
+     * @param firstSecond
+     *            the second the series starts at
+     * @param buckets
+     *            the number of output buckets
+     * @param interval
+     *            the output bucket size in seconds
+     * @return one rounded mean value per bucket, or 0 where a bucket holds no data
+     */
+    public static int[] meanValuePerBucket(final ValueSet values, final long firstSecond, final int buckets,
+                                           final int interval)
+    {
+        final long[] sums = new long[buckets];
+        final long[] counts = new long[buckets];
+
+        if (values != null && values.getValueCount() > 0)
+        {
+            final int[] data = values.getValues();
+            final long start = values.getFirstSecond();
+
+            for (int i = 0; i < data.length; i++)
+            {
+                final int bucket = bucketOf(start + i, firstSecond, buckets, interval);
+                if (bucket >= 0)
+                {
+                    sums[bucket] += data[i];
+                    counts[bucket]++;
+                }
+            }
+        }
+
+        final int[] means = new int[buckets];
+        for (int i = 0; i < buckets; i++)
+        {
+            means[i] = counts[i] == 0 ? 0 : (int) Math.round((double) sums[i] / counts[i]);
+        }
+
+        return means;
+    }
+
+    /**
      * Returns the output bucket the given second falls into, or -1 when it falls outside the series.
      */
     private static int bucketOf(final long second, final long firstSecond, final int buckets, final int interval)

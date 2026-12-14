@@ -608,7 +608,7 @@
           }
         },
         legend: {
-          bottom: 2,
+          bottom: 4,
           left: "center",
           itemGap: 18,
           data: [meanSeriesName, "Min–Max Band", "Count/s"],
@@ -667,7 +667,7 @@
             );
           }
         },
-        grid: { left: 66, right: 60, top: 34, bottom: 82 },
+        grid: { left: 66, right: 60, top: 34, bottom: 94 },
         dataZoom: [
           { id: "xlt-dz-inside", type: "inside", xAxisIndex: 0 },
           {
@@ -675,7 +675,7 @@
             type: "slider",
             xAxisIndex: 0,
             height: 16,
-            bottom: 28,
+            bottom: 34,
             showDetail: false,
             backgroundColor: pal.sliderBg,
             borderColor: pal.sliderBorder,
@@ -696,7 +696,7 @@
           type: "time",
           name: "Time [" + tzLabel + "]",
           nameLocation: "middle",
-          nameGap: 22,
+          nameGap: 24,
           nameTextStyle: { fontSize: 10.5, color: pal.text },
           axisLine: { lineStyle: { color: pal.axis } },
           axisTick: { lineStyle: { color: pal.axis } },

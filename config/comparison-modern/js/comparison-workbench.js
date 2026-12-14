@@ -100,7 +100,13 @@
     var requestedKey = urlParams.get("item") || "";
 
     var runs = CMP.getRuns();
-    var defaultTab = runs.length >= 3 ? "trajectory" : "profile";
+    var isDiffReport = meta.reportKind !== "trend" && runs.length <= 2;
+    var hasDynamicTimeline = isDiffReport && typeof window.XltComparisonDynamicChart !== "undefined" && items.some(function (it) {
+      return Boolean(it && it.seriesKey && Array.isArray(it.runs) && it.runs.some(function (r) {
+        return Boolean(r && r.seriesShard);
+      }));
+    });
+    var defaultTab = runs.length >= 3 ? "trajectory" : (hasDynamicTimeline ? "timeline" : "profile");
 
     var uiState = {
       selectedKey: requestedKey || (items[0] ? (items[0].key || items[0].name) : ""),
@@ -160,7 +166,9 @@
       refreshOpenDrawers();
     });
     window.addEventListener("xlt-theme-changed", function () {
-      renderWorkbenchChart();
+      if (uiState.activeTab !== "timeline") {
+        renderWorkbenchChart();
+      }
     });
 
     // =====================================================================
@@ -305,6 +313,7 @@
       bar.innerHTML =
         '<div role="group" class="cmp-toggle-group" aria-label="Cell display mode">' +
           '<button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="' + (st.viewMode === "inline") + '">A → B (Δ%)</button>' +
+          '<button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="' + (st.viewMode === "values") + '" title="Show Baseline → Target values only with color-coded direction">A → B</button>' +
           '<button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="' + (st.viewMode === "pct") + '">Δ% Only</button>' +
         "</div>" +
         '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
@@ -1073,6 +1082,9 @@
         defs.push({ id: "trajectory", label: "Run Trajectory (" + runs.length + " Runs)" });
         defs.push({ id: "profile", label: "Latency Profile (A vs B)" });
       } else {
+        if (hasDynamicTimeline) {
+          defs.push({ id: "timeline", label: "Timeline Overlay (A vs B)" });
+        }
         defs.push({ id: "profile", label: "Latency Profile (A vs B)" });
         defs.push({ id: "trajectory", label: "Run Comparison Trend" });
       }
@@ -1206,7 +1218,13 @@
           uiState.collapsed = !uiState.collapsed;
           wbBody.hidden = uiState.collapsed;
           collapseBtn.setAttribute("aria-expanded", uiState.collapsed ? "false" : "true");
-          if (!uiState.collapsed && echartInst && !echartInst.isDisposed()) echartInst.resize();
+          if (!uiState.collapsed) {
+            if (uiState.activeTab === "timeline" && window.XltComparisonDynamicChart) {
+              window.XltComparisonDynamicChart.resize(document.getElementById("wb-stage"));
+            } else if (echartInst && !echartInst.isDisposed()) {
+              echartInst.resize();
+            }
+          }
         });
       }
 
@@ -1288,6 +1306,13 @@
         if (fnEl) fnEl.innerHTML = "";
         var trajBar = document.getElementById("wb-traj-controls");
         if (trajBar) trajBar.hidden = true;
+        var ovBar = document.getElementById("wb-overlay-controls");
+        if (ovBar) ovBar.hidden = true;
+        var ovSum = document.getElementById("wb-overlay-summary");
+        if (ovSum) ovSum.hidden = true;
+        if (window.XltComparisonDynamicChart) {
+          window.XltComparisonDynamicChart.dispose(document.getElementById("wb-stage"));
+        }
         if (echartInst && !echartInst.isDisposed()) echartInst.clear();
         return;
       }
@@ -1412,13 +1437,104 @@
       return { bar: bar, status: status };
     }
 
+    function ensureWbOverlayControls(stageDom) {
+      var bar = document.getElementById("wb-overlay-controls");
+      var summary = document.getElementById("wb-overlay-summary");
+      var status = document.getElementById("wb-overlay-status");
+      if (!bar && stageDom && stageDom.parentNode) {
+        bar = document.createElement("div");
+        bar.id = "wb-overlay-controls";
+        bar.className = "cmp-series-bar";
+        bar.setAttribute("role", "toolbar");
+        bar.setAttribute("focusgroup", "toolbar wrap");
+        bar.setAttribute("aria-label", "Timeline overlay controls");
+        bar.setAttribute("aria-controls", "wb-stage");
+        bar.hidden = true;
+        stageDom.parentNode.insertBefore(bar, stageDom);
+      }
+      if (!summary && stageDom && stageDom.parentNode) {
+        summary = document.createElement("div");
+        summary.id = "wb-overlay-summary";
+        summary.className = "cmp-ov-summary";
+        summary.hidden = true;
+        stageDom.parentNode.insertBefore(summary, stageDom);
+      }
+      if (!status && stageDom && stageDom.parentNode) {
+        status = document.createElement("span");
+        status.id = "wb-overlay-status";
+        status.className = "sr-only";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        stageDom.parentNode.insertBefore(status, stageDom);
+      }
+      return { bar: bar, summary: summary, status: status };
+    }
+
+    function disposeLocalEchart() {
+      if (echartRo) {
+        echartRo.disconnect();
+        echartRo = null;
+      }
+      if (echartInst) {
+        if (typeof echartInst.isDisposed !== "function" || !echartInst.isDisposed()) {
+          echartInst.dispose();
+        }
+        echartInst = null;
+      }
+    }
+
     function renderWorkbenchChart() {
       var dom = document.getElementById("wb-stage");
       if (!dom || typeof window.echarts === "undefined") return;
       var trajEls = ensureWbTrajControls(dom);
+      var ovEls = ensureWbOverlayControls(dom);
       if (trajEls.bar && uiState.activeTab !== "trajectory") {
         trajEls.bar.hidden = true;
       }
+      if (uiState.activeTab !== "timeline") {
+        if (ovEls.bar) ovEls.bar.hidden = true;
+        if (ovEls.summary) ovEls.summary.hidden = true;
+        if (window.XltComparisonDynamicChart) {
+          window.XltComparisonDynamicChart.dispose(dom);
+        }
+      }
+
+      var item = uiState.activeList.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0] || null;
+      if (!item) {
+        if (trajEls.bar) trajEls.bar.hidden = true;
+        if (ovEls.bar) ovEls.bar.hidden = true;
+        if (ovEls.summary) ovEls.summary.hidden = true;
+        if (window.XltComparisonDynamicChart) window.XltComparisonDynamicChart.dispose(dom);
+        if (echartInst && !echartInst.isDisposed()) echartInst.clear();
+        return;
+      }
+
+      var st = CMP.getState();
+      var baseRun = CMP.getBaseRun() || { name: "Baseline" };
+      var targetRun = CMP.getTargetRun() || { name: "Target" };
+      var rA = (item.runs && item.runs[st.baseIdx]) || {};
+      var rB = (item.runs && item.runs[st.targetIdx]) || {};
+      var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
+
+      if (uiState.activeTab === "timeline" && window.XltComparisonDynamicChart) {
+        disposeLocalEchart();
+        window.XltComparisonDynamicChart.renderEntityOverlay(dom, {
+          baseIdx: st.baseIdx,
+          targetIdx: st.targetIdx,
+          baseRun: baseRun,
+          targetRun: targetRun,
+          seriesKey: item.seriesKey || "",
+          shardA: rA.seriesShard || "",
+          shardB: rB.seriesShard || "",
+          unit: msUnit,
+          polarity: polarity,
+          toolbarEl: ovEls.bar,
+          summaryEl: ovEls.summary,
+          statusEl: ovEls.status
+        });
+        return;
+      }
+
       if (!echartInst || echartInst.isDisposed()) {
         echartInst = window.echarts.init(dom, null, { renderer: "canvas" });
         if (typeof window.ResizeObserver !== "undefined") {
@@ -1429,20 +1545,6 @@
         }
       }
 
-      var item = uiState.activeList.find(function (x) { return (x.key || x.name) === uiState.selectedKey; }) || uiState.activeList[0] || null;
-      if (!item) {
-        if (trajEls.bar) trajEls.bar.hidden = true;
-        echartInst.clear();
-        return;
-      }
-
-      var st = CMP.getState();
-      var baseRun = CMP.getBaseRun() || { name: "Baseline" };
-      var targetRun = CMP.getTargetRun() || { name: "Target" };
-      var rA = (item.runs && item.runs[st.baseIdx]) || {};
-      var rB = (item.runs && item.runs[st.targetIdx]) || {};
-
-      var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var yLabel = msUnit ? "Value [" + msUnit + "]" : "Value";
 
       var dark = document.documentElement.classList.contains("dark-theme");
@@ -1478,8 +1580,8 @@
           animationDuration: 180,
           textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
           tooltip: { trigger: "axis", backgroundColor: tipBg, borderColor: tipBorder, textStyle: { color: textDark, fontSize: 12 } },
-          legend: { bottom: 6, textStyle: { color: textDark, fontSize: 11 } },
-          grid: { left: 68, right: 24, top: 24, bottom: 52 },
+          legend: { bottom: 4, textStyle: { color: textDark, fontSize: 11 } },
+          grid: { left: 68, right: 24, top: 24, bottom: 58 },
           xAxis: { type: "category", data: cats, axisLine: { lineStyle: { color: axisColor } }, axisLabel: { color: muted, fontSize: 11 } },
           yAxis: { type: "value", name: yLabel, nameTextStyle: { color: muted }, axisLabel: { color: muted }, splitLine: { lineStyle: { color: split } } },
           series: [
@@ -1496,8 +1598,8 @@
           animationDuration: 180,
           textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
           tooltip: { trigger: "axis", backgroundColor: tipBg, borderColor: tipBorder, textStyle: { color: textDark, fontSize: 12 } },
-          legend: { bottom: 6, textStyle: { color: textDark, fontSize: 11 } },
-          grid: { left: 68, right: 24, top: 24, bottom: 52 },
+          legend: { bottom: 4, textStyle: { color: textDark, fontSize: 11 } },
+          grid: { left: 68, right: 24, top: 24, bottom: 58 },
           xAxis: { type: "category", data: socks.map(function (s) { return s[1]; }), axisLine: { lineStyle: { color: axisColor } }, axisLabel: { color: muted, fontSize: 11 } },
           yAxis: { type: "value", name: "Mean [ms]", nameTextStyle: { color: muted }, axisLabel: { color: muted }, splitLine: { lineStyle: { color: split } } },
           series: [
@@ -1550,8 +1652,8 @@
               return html;
             }
           },
-          legend: { bottom: 6, textStyle: { color: textDark, fontSize: 11 } },
-          grid: { left: 64, right: 56, top: 24, bottom: 52 },
+          legend: { bottom: 4, textStyle: { color: textDark, fontSize: 11 } },
+          grid: { left: 64, right: 56, top: 24, bottom: 58 },
           xAxis: { type: "category", data: runAxisLabels, axisLine: { lineStyle: { color: axisColor } }, axisLabel: { color: muted, fontSize: 11 } },
           yAxis: [
             { type: "value", name: "Rate [1/s]", nameTextStyle: { color: muted }, axisLabel: { color: muted }, splitLine: { lineStyle: { color: split } } },

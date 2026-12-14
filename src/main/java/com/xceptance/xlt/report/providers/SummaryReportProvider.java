@@ -30,6 +30,7 @@ import com.xceptance.xlt.api.report.ReportProviderConfiguration;
  */
 import java.util.Date;
 
+import com.xceptance.xlt.report.util.ConcurrentUsersTable;
 import com.xceptance.xlt.report.util.IntMinMaxValueSet;
 import com.xceptance.xlt.report.util.ReportUtils;
 import com.xceptance.xlt.report.util.TimeSeriesDownsampler;
@@ -134,6 +135,9 @@ public class SummaryReportProvider extends AbstractReportProvider
         final double[] requestErrorRates = TimeSeriesDownsampler.ratePerBucket(requestDataProcessor.getErrorsPerSecondValueSet(),
                                                                           firstSecond, buckets, interval);
 
+        final int[] concurrentUsers = TimeSeriesDownsampler.meanValuePerBucket(
+            ConcurrentUsersTable.getInstance().getConcurrentUsersValueSet(), firstSecond, buckets, interval);
+
         final TimeSeriesReport series = new TimeSeriesReport();
         series.interval = interval;
         series.buckets = buckets;
@@ -157,6 +161,8 @@ public class SummaryReportProvider extends AbstractReportProvider
             row.requestMean = requestMeans[i];
             row.requestCountPerSecond = ReportUtils.convertToBigDecimal(requestRates[i]);
             row.requestErrorsPerSecond = ReportUtils.convertToBigDecimal(requestErrorRates[i]);
+
+            row.concurrentUsers = concurrentUsers[i];
 
             series.rows.add(row);
         }

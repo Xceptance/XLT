@@ -18,14 +18,17 @@ package com.xceptance.xlt.report.modern;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,6 +47,9 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xceptance.common.util.ProductInformation;
 import com.xceptance.xlt.common.XltConstants;
@@ -84,12 +90,22 @@ public class ModernComparisonReportGenerator
 
     private static final List<String> MODERN_ONLY_JS_FILES = List.of(
         "report-meta.js", "theme.js", "page-loader.js", "report-utils.js", "table-copy-markdown.js",
-        "echarts-6.0.0.min.js", "comparison-nav.js", "comparison-overview.js", "comparison-pages.js",
-        "comparison-workbench.js");
+        "echarts-6.0.0.min.js", "comparison-nav.js", "comparison-dynamic-chart.js", "comparison-overview.js",
+        "comparison-pages.js", "comparison-workbench.js");
+
+    private static final List<String> DIFF_CHART_SERIES_SECTIONS = List.of(
+        "transactions", "actions", "requests", "custom", "pageLoadTimings");
+
+    private static final String COMPARISON_SERIES_BATCH_PREFIX =
+        "window.__xltRegisterComparisonSeriesBatch&&window.__xltRegisterComparisonSeriesBatch(";
+
+    private static final String COMPARISON_SERIES_BATCH_SUFFIX = ");\n";
 
     private final ModernReportGenerator reportHelper = new ModernReportGenerator();
 
     private final ObjectMapper compactMapper = createCompactMapper();
+
+    private final JsonFactory jsonFactory = compactMapper.getFactory();
 
     /**
      * Input descriptor for a single test run when generating a comparison or trend report directly from source reports.
@@ -212,8 +228,8 @@ public class ModernComparisonReportGenerator
         final String reportKind, final String projectName, final List<RunInput> runInputs,
         final File configDir, final File outputDir, final boolean linkToReports) throws IOException
     {
-        final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir);
         FileUtils.forceMkdir(outputDir);
+        final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir);
         copyTemplateResources(configDir, outputDir);
         writeBundlesFromModel(model, outputDir, linkToReports);
     }
@@ -331,6 +347,17 @@ public class ModernComparisonReportGenerator
 
         FileUtils.deleteQuietly(new File(outputDir, "fonts"));
 
+        final File chartsDir = new File(outputDir, "charts");
+        FileUtils.deleteQuietly(new File(chartsDir, ModernReportGenerator.CHART_SERIES_SHARD_DIR));
+        if (chartsDir.isDirectory())
+        {
+            final String[] remaining = chartsDir.list();
+            if (remaining != null && remaining.length == 0)
+            {
+                FileUtils.deleteQuietly(chartsDir);
+            }
+        }
+
         for (final String htmlName : MODERN_COMPARISON_HTML_FILES)
         {
             if (classicOutputFileNames == null || !classicOutputFileNames.contains(htmlName))
@@ -376,7 +403,17 @@ public class ModernComparisonReportGenerator
         final Map<String, LoadProfileAccumulator> loadProfileMap = new LinkedHashMap<>();
         final Map<String, PropertyAccumulator> propertiesMap = new LinkedHashMap<>();
 
+        final boolean isDiff = !"trend".equalsIgnoreCase(reportKind);
         final List<Map<String, Object>> runsMeta = new ArrayList<>(runCount);
+        final List<Map<String, Object>> overviewTimeSeries = isDiff ? new ArrayList<>(runCount) : Collections.emptyList();
+        final List<Map<String, String>> perRunSeriesShards = isDiff ? new ArrayList<>(runCount) : Collections.emptyList();
+
+        File diffSeriesDir = null;
+        if (isDiff && outputDir != null)
+        {
+            diffSeriesDir = new File(new File(outputDir, "charts"), ModernReportGenerator.CHART_SERIES_SHARD_DIR);
+            cleanStaleDiffSeriesShards(diffSeriesDir);
+        }
 
         for (int runIdx = 0; runIdx < runCount; runIdx++)
         {
@@ -387,6 +424,12 @@ public class ModernComparisonReportGenerator
             final Element summaryEl = ModernReportGenerator.firstChildElement(root, "summary");
             final Element configEl = ModernReportGenerator.firstChildElement(root, "configuration");
             final Element trCfgEl = ModernReportGenerator.firstChildElement(root, "testReportConfig");
+
+            if (isDiff)
+            {
+                overviewTimeSeries.add(parseSummaryTimeSeries(summaryEl));
+                perRunSeriesShards.add(bundleDiffRunSeriesShards(runIdx, input.getReportDir(), diffSeriesDir));
+            }
 
             if (runIdx == runCount - 1)
             {
@@ -554,6 +597,11 @@ public class ModernComparisonReportGenerator
                 ? input.getReportName().trim()
                 : (!xtcLoadTestName.isEmpty() ? xtcLoadTestName : ("Run " + (runIdx + 1)));
 
+            final Element maxUsersEl = ModernReportGenerator.firstChildElement(generalEl, "maxConcurrentUsers");
+            final Long maxConcurrentUsers = maxUsersEl != null && StringUtils.isNotBlank(maxUsersEl.getTextContent())
+                ? Long.valueOf(ModernReportGenerator.parseLongSafe(maxUsersEl.getTextContent(), 0L))
+                : null;
+
             final Map<String, Object> runMeta = buildRunMeta(
                 runIdx, runDisplayName, xtcLoadTestName,
                 startTimeStr, endTimeStr, startTimeMs, effDurationSec,
@@ -564,11 +612,32 @@ public class ModernComparisonReportGenerator
                 computeRelativeReportHref(outputDir, input.getReportDir()),
                 reportHelper.parseScorecardSummary(input.getScorecardFile()),
                 configuredUsers,
+                maxConcurrentUsers,
                 summaryMap);
             runsMeta.add(runMeta);
         }
 
         final List<String> orderedPercentiles = sortPercentilesNumerically(percentileSet);
+
+        boolean hasEntityTimeSeries = false;
+        if (isDiff)
+        {
+            hasEntityTimeSeries |= attachSeriesShards(txMap, "transactions", perRunSeriesShards);
+            hasEntityTimeSeries |= attachSeriesShards(actMap, "actions", perRunSeriesShards);
+            hasEntityTimeSeries |= attachSeriesShards(reqMap, "requests", perRunSeriesShards);
+            hasEntityTimeSeries |= attachSeriesShards(ctMap, "custom", perRunSeriesShards);
+            hasEntityTimeSeries |= attachSeriesShards(pltMap, "pageLoadTimings", perRunSeriesShards);
+        }
+
+        boolean hasOverviewTimeSeries = false;
+        for (final Map<String, Object> ts : overviewTimeSeries)
+        {
+            if (ts != null)
+            {
+                hasOverviewTimeSeries = true;
+                break;
+            }
+        }
 
         final Map<String, Boolean> capabilities = new LinkedHashMap<>();
         capabilities.put("hasErrors", Boolean.TRUE);
@@ -578,13 +647,19 @@ public class ModernComparisonReportGenerator
         capabilities.put("hasCounts", Boolean.TRUE);
         capabilities.put("hasPercentiles", Boolean.valueOf(!orderedPercentiles.isEmpty()));
         capabilities.put("hasNetworkDetails", Boolean.TRUE);
+        capabilities.put("hasTimeSeries", Boolean.valueOf(isDiff && (hasOverviewTimeSeries || hasEntityTimeSeries)));
 
-        return assembleComparisonModel(
+        final ComparisonModel model = assembleComparisonModel(
             reportKind, resolvedProdName, resolvedProdVersion, resolvedProdUrl, resolvedProjectName,
             runsMeta, orderedPercentiles, capabilities,
             txMap, actMap, reqMap, ctMap, cvMap, pltMap, wvMap,
             errorsMap, eventsMap, codesMap, methodsMap, typesMap, hostsMap,
             loadProfileMap, propertiesMap);
+        if (hasOverviewTimeSeries)
+        {
+            model.overviewTimeSeries = overviewTimeSeries;
+        }
+        return model;
     }
 
     // =========================================================================
@@ -814,6 +889,341 @@ public class ModernComparisonReportGenerator
     }
 
     // =========================================================================
+    // Diff Report Self-Contained Time-Series Bundling
+    // =========================================================================
+
+    private static Map<String, Object> parseSummaryTimeSeries(final Element summaryEl)
+    {
+        final Element tsEl = ModernReportGenerator.firstChildElement(summaryEl, "timeSeries");
+        if (tsEl == null)
+        {
+            return null;
+        }
+        final Element rowsEl = ModernReportGenerator.firstChildElement(tsEl, "rows");
+        if (rowsEl == null)
+        {
+            return null;
+        }
+        final List<Element> rowEls = ModernReportGenerator.childElements(rowsEl, "row");
+        if (rowEls.isEmpty())
+        {
+            return null;
+        }
+
+        final int interval = (int) ModernReportGenerator.childLong(tsEl, "interval", 0L);
+        final List<List<Number>> rows = new ArrayList<>(rowEls.size());
+        boolean hasConcurrentUsers = false;
+        for (final Element rowEl : rowEls)
+        {
+            final long elapsed = ModernReportGenerator.childLong(rowEl, "elapsed", 0L);
+            final long txMean = ModernReportGenerator.childLong(rowEl, "transactionMean", 0L);
+            final double txCps = ModernReportGenerator.childDouble(rowEl, "transactionCountPerSecond", 0.0);
+            final double txErrPs = ModernReportGenerator.childDouble(rowEl, "transactionErrorsPerSecond", 0.0);
+            final long actMean = ModernReportGenerator.childLong(rowEl, "actionMean", 0L);
+            final double actCps = ModernReportGenerator.childDouble(rowEl, "actionCountPerSecond", 0.0);
+            final double actErrPs = ModernReportGenerator.childDouble(rowEl, "actionErrorsPerSecond", 0.0);
+            final long reqMean = ModernReportGenerator.childLong(rowEl, "requestMean", 0L);
+            final double reqCps = ModernReportGenerator.childDouble(rowEl, "requestCountPerSecond", 0.0);
+            final double reqErrPs = ModernReportGenerator.childDouble(rowEl, "requestErrorsPerSecond", 0.0);
+
+            final Element cuEl = ModernReportGenerator.firstChildElement(rowEl, "concurrentUsers");
+            if (cuEl != null && StringUtils.isNotBlank(cuEl.getTextContent()))
+            {
+                hasConcurrentUsers = true;
+                final long cu = ModernReportGenerator.parseLongSafe(cuEl.getTextContent(), 0L);
+                rows.add(List.of(
+                    Long.valueOf(elapsed),
+                    Long.valueOf(txMean), Double.valueOf(txCps), Double.valueOf(txErrPs),
+                    Long.valueOf(actMean), Double.valueOf(actCps), Double.valueOf(actErrPs),
+                    Long.valueOf(reqMean), Double.valueOf(reqCps), Double.valueOf(reqErrPs),
+                    Long.valueOf(cu)));
+            }
+            else
+            {
+                rows.add(List.of(
+                    Long.valueOf(elapsed),
+                    Long.valueOf(txMean), Double.valueOf(txCps), Double.valueOf(txErrPs),
+                    Long.valueOf(actMean), Double.valueOf(actCps), Double.valueOf(actErrPs),
+                    Long.valueOf(reqMean), Double.valueOf(reqCps), Double.valueOf(reqErrPs)));
+            }
+        }
+
+        final Map<String, Object> out = new LinkedHashMap<>(3);
+        out.put("interval", Integer.valueOf(interval));
+        if (hasConcurrentUsers)
+        {
+            out.put("hasConcurrentUsers", Boolean.TRUE);
+        }
+        out.put("rows", rows);
+        return out;
+    }
+
+    private static void cleanStaleDiffSeriesShards(final File diffSeriesDir)
+    {
+        if (diffSeriesDir == null || !diffSeriesDir.isDirectory())
+        {
+            return;
+        }
+        final File[] stale = diffSeriesDir.listFiles((dir, name) -> name.startsWith("r") && name.endsWith(".js"));
+        if (stale != null)
+        {
+            for (final File f : stale)
+            {
+                FileUtils.deleteQuietly(f);
+            }
+        }
+    }
+
+    private Map<String, String> bundleDiffRunSeriesShards(
+        final int runIdx, final File sourceReportDir, final File diffSeriesDir)
+    {
+        if (sourceReportDir == null || diffSeriesDir == null)
+        {
+            return Collections.emptyMap();
+        }
+        final File sourceChartsDir = new File(sourceReportDir, "charts");
+        if (!sourceChartsDir.isDirectory())
+        {
+            return Collections.emptyMap();
+        }
+
+        final File sourceSeriesDir = new File(sourceChartsDir, ModernReportGenerator.CHART_SERIES_SHARD_DIR);
+        final Map<String, String> keyToShard = new HashMap<>();
+
+        for (final String section : DIFF_CHART_SERIES_SECTIONS)
+        {
+            final Pattern shardPattern = Pattern.compile("^" + Pattern.quote(section) + "-(\\d+)\\.js$");
+            final File[] existingShards = sourceSeriesDir.isDirectory()
+                ? sourceSeriesDir.listFiles((dir, name) -> shardPattern.matcher(name).matches())
+                : null;
+
+            if (existingShards != null && existingShards.length > 0)
+            {
+                Arrays.sort(existingShards, Comparator.comparingInt(f -> {
+                    final Matcher m = shardPattern.matcher(f.getName());
+                    return m.matches() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
+                }));
+                copyExistingRunSectionShards(runIdx, section, existingShards, diffSeriesDir, keyToShard);
+            }
+            else
+            {
+                final File subDir = new File(sourceChartsDir, section);
+                final File[] looseJsonFiles = subDir.isDirectory()
+                    ? subDir.listFiles((dir, name) -> name.endsWith(".json"))
+                    : null;
+                if (looseJsonFiles != null && looseJsonFiles.length > 0)
+                {
+                    Arrays.sort(looseJsonFiles, Comparator.comparing(File::getName));
+                    packLooseJsonRunSectionShards(runIdx, section, looseJsonFiles, diffSeriesDir, keyToShard);
+                }
+            }
+        }
+        return keyToShard;
+    }
+
+    private void copyExistingRunSectionShards(
+        final int runIdx, final String section, final File[] sourceShards,
+        final File diffSeriesDir, final Map<String, String> keyToShard)
+    {
+        int outShardIdx = 0;
+        for (final File srcShard : sourceShards)
+        {
+            if (!srcShard.isFile())
+            {
+                continue;
+            }
+            try
+            {
+                final String content = Files.readString(srcShard.toPath(), StandardCharsets.UTF_8);
+                final int objStart = content.indexOf('{');
+                final int objEnd = content.lastIndexOf('}');
+                if (objStart < 0 || objEnd <= objStart)
+                {
+                    continue;
+                }
+                final String jsonObj = content.substring(objStart, objEnd + 1);
+                final List<String> keys = extractTopLevelJsonKeys(jsonObj);
+                if (keys.isEmpty())
+                {
+                    continue;
+                }
+
+                FileUtils.forceMkdir(diffSeriesDir);
+                final String outFileName = "r" + runIdx + "-" + section + "-" + outShardIdx + ".js";
+                final File outFile = new File(diffSeriesDir, outFileName);
+                writeComparisonSeriesShard(outFile, runIdx, jsonObj);
+                final String relPath = "charts/" + ModernReportGenerator.CHART_SERIES_SHARD_DIR + "/" + outFileName;
+                for (final String k : keys)
+                {
+                    keyToShard.put(k, relPath);
+                }
+                outShardIdx++;
+            }
+            catch (final Exception ex)
+            {
+                LOG.debug("Skipping unreadable source chart series shard '{}': {}", srcShard, ex.getMessage());
+            }
+        }
+    }
+
+    private void packLooseJsonRunSectionShards(
+        final int runIdx, final String section, final File[] jsonFiles,
+        final File diffSeriesDir, final Map<String, String> keyToShard)
+    {
+        final StringBuilder shardEntries = new StringBuilder();
+        final List<String> currentShardKeys = new ArrayList<>();
+        int shardIdx = 0;
+        final int maxBytes = ModernReportGenerator.DEFAULT_CHART_SERIES_SHARD_MAX_BYTES;
+        final int overhead = COMPARISON_SERIES_BATCH_PREFIX.length() + COMPARISON_SERIES_BATCH_SUFFIX.length() + 12;
+
+        for (final File jsonFile : jsonFiles)
+        {
+            if (!jsonFile.isFile())
+            {
+                continue;
+            }
+            final String fileName = jsonFile.getName();
+            final String baseName = fileName.substring(0, fileName.length() - ".json".length());
+            final ModernReportGenerator.ParsedSeries parsed = reportHelper.parseRawSeriesJson(jsonFile);
+            if (parsed == null || parsed.count <= 0)
+            {
+                continue;
+            }
+
+            final String key = ModernReportGenerator.chartSeriesKey(section, baseName);
+            final StringBuilder entryBuf = new StringBuilder(key.length() + Math.max(16, parsed.count * 24));
+            entryBuf.append('"').append(ModernReportGenerator.escapeJsString(key)).append("\":");
+            ModernReportGenerator.encodeCompactSeriesPayload(parsed, entryBuf);
+
+            if (!currentShardKeys.isEmpty() && (overhead + shardEntries.length() + 1 + entryBuf.length()) > maxBytes)
+            {
+                if (!flushDiffSeriesShard(diffSeriesDir, runIdx, section, shardIdx, shardEntries, currentShardKeys, keyToShard))
+                {
+                    return;
+                }
+                shardIdx++;
+                shardEntries.setLength(0);
+                currentShardKeys.clear();
+            }
+
+            if (!currentShardKeys.isEmpty())
+            {
+                shardEntries.append(',');
+            }
+            shardEntries.append(entryBuf);
+            currentShardKeys.add(key);
+        }
+
+        if (!currentShardKeys.isEmpty())
+        {
+            flushDiffSeriesShard(diffSeriesDir, runIdx, section, shardIdx, shardEntries, currentShardKeys, keyToShard);
+        }
+    }
+
+    private boolean flushDiffSeriesShard(
+        final File diffSeriesDir, final int runIdx, final String section, final int shardIdx,
+        final StringBuilder shardEntries, final List<String> shardKeys, final Map<String, String> keyToShard)
+    {
+        try
+        {
+            FileUtils.forceMkdir(diffSeriesDir);
+            final String outFileName = "r" + runIdx + "-" + section + "-" + shardIdx + ".js";
+            final File outFile = new File(diffSeriesDir, outFileName);
+            final StringBuilder objBody = new StringBuilder(shardEntries.length() + 2);
+            objBody.append('{').append(shardEntries).append('}');
+            writeComparisonSeriesShard(outFile, runIdx, objBody);
+            final String relPath = "charts/" + ModernReportGenerator.CHART_SERIES_SHARD_DIR + "/" + outFileName;
+            for (final String k : shardKeys)
+            {
+                keyToShard.put(k, relPath);
+            }
+            return true;
+        }
+        catch (final IOException ex)
+        {
+            LOG.warn("Failed to write comparison chart series shard for run {} section '{}'", runIdx, section, ex);
+            return false;
+        }
+    }
+
+    private List<String> extractTopLevelJsonKeys(final String jsonObj) throws IOException
+    {
+        final List<String> keys = new ArrayList<>();
+        try (JsonParser parser = jsonFactory.createParser(jsonObj))
+        {
+            if (parser.nextToken() != JsonToken.START_OBJECT)
+            {
+                return keys;
+            }
+            while (parser.nextToken() != JsonToken.END_OBJECT && parser.currentToken() != null)
+            {
+                if (parser.currentToken() != JsonToken.FIELD_NAME)
+                {
+                    continue;
+                }
+                final String key = parser.currentName();
+                final JsonToken valTok = parser.nextToken();
+                if (valTok == null)
+                {
+                    break;
+                }
+                keys.add(key);
+                if (valTok.isStructStart())
+                {
+                    parser.skipChildren();
+                }
+            }
+        }
+        return keys;
+    }
+
+    private static void writeComparisonSeriesShard(final File shardFile, final int runIdx, final CharSequence jsonObjectBody)
+        throws IOException
+    {
+        final StringBuilder out = new StringBuilder(
+            COMPARISON_SERIES_BATCH_PREFIX.length() + jsonObjectBody.length() + COMPARISON_SERIES_BATCH_SUFFIX.length() + 12);
+        out.append(COMPARISON_SERIES_BATCH_PREFIX)
+           .append(runIdx)
+           .append(',')
+           .append(jsonObjectBody)
+           .append(COMPARISON_SERIES_BATCH_SUFFIX);
+        Files.writeString(shardFile.toPath(), out, StandardCharsets.UTF_8);
+    }
+
+    private static boolean attachSeriesShards(
+        final Map<String, ItemAccumulator> itemMap, final String sectionDir,
+        final List<Map<String, String>> perRunSeriesShards)
+    {
+        boolean anyAttached = false;
+        for (final ItemAccumulator acc : itemMap.values())
+        {
+            final String chartBase = com.xceptance.common.io.FileUtils.convertIllegalCharsInFileName(acc.name);
+            final String key = ModernReportGenerator.chartSeriesKey(sectionDir, chartBase);
+            boolean itemHasSeries = false;
+            for (int runIdx = 0; runIdx < perRunSeriesShards.size() && runIdx < acc.runs.size(); runIdx++)
+            {
+                final Map<String, Object> runMetrics = acc.runs.get(runIdx);
+                if (runMetrics == null)
+                {
+                    continue;
+                }
+                final String shardPath = perRunSeriesShards.get(runIdx).get(key);
+                if (shardPath != null)
+                {
+                    runMetrics.put("seriesShard", shardPath);
+                    itemHasSeries = true;
+                }
+            }
+            if (itemHasSeries)
+            {
+                acc.seriesKey = key;
+                anyAttached = true;
+            }
+        }
+        return anyAttached;
+    }
+
+    // =========================================================================
     // Shared Accumulator Helpers (Network / Config / Metadata)
     // =========================================================================
 
@@ -907,7 +1317,7 @@ public class ModernComparisonReportGenerator
         final String startTime, final String endTime, final long startTimeMs, final long durationSec,
         final Long bytesSent, final Long bytesReceived, final Long hits,
         final List<String> comments, final String reportHref, final Map<String, Object> scorecardSummary,
-        final Long configuredUsers, final Map<String, Map<String, Object>> summaryMap)
+        final Long configuredUsers, final Long maxConcurrentUsers, final Map<String, Map<String, Object>> summaryMap)
     {
         final String headline = ModernReportGenerator.extractCommentHeadline(comments);
         final String plainComment = extractPlainCommentBody(comments, headline);
@@ -931,6 +1341,7 @@ public class ModernComparisonReportGenerator
         run.put("reportHref", reportHref);
         run.put("scorecard", scorecardSummary);
         run.put("configuredUsers", configuredUsers);
+        run.put("maxConcurrentUsers", maxConcurrentUsers);
         run.put("summary", summaryMap);
         return run;
     }
@@ -1028,6 +1439,10 @@ public class ModernComparisonReportGenerator
         overviewBundle.put("transactions", toCompactOverviewList(model.transactions));
         overviewBundle.put("actions", toCompactOverviewList(model.actions));
         overviewBundle.put("requests", toCompactOverviewList(model.requests));
+        if (model.overviewTimeSeries != null && !model.overviewTimeSeries.isEmpty())
+        {
+            overviewBundle.put("timeSeries", model.overviewTimeSeries);
+        }
 
         writeCompactJsGlobal(new File(jsDir, "report-meta.js"), "XLT_META", metaBundle);
         writeCompactJsGlobal(new File(jsDir, "overview-data.js"), "XLT_OVERVIEW", overviewBundle);
@@ -1165,6 +1580,10 @@ public class ModernComparisonReportGenerator
             if (!acc.description.isEmpty())
             {
                 m.put("description", acc.description);
+            }
+            if (!acc.seriesKey.isEmpty())
+            {
+                m.put("seriesKey", acc.seriesKey);
             }
             m.put("runs", acc.runs);
             out.add(m);
@@ -1595,6 +2014,8 @@ public class ModernComparisonReportGenerator
         public Map<String, Object> network = new LinkedHashMap<>();
 
         public Map<String, Object> configuration = new LinkedHashMap<>();
+
+        public List<Map<String, Object>> overviewTimeSeries = Collections.emptyList();
     }
 
     private static final class ItemAccumulator
@@ -1608,6 +2029,8 @@ public class ModernComparisonReportGenerator
         String method = "";
 
         String description = "";
+
+        String seriesKey = "";
 
         final Set<String> sampleUrls = new LinkedHashSet<>();
 

@@ -2699,7 +2699,7 @@ public class ModernReportGenerator
         final Map<String, List<Double>> sparkByKey = new HashMap<>();
     }
 
-    private static final class ParsedSeries
+    static final class ParsedSeries
     {
         final long[] timestamps;
 
@@ -2733,7 +2733,7 @@ public class ModernReportGenerator
         return "charts/" + chartType + "/" + baseName + ".json";
     }
 
-    private ParsedSeries parseRawSeriesJson(final File jsonFile)
+    ParsedSeries parseRawSeriesJson(final File jsonFile)
     {
         if (jsonFile == null || !jsonFile.isFile())
         {
@@ -2849,7 +2849,7 @@ public class ModernReportGenerator
         return new ParsedSeries(timestamps, means, meanTexts, minTexts, maxTexts, cpsTexts, count);
     }
 
-    private static void encodeCompactSeriesPayload(final ParsedSeries series, final StringBuilder out)
+    static void encodeCompactSeriesPayload(final ParsedSeries series, final StringBuilder out)
     {
         if (series == null || series.count <= 0)
         {

@@ -475,7 +475,7 @@
         bottom: 4,
         textStyle: { color: pal.muted, fontSize: 11 }
       },
-      grid: { left: 60, right: 20, top: 20, bottom: 48 },
+      grid: { left: 60, right: 20, top: 20, bottom: 56 },
       xAxis: {
         type: "category",
         data: cats,
@@ -545,7 +545,7 @@
         bottom: 4,
         textStyle: { color: pal.muted, fontSize: 11 }
       },
-      grid: { left: 170, right: 24, top: 14, bottom: 46 },
+      grid: { left: 170, right: 24, top: 14, bottom: 56 },
       xAxis: {
         type: "value",
         name: "Mean [ms]",
@@ -736,6 +736,83 @@
     sync();
   }
 
+  function renderTelemetryBadge(elId, prefix, valA, valB, fmtFn, unit, polarity, deadband) {
+    var el = document.getElementById(elId);
+    if (!el) return;
+    if (valA === null && valB === null) {
+      el.innerHTML = "";
+      return;
+    }
+    var u = unit ? " " + unit : "";
+    var d = CMP.calcDelta(valA, valB);
+    var pCls = CMP.polarityClass(d, polarity, deadband !== undefined ? deadband : 1.0);
+    var pill = d.status === "both"
+      ? ' <span class="cmp-delta-pill ' + pCls + '">' + esc(polarity === "error" ? CMP.formatAbsDelta(d, fmtInt, "") : CMP.formatPct(d)) + "</span>"
+      : "";
+    el.innerHTML =
+      '<span class="cmp-telemetry-badge-txt">' + esc(prefix) + ": <strong>" +
+        esc(valA !== null ? fmtFn(valA) : "—") + " → " + esc(valB !== null ? fmtFn(valB) + u : "—") +
+      "</strong></span>" + pill;
+  }
+
+  function renderDiffTelemetryGrid(baseRun, targetRun, st) {
+    var sec = document.getElementById("sec-diff-telemetry");
+    if (!sec) return;
+
+    var panels = {
+      users: document.getElementById("chart-ov-users"),
+      rps: document.getElementById("chart-ov-rps"),
+      runtime: document.getElementById("chart-ov-runtime"),
+      errors: document.getElementById("chart-ov-errors")
+    };
+
+    var meta = window.XLT_META || {};
+    var runs = CMP.getRuns();
+    var ov = window.XLT_OVERVIEW || {};
+    var tsArr = Array.isArray(ov.timeSeries) ? ov.timeSeries : [];
+    var isDiff = meta.reportKind !== "trend" && runs.length <= 2;
+    var tsA = tsArr[st.baseIdx] || null;
+    var tsB = tsArr[st.targetIdx] || null;
+    var hasData = Boolean(
+      isDiff &&
+      window.XltComparisonDynamicChart &&
+      typeof window.XltComparisonDynamicChart.renderOverviewGrid === "function" &&
+      ((tsA && Array.isArray(tsA.rows) && tsA.rows.length) ||
+       (tsB && Array.isArray(tsB.rows) && tsB.rows.length))
+    );
+
+    if (!hasData) {
+      sec.hidden = true;
+      if (window.XltComparisonDynamicChart && typeof window.XltComparisonDynamicChart.disposeOverviewGrid === "function") {
+        window.XltComparisonDynamicChart.disposeOverviewGrid(panels);
+      }
+      return;
+    }
+
+    sec.hidden = false;
+
+    var bothHaveMaxUsers = baseRun && targetRun && baseRun.maxConcurrentUsers != null && targetRun.maxConcurrentUsers != null;
+    var uLabel = bothHaveMaxUsers ? "Max" : "Configured";
+    var uA = bothHaveMaxUsers ? baseRun.maxConcurrentUsers : (baseRun ? baseRun.configuredUsers : null);
+    var uB = bothHaveMaxUsers ? targetRun.maxConcurrentUsers : (targetRun ? targetRun.configuredUsers : null);
+    renderTelemetryBadge("badge-ov-users", uLabel, uA != null ? uA : null, uB != null ? uB : null, fmtInt, "Users", "neutral", 1.0);
+    renderTelemetryBadge("badge-ov-rps", "Avg", tierVal(baseRun, "requests", "rate"), tierVal(targetRun, "requests", "rate"), function (n) { return fmtDec(n, 1); }, "req/s", "higher", 1.0);
+    renderTelemetryBadge("badge-ov-runtime", "Mean", tierVal(baseRun, "requests", "mean"), tierVal(targetRun, "requests", "mean"), fmtInt, "ms", "lower", 1.0);
+    renderTelemetryBadge("badge-ov-errors", "Total", tierVal(baseRun, "transactions", "errors"), tierVal(targetRun, "transactions", "errors"), fmtInt, "err", "error", 0);
+
+    window.XltComparisonDynamicChart.renderOverviewGrid({
+      baseIdx: st.baseIdx,
+      targetIdx: st.targetIdx,
+      baseRun: baseRun,
+      targetRun: targetRun,
+      tsA: tsA,
+      tsB: tsB,
+      panels: panels,
+      toolbarEl: document.getElementById("cmp-ov-grid-bar"),
+      statusEl: document.getElementById("cmp-ov-grid-status")
+    });
+  }
+
   function renderAll() {
     var st = CMP.getState();
     var baseRun = CMP.getBaseRun();
@@ -743,6 +820,7 @@
     renderSideBySideRuns(baseRun, targetRun, st);
     renderTimelineAndTrajectory(st);
     renderKpiCards(baseRun, targetRun);
+    renderDiffTelemetryGrid(baseRun, targetRun, st);
     renderProfileChart(baseRun, targetRun, st);
     renderTopScenarioChart(baseRun, targetRun, st);
     renderMovers(st);

@@ -425,6 +425,31 @@ html.dark-theme {
   color: var(--status-fail-text) !important;
   font-weight: 700;
 }
+/* Values-Only Mode (A -> B): single-line compact cell with semantic target coloring */
+.data-table .cmp-cell.cmp-cell-values {
+  grid-template-rows: auto;
+  row-gap: 0;
+}
+.cmp-cell-target.delta-good {
+  color: var(--status-pass-text);
+  font-weight: 700;
+}
+.cmp-cell-target.delta-bad {
+  color: var(--status-fail-text);
+  font-weight: 700;
+}
+.cmp-cell-target.delta-warn {
+  color: var(--warning);
+  font-weight: 700;
+}
+.cmp-cell-target.delta-added {
+  color: var(--brand-blue);
+  font-weight: 700;
+}
+.cmp-cell-target.delta-removed {
+  color: var(--text-muted);
+  font-weight: 500;
+}
 .cmp-cell .cmp-delta-pill {
   min-inline-size: var(--cmp-pill-w, auto);
   justify-self: stretch;
@@ -437,6 +462,146 @@ html.dark-theme {
 }
 :where(.cmp-cell, .data-table td.col-num, .cmp-subtable td) > .cmp-delta-pill:where(.delta-added, .delta-removed) {
   justify-content: center;
+}
+
+/* Compact 2-Line Stacked From/To Cells inside Comparison Data Tables
+   Cuts column width by ~40% (eliminating double-wide horizontal inflation) so full
+   multi-column tables fit comfortably on laptop & smaller browser windows. */
+.data-table .cmp-cell {
+  display: inline-grid;
+  grid-template-columns: max-content auto max-content;
+  grid-template-rows: auto auto;
+  align-items: baseline;
+  justify-items: end;
+  column-gap: 3px;
+  row-gap: 2px;
+  line-height: 1.15;
+}
+.data-table .cmp-cell-base {
+  grid-column: 1;
+  grid-row: 1;
+  min-inline-size: 0;
+  font-size: 10.5px;
+}
+.data-table .cmp-cell-arrow {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 9.5px;
+  opacity: 0.6;
+}
+.data-table .cmp-cell-target {
+  grid-column: 3;
+  grid-row: 1;
+  min-inline-size: 0;
+  font-size: 11.5px;
+}
+.data-table .cmp-cell .cmp-delta-pill {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: end;
+  min-inline-size: 0;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+/* Tighter Comparison Table Padding, Capped Name Width & Sticky Left Identity Columns */
+#dir-table.data-table tbody td,
+#dir-table.data-table tfoot td {
+  padding: 5px 8px;
+}
+#dir-table.data-table thead th > button.th-sort-btn {
+  padding: 5px 8px;
+}
+#dir-table.data-table td.col-text .name-cell-wrap {
+  max-inline-size: 250px;
+}
+#dir-table.data-table thead tr:nth-child(2) th.col-idx,
+#dir-table.data-table tbody tr:not(.drawer-row) > td.col-idx,
+#dir-table.data-table tfoot tr > td.col-idx {
+  position: sticky;
+  inset-inline-start: 0;
+  inline-size: 34px;
+  min-inline-size: 34px;
+  max-inline-size: 34px;
+  padding-inline: 4px;
+  opacity: 1;
+  z-index: 3;
+}
+#dir-table.data-table thead tr:nth-child(2) th.col-idx {
+  z-index: 12;
+  background: var(--bg-subtle);
+}
+#dir-table.data-table thead tr:nth-child(2) th.col-text,
+#dir-table.data-table tbody tr:not(.drawer-row) > td.col-text,
+#dir-table.data-table tfoot tr > td.col-text {
+  position: sticky;
+  inset-inline-start: 34px;
+  z-index: 3;
+  border-inline-end: 1px solid var(--border-medium);
+}
+#dir-table.data-table thead tr:nth-child(2) th.col-text {
+  z-index: 12;
+  background: var(--bg-subtle);
+}
+#dir-table.data-table tbody tr:not(.drawer-row) > td.col-idx,
+#dir-table.data-table tbody tr:not(.drawer-row) > td.col-text {
+  background-color: var(--bg-surface);
+}
+#dir-table.data-table tbody tr.is-aggregate-row > td.col-idx,
+#dir-table.data-table tbody tr.is-aggregate-row > td.col-text,
+#dir-table.data-table tfoot tr > td.col-idx,
+#dir-table.data-table tfoot tr > td.col-text {
+  background-color: var(--bg-subtle);
+}
+#dir-table.data-table tbody tr.wb-row:hover > td.col-idx,
+#dir-table.data-table tbody tr.wb-row:hover > td.col-text {
+  background-color: var(--bg-hover);
+}
+#dir-table.data-table tbody tr.wb-row.is-selected > td.col-idx,
+#dir-table.data-table tbody tr.wb-row.is-selected > td.col-text {
+  background-color: var(--bg-active-row);
+}
+
+/* Container-Query Responsive Density for Smaller Browser Windows */
+@container (max-width: 1240px) {
+  #dir-table.data-table tbody td,
+  #dir-table.data-table tfoot td {
+    padding: 4px 6px;
+  }
+  #dir-table.data-table thead th > button.th-sort-btn {
+    padding: 4px 6px;
+  }
+  #dir-table.data-table td.col-text .name-cell-wrap {
+    max-inline-size: 200px;
+  }
+  .data-table .cmp-cell-base {
+    font-size: 10px;
+  }
+  .data-table .cmp-cell-target {
+    font-size: 11px;
+  }
+  .data-table .cmp-cell .cmp-delta-pill {
+    font-size: 9.5px;
+    padding: 0 4px;
+  }
+}
+
+@container (max-width: 880px) {
+  #dir-table.data-table thead tr.group-header-row th:first-child,
+  #dir-table.data-table thead th.col-idx,
+  #dir-table.data-table tbody tr:not(.drawer-row) > td.col-idx,
+  #dir-table.data-table tfoot tr > td.col-idx {
+    display: none;
+  }
+  #dir-table.data-table thead tr:nth-child(2) th.col-text,
+  #dir-table.data-table tbody tr:not(.drawer-row) > td.col-text,
+  #dir-table.data-table tfoot tr > td.col-text {
+    inset-inline-start: 0;
+  }
+  #dir-table.data-table td.col-text .name-cell-wrap {
+    max-inline-size: 155px;
+  }
 }
 
 /* Accessible Comparison Toolbar & Toggle Controls */
@@ -575,6 +740,40 @@ html.dark-theme {
 .cmp-chart-box.is-tall {
   block-size: 340px;
 }
+.cmp-chart-box.is-compact {
+  block-size: 266px;
+}
+
+/* 2x2 Synced Overview Telemetry Overlay Grid */
+.cmp-series-bar.cmp-series-bar-inline {
+  margin-block-start: 0;
+  padding: 4px 8px;
+}
+.cmp-telemetry-grid {
+  gap: 12px;
+}
+.cmp-telemetry-card .card-header {
+  padding: 8px 12px;
+  gap: 8px;
+}
+.cmp-telemetry-card .card-body {
+  padding: 8px 10px 6px;
+}
+.cmp-telemetry-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font-family: var(--font-table);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.cmp-telemetry-badge-txt strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
 
 .cmp-series-bar {
   display: flex;
@@ -635,6 +834,10 @@ html.dark-theme {
   border-color: color-mix(in srgb, var(--swatch-color, var(--brand-blue)) 65%, var(--border-strong));
   font-weight: 700;
   opacity: 1;
+}
+.cmp-series-btn[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 .cmp-series-action {
   background: transparent;
@@ -708,6 +911,57 @@ html.dark-theme {
   background: color-mix(in srgb, var(--swatch-color, currentColor) 32%, transparent);
   border-block: 1px dashed var(--swatch-color, currentColor);
   border-radius: 1px;
+}
+
+/* Dynamic Timeline Overlay Live Window Summary Strip */
+.cmp-ov-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 5px 10px;
+  margin-block-start: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-table);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.cmp-ov-summary[hidden] {
+  display: none;
+}
+.workbench-body > .cmp-ov-summary {
+  margin-block: 4px 0;
+}
+.cmp-ov-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.cmp-ov-stat strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.cmp-ov-stat-lbl {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.cmp-ov-pos {
+  color: var(--status-fail-text) !important;
+}
+.cmp-ov-neg {
+  color: var(--status-pass-text) !important;
+}
+.cmp-ov-at {
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 @media (pointer: coarse) {

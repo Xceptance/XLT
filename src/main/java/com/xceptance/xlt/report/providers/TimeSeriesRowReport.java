@@ -81,4 +81,9 @@ public class TimeSeriesRowReport
      * Failed requests per second in this bucket. Tells a burst apart from a steady trickle.
      */
     public BigDecimal requestErrorsPerSecond;
+
+    /**
+     * Average number of concurrent virtual users active in this bucket.
+     */
+    public int concurrentUsers;
 }
