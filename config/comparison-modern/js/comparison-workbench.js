@@ -514,7 +514,7 @@
           return;
         }
         if (col.id === "name") {
-          var subText = (item.sampleUrls && item.sampleUrls[0]) || item.description || "";
+          var subText = item.description || "";
           var isExpanded = openDrawers.has(key);
           td.innerHTML =
             '<div class="name-cell-wrap">' +
@@ -1055,9 +1055,9 @@
       }
 
       if (item.sampleUrls && item.sampleUrls.length) {
-        rightSide += '<div style="margin-top:8px;font-size:11px;font-family:var(--font-mono);color:var(--text-muted)">Example URLs:<br/>' +
+        rightSide += '<div class="cmp-drawer-urls"><div class="cmp-drawer-urls-title">Example URLs</div>' +
           item.sampleUrls.map(function (u) {
-            return '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(u) + '">' + esc(u) + "</div>";
+            return '<div class="cmp-drawer-url-item" title="' + esc(u) + '">' + esc(u) + "</div>";
           }).join("") + "</div>";
       }
 
