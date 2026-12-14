@@ -19,6 +19,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -1203,5 +1204,100 @@ public class ModernComparisonReportGeneratorTest
         ModernComparisonReportGenerator.cleanStaleModernArtifacts(outDir, List.of("index.html"));
         assertFalse(new File(outDir, "charts/series").exists());
         assertFalse(new File(outDir, "js/comparison-dynamic-chart.js").exists());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testComparisonThresholdsConfigAndMetaBundleEmission() throws Exception
+    {
+        final File homeDir = new File(".").getAbsoluteFile();
+        final File configDir = new File("config").getAbsoluteFile();
+
+        // 1. Default values for both diff and trend configurations
+        final DiffReportGeneratorConfiguration defaultDiffCfg = new DiffReportGeneratorConfiguration(homeDir, configDir, null);
+        final ModernComparisonReportGenerator.ComparisonThresholds dDef = defaultDiffCfg.getComparisonThresholds();
+        assertEquals(5.0, dDef.getRuntimeRelativePercentage(), 0.0001);
+        assertEquals(10L, dDef.getRuntimeMinAbsMs());
+        assertEquals(0L, dDef.getRuntimeForceAbsMs());
+        assertEquals(0.0, dDef.getErrorsRelativePercentage(), 0.0001);
+        assertEquals(1, dDef.getErrorsMinAbs());
+
+        final TrendReportGeneratorConfiguration defaultTrendCfg = new TrendReportGeneratorConfiguration(homeDir, configDir, null);
+        final ModernComparisonReportGenerator.ComparisonThresholds tDef = defaultTrendCfg.getComparisonThresholds();
+        assertEquals(5.0, tDef.getRuntimeRelativePercentage(), 0.0001);
+        assertEquals(10L, tDef.getRuntimeMinAbsMs());
+        assertEquals(0L, tDef.getRuntimeForceAbsMs());
+        assertEquals(0.0, tDef.getErrorsRelativePercentage(), 0.0001);
+        assertEquals(1, tDef.getErrorsMinAbs());
+
+        // 2. Property overrides for both diff and trend configurations
+        final Properties diffOverrides = new Properties();
+        diffOverrides.setProperty(DiffReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_RELATIVE_PERCENTAGE, "10.0");
+        diffOverrides.setProperty(DiffReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_MIN_ABS_MS, "15");
+        diffOverrides.setProperty(DiffReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_FORCE_ABS_MS, "500");
+        diffOverrides.setProperty(DiffReportGeneratorConfiguration.PROP_THRESHOLDS_ERRORS_RELATIVE_PERCENTAGE, "12.5");
+        diffOverrides.setProperty(DiffReportGeneratorConfiguration.PROP_THRESHOLDS_ERRORS_MIN_ABS, "3");
+        final DiffReportGeneratorConfiguration customDiffCfg = new DiffReportGeneratorConfiguration(homeDir, configDir, diffOverrides);
+        final ModernComparisonReportGenerator.ComparisonThresholds dCustom = customDiffCfg.getComparisonThresholds();
+        assertEquals(10.0, dCustom.getRuntimeRelativePercentage(), 0.0001);
+        assertEquals(15L, dCustom.getRuntimeMinAbsMs());
+        assertEquals(500L, dCustom.getRuntimeForceAbsMs());
+        assertEquals(12.5, dCustom.getErrorsRelativePercentage(), 0.0001);
+        assertEquals(3, dCustom.getErrorsMinAbs());
+
+        final Properties trendOverrides = new Properties();
+        trendOverrides.setProperty(TrendReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_RELATIVE_PERCENTAGE, "7.5");
+        trendOverrides.setProperty(TrendReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_MIN_ABS_MS, "20");
+        trendOverrides.setProperty(TrendReportGeneratorConfiguration.PROP_THRESHOLDS_RUNTIME_FORCE_ABS_MS, "250");
+        trendOverrides.setProperty(TrendReportGeneratorConfiguration.PROP_THRESHOLDS_ERRORS_RELATIVE_PERCENTAGE, "5.0");
+        trendOverrides.setProperty(TrendReportGeneratorConfiguration.PROP_THRESHOLDS_ERRORS_MIN_ABS, "2");
+        final TrendReportGeneratorConfiguration customTrendCfg = new TrendReportGeneratorConfiguration(homeDir, configDir, trendOverrides);
+        final ModernComparisonReportGenerator.ComparisonThresholds tCustom = customTrendCfg.getComparisonThresholds();
+        assertEquals(7.5, tCustom.getRuntimeRelativePercentage(), 0.0001);
+        assertEquals(20L, tCustom.getRuntimeMinAbsMs());
+        assertEquals(250L, tCustom.getRuntimeForceAbsMs());
+        assertEquals(5.0, tCustom.getErrorsRelativePercentage(), 0.0001);
+        assertEquals(2, tCustom.getErrorsMinAbs());
+
+        // 3. Reject negative threshold values
+        assertThrows(IllegalArgumentException.class,
+                     () -> new ModernComparisonReportGenerator.ComparisonThresholds(-1.0, 5L, 0L, 0.0, 1));
+        assertThrows(IllegalArgumentException.class,
+                     () -> new ModernComparisonReportGenerator.ComparisonThresholds(5.0, -5L, 0L, 0.0, 1));
+        assertThrows(IllegalArgumentException.class,
+                     () -> new ModernComparisonReportGenerator.ComparisonThresholds(5.0, 5L, -1L, 0.0, 1));
+        assertThrows(IllegalArgumentException.class,
+                     () -> new ModernComparisonReportGenerator.ComparisonThresholds(5.0, 5L, 0L, -2.0, 1));
+        assertThrows(IllegalArgumentException.class,
+                     () -> new ModernComparisonReportGenerator.ComparisonThresholds(5.0, 5L, 0L, 0.0, -1));
+
+        // 4. Emitted into report-meta.js under window.XLT_META.thresholds
+        final File run1Dir = tempFolder.newFolder("th-run-1");
+        final File run2Dir = tempFolder.newFolder("th-run-2");
+        final File xml1File = new File(run1Dir, "testreport.xml");
+        final File xml2File = new File(run2Dir, "testreport.xml");
+        Files.writeString(xml1File.toPath(),
+                          buildSampleTestReportXml("ThresholdShop", "Run 1", List.of("50", "95"), 100.0, 0, false, false, 0),
+                          StandardCharsets.UTF_8);
+        Files.writeString(xml2File.toPath(),
+                          buildSampleTestReportXml("ThresholdShop", "Run 2", List.of("50", "95"), 112.0, 2, false, false, 0),
+                          StandardCharsets.UTF_8);
+        final Document d1 = ModernReportGenerator.parseXmlDocument(xml1File);
+        final Document d2 = ModernReportGenerator.parseXmlDocument(xml2File);
+        final List<ModernComparisonReportGenerator.RunInput> inputs = List.of(
+            new ModernComparisonReportGenerator.RunInput("th-run-1", run1Dir, d1),
+            new ModernComparisonReportGenerator.RunInput("th-run-2", run2Dir, d2));
+
+        final File outDir = tempFolder.newFolder("th-diff-out");
+        new ModernComparisonReportGenerator().generateFromTestReports("diff", "ThresholdShop", inputs, configDir, outDir, false, dCustom);
+
+        final Map<String, Object> meta = readJsBundle(new File(outDir, "js/report-meta.js"), "XLT_META");
+        final Map<String, Object> th = (Map<String, Object>) meta.get("thresholds");
+        assertNotNull("Expected thresholds block in report-meta.js", th);
+        assertEquals(10.0, ((Number) th.get("runtimeRelativePercentage")).doubleValue(), 0.0001);
+        assertEquals(15L, ((Number) th.get("runtimeMinAbsMs")).longValue());
+        assertEquals(500L, ((Number) th.get("runtimeForceAbsMs")).longValue());
+        assertEquals(12.5, ((Number) th.get("errorsRelativePercentage")).doubleValue(), 0.0001);
+        assertEquals(3, ((Number) th.get("errorsMinAbs")).intValue());
     }
 }

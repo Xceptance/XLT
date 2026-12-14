@@ -629,14 +629,39 @@
   }
 
   var DEFAULT_DEADBAND_PCT = 5.0;
-  var DEFAULT_MIN_ABS_MS = 5;
+  var DEFAULT_MIN_ABS_MS = 10;
+  var DEFAULT_FORCE_ABS_MS = 0;
+  var DEFAULT_ERRORS_RELATIVE_PCT = 0.0;
+  var DEFAULT_ERRORS_MIN_ABS = 1;
+
+  function readNonNegNum(val, fallback) {
+    if (val === undefined || val === null || val === "") return fallback;
+    var n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  }
+
+  function getThresholds() {
+    var raw = (window.XLT_META && window.XLT_META.thresholds) || {};
+    var rtPct = raw.runtimeRelativePercentage !== undefined ? raw.runtimeRelativePercentage : raw.relativePercentage;
+    return {
+      runtimeRelativePercentage: readNonNegNum(rtPct, DEFAULT_DEADBAND_PCT),
+      runtimeMinAbsMs: readNonNegNum(raw.runtimeMinAbsMs, DEFAULT_MIN_ABS_MS),
+      runtimeForceAbsMs: readNonNegNum(raw.runtimeForceAbsMs, DEFAULT_FORCE_ABS_MS),
+      errorsRelativePercentage: readNonNegNum(raw.errorsRelativePercentage, DEFAULT_ERRORS_RELATIVE_PCT),
+      errorsMinAbs: readNonNegNum(raw.errorsMinAbs, DEFAULT_ERRORS_MIN_ABS)
+    };
+  }
 
   function polarityClass(delta, polarity, deadbandPct, opts) {
     if (!delta || delta.status === "empty") return "delta-flat";
+    var th = getThresholds();
     var isErrMetric = polarity === "error" || Boolean(opts && opts.isError);
     var isWarnMetric = polarity === "warn" || Boolean(opts && opts.isEvent);
     if (delta.status === "added") {
-      if (isErrMetric) return delta.valB > 0 ? "delta-bad" : "delta-added";
+      if (isErrMetric) {
+        var errMinAdd = (opts && opts.minAbs !== undefined) ? Number(opts.minAbs) : th.errorsMinAbs;
+        return (delta.valB > 0 && delta.valB >= errMinAdd) ? "delta-bad" : "delta-added";
+      }
       if (isWarnMetric) return delta.valB > 0 ? "delta-warn" : "delta-added";
       return "delta-added";
     }
@@ -647,11 +672,20 @@
       if (delta.abs < 0) return "delta-good";
       return "delta-flat";
     }
-    var db = deadbandPct !== undefined ? Number(deadbandPct) : (isErrMetric ? 0 : DEFAULT_DEADBAND_PCT);
-    var minAbs = (opts && opts.minAbs !== undefined) ? Number(opts.minAbs) : 0;
     if (delta.abs === 0) return "delta-flat";
-    if (!isErrMetric && minAbs > 0 && Math.abs(delta.abs) < minAbs) return "delta-flat";
-    if (!delta.isInf && Math.abs(delta.rel) < db) return "delta-flat";
+    if (isErrMetric) {
+      var errMin = (opts && opts.minAbs !== undefined) ? Number(opts.minAbs) : th.errorsMinAbs;
+      var errPct = deadbandPct !== undefined ? Number(deadbandPct) : th.errorsRelativePercentage;
+      if (errMin > 0 && Math.abs(delta.abs) < errMin) return "delta-flat";
+      if (!delta.isInf && errPct > 0 && Math.abs(delta.rel) < errPct) return "delta-flat";
+      return delta.abs < 0 ? "delta-good" : "delta-bad";
+    }
+    var db = deadbandPct !== undefined ? Number(deadbandPct) : th.runtimeRelativePercentage;
+    var minAbs = (opts && opts.minAbs !== undefined) ? Number(opts.minAbs) : 0;
+    var forceAbs = (opts && opts.forceAbs !== undefined) ? Number(opts.forceAbs) : 0;
+    if (minAbs > 0 && Math.abs(delta.abs) < minAbs) return "delta-flat";
+    var forced = forceAbs > 0 && Math.abs(delta.abs) >= forceAbs;
+    if (!forced && !delta.isInf && Math.abs(delta.rel) < db) return "delta-flat";
     var improved = polarity === "higher" ? delta.abs > 0 : delta.abs < 0;
     return improved ? "delta-good" : "delta-bad";
   }
@@ -679,15 +713,22 @@
     var u = unit ? " " + unit : "";
     var isEvent = Boolean(opts.isEvent) || polarity === "warn";
     var isError = Boolean(opts.isError) || polarity === "error";
-    var deadband = opts.deadband !== undefined ? opts.deadband : (isError ? 0 : DEFAULT_DEADBAND_PCT);
-    var minAbs = opts.minAbs !== undefined ? opts.minAbs : 0;
+    var th = getThresholds();
+    var deadband = opts.deadband !== undefined ? opts.deadband : (isError ? th.errorsRelativePercentage : th.runtimeRelativePercentage);
+    var minAbs = opts.minAbs !== undefined ? opts.minAbs : (isError ? th.errorsMinAbs : 0);
+    var forceAbs = opts.forceAbs !== undefined ? opts.forceAbs : 0;
     var preferAbsPill = Boolean(opts.absPill);
 
     if (!delta || delta.status === "empty") {
       return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—", tdClass: "" };
     }
 
-    var pClass = polarityClass(delta, polarity, deadband, { isError: isError, isEvent: isEvent, minAbs: minAbs });
+    var pClass = polarityClass(delta, polarity, deadband, {
+      isError: isError,
+      isEvent: isEvent,
+      minAbs: minAbs,
+      forceAbs: forceAbs
+    });
     var targetCls = "cmp-cell-target";
     if (isEvent && delta.valB > 0) targetCls += " cell-warn";
     else if (isError && delta.valB > 0 && (delta.status === "added" || delta.abs > 0)) targetCls += " cell-err";
@@ -1766,11 +1807,24 @@
         "</ul>";
     }
 
+    var th = getThresholds();
     if (statusMode === "perf") {
+      var rtRule = "≥ " + esc(String(th.runtimeRelativePercentage)) + "%" +
+        (th.runtimeMinAbsMs > 0 ? " (and ≥ " + esc(fmtInt(th.runtimeMinAbsMs)) + " ms)" : "") +
+        (th.runtimeForceAbsMs > 0 ? " or ≥ " + esc(fmtInt(th.runtimeForceAbsMs)) + " ms" : "");
+      var errRule;
+      if (th.errorsRelativePercentage > 0) {
+        errRule = "≥ " + esc(String(th.errorsRelativePercentage)) + "%" +
+          (th.errorsMinAbs > 0 ? " (and ≥ " + esc(fmtInt(th.errorsMinAbs)) + ")" : "") + " error count change";
+      } else {
+        errRule = th.errorsMinAbs <= 1
+          ? "any error count change"
+          : "≥ " + esc(fmtInt(th.errorsMinAbs)) + " error count change";
+      }
       html +=
         '<div class="info-tip-title">Row Filter</div>' +
         '<ul class="info-tip-list">' +
-          "<li><strong>Regressed / Improved</strong> — Items with ≥ " + DEFAULT_DEADBAND_PCT + "% (and ≥ " + DEFAULT_MIN_ABS_MS + " ms) mean shift, or any error count change between runs.</li>" +
+          "<li><strong>Regressed / Improved</strong> — Items with " + rtRule + " mean shift, or " + errRule + " between runs.</li>" +
           "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
         "</ul>";
     } else if (statusMode === "changed") {
@@ -1780,11 +1834,20 @@
           "<li><strong>Added / Removed</strong> — Items present in only Baseline (A) or only Target (B).</li>" +
         "</ul>";
     } else if (statusMode === "errors") {
+      var errShiftDesc;
+      if (th.errorsRelativePercentage > 0) {
+        errShiftDesc = "Signatures whose error count shifted by ≥ " + esc(String(th.errorsRelativePercentage)) + "%" +
+          (th.errorsMinAbs > 0 ? " (and ≥ " + esc(fmtInt(th.errorsMinAbs)) + ")" : "") + ".";
+      } else {
+        errShiftDesc = th.errorsMinAbs <= 1
+          ? "Signatures whose error count increased or decreased."
+          : "Signatures whose error count shifted by ≥ " + esc(fmtInt(th.errorsMinAbs)) + ".";
+      }
       html +=
         '<div class="info-tip-title">Status Filter</div>' +
         '<ul class="info-tip-list">' +
           "<li><strong>New / Resolved</strong> — Signatures appearing only in Target (B) or cleared since Baseline (A).</li>" +
-          "<li><strong>Regressed / Improved</strong> — Signatures whose error count increased or decreased.</li>" +
+          "<li><strong>Regressed / Improved</strong> — " + errShiftDesc + "</li>" +
         "</ul>";
     }
 
@@ -1829,6 +1892,10 @@
     CHART_FONT_FAMILY: CHART_FONT_FAMILY,
     DEFAULT_DEADBAND_PCT: DEFAULT_DEADBAND_PCT,
     DEFAULT_MIN_ABS_MS: DEFAULT_MIN_ABS_MS,
+    DEFAULT_FORCE_ABS_MS: DEFAULT_FORCE_ABS_MS,
+    DEFAULT_ERRORS_RELATIVE_PCT: DEFAULT_ERRORS_RELATIVE_PCT,
+    DEFAULT_ERRORS_MIN_ABS: DEFAULT_ERRORS_MIN_ABS,
+    getThresholds: getThresholds,
     getState: getState,
     setState: setState,
     getRuns: getRuns,

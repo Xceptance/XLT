@@ -170,7 +170,8 @@ public class DiffReportGeneratorMain
                     new ModernComparisonReportGenerator.RunInput(oldName, oldReportDir, oldTestReport),
                     new ModernComparisonReportGenerator.RunInput(newName, newReportDir, newTestReport));
                 new ModernComparisonReportGenerator().generateFromTestReports(
-                    "diff", projectName, runInputs, config.getConfigDirectory(), outputDir, linkToReports);
+                    "diff", projectName, runInputs, config.getConfigDirectory(), outputDir, linkToReports,
+                    config.getComparisonThresholds());
             }
             else
             {

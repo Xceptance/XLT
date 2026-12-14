@@ -838,9 +838,10 @@
 
     if (stats.avgA !== null || stats.avgB !== null) {
       var dMean = CMP.calcDelta ? CMP.calcDelta(stats.avgA, stats.avgB) : null;
-      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-      var minAbs = unit === "ms" ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5) : 0;
-      var pCls = dMean && CMP.polarityClass ? CMP.polarityClass(dMean, polarity, dbPct, { minAbs: minAbs }) : "delta-neutral";
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var minAbs = unit === "ms" ? th.runtimeMinAbsMs : 0;
+      var forceAbs = unit === "ms" ? th.runtimeForceAbsMs : 0;
+      var pCls = dMean && CMP.polarityClass ? CMP.polarityClass(dMean, polarity, th.runtimeRelativePercentage, { minAbs: minAbs, forceAbs: forceAbs }) : "delta-neutral";
       var deltaBadge = dMean && dMean.status === "both"
         ? ' <span class="cmp-delta-pill ' + pCls + '">' + esc(CMP.formatAbsDelta(dMean, fmtInt, unit)) + " (" + esc(CMP.formatPct(dMean)) + ")</span>"
         : "";
@@ -1020,8 +1021,8 @@
     var runB = spec.targetRun || { name: "Target" };
     var tzA = resolveRunTimezone(runA);
     var tzB = resolveRunTimezone(runB);
-    var labelA = "Baseline #" + (spec.baseIdx + 1) + " (" + (runA.name || "A") + ")";
-    var labelB = "Target #" + (spec.targetIdx + 1) + " (" + (runB.name || "B") + ")";
+    var labelA = "Baseline (A)";
+    var labelB = "Target (B)";
 
     spec._fullMinX = fullMinX;
     spec._fullMaxX = fullMaxX;
@@ -1390,6 +1391,7 @@
       backgroundColor: "transparent",
       textStyle: { fontFamily: CHART_FONT_FAMILY },
       legend: {
+        type: "scroll",
         bottom: 4,
         left: "center",
         itemGap: 16,
@@ -1828,8 +1830,8 @@
 
     var runA = cfg.baseRun || { name: "Baseline" };
     var runB = cfg.targetRun || { name: "Target" };
-    var labelA = "Baseline #" + (cfg.baseIdx + 1) + " (" + (runA.name || "A") + ")";
-    var labelB = "Target #" + (cfg.targetIdx + 1) + " (" + (runB.name || "B") + ")";
+    var labelA = "Baseline (A)";
+    var labelB = "Target (B)";
 
     // Graceful fallback for Concurrent Users when comparing older reports without per-bucket user series
     if (cfg.metricId === "users" && !hasA && !hasB) {
@@ -2091,6 +2093,7 @@
       backgroundColor: "transparent",
       textStyle: { fontFamily: CHART_FONT_FAMILY },
       legend: {
+        type: "scroll",
         bottom: 4,
         left: "center",
         itemGap: 14,

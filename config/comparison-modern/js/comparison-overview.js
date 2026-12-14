@@ -190,7 +190,8 @@
   function renderKpiCardHtml(label, valA, valB, fmtFn, unit, polarity, subHtml, opts) {
     opts = opts || {};
     var delta = CMP.calcDelta(valA, valB);
-    var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+    var defaultDb = (polarity === "error" || opts.isError) ? th.errorsRelativePercentage : th.runtimeRelativePercentage;
     var pClass = CMP.polarityClass(delta, polarity, opts.deadband !== undefined ? opts.deadband : defaultDb, opts);
     var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
     var pillText = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, pillUnit) : CMP.formatPct(delta);
@@ -311,9 +312,10 @@
     } else if (reqSubParts.length) {
       reqSubParts[reqSubParts.length - 1] += "\u00A0ms";
     }
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
     var card2 = renderKpiCardHtml("Request Runtime Mean", reqMeanA, reqMeanB, fmtInt, "ms", "lower",
       reqSubParts.length ? reqSubParts.join(" • ") : "Mean HTTP request runtime",
-      { minAbs: CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5 });
+      { minAbs: th.runtimeMinAbsMs, forceAbs: th.runtimeForceAbsMs });
 
     // 3. Reliability (aligned with standard report Overview)
     var errA = tierVal(baseRun, "transactions", "errors");
@@ -331,7 +333,7 @@
     }
     var card3 = renderKpiCardHtml("Reliability", errA, errB, fmtInt, "Errors", "error",
       relSubParts.length ? relSubParts.join(" • ") : "Transaction & request error rates",
-      { deadband: 0, absPill: true, isError: true, statusErrorAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "err" });
+      { deadband: th.errorsRelativePercentage, minAbs: th.errorsMinAbs, absPill: true, isError: true, statusErrorAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "err" });
 
     // 4. Data Transferred (aligned with standard report Overview)
     var totalBytesA = runTotalBytes(baseRun);
@@ -491,8 +493,8 @@
       valsB.push(tierVal(targetRun, activeProfileTier, "max"));
     }
 
-    var nameA = "Baseline #" + (st.baseIdx + 1) + " (" + (baseRun.name || "A") + ")";
-    var nameB = "Target #" + (st.targetIdx + 1) + " (" + (targetRun.name || "B") + ")";
+    var nameA = "Baseline (A)";
+    var nameB = "Target (B)";
 
     profileChart.setOption({
       animationDuration: 220,
@@ -517,10 +519,11 @@
         }
       },
       legend: {
+        type: "scroll",
         bottom: 4,
         textStyle: { color: pal.muted, fontSize: 11 }
       },
-      grid: { left: 60, right: 20, top: 20, bottom: 56 },
+      grid: { left: 60, right: 20, top: 30, bottom: 56 },
       xAxis: {
         type: "category",
         data: cats,
@@ -658,12 +661,21 @@
       var effRelMag = isInfReg ? Math.max(100, absMs * 100) : (rel > 0 ? rel : -rel);
       var score = effRelMag + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
 
-      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-      var minAbsMs = CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5;
-      var hasMeanReg = (isInfReg || rel >= dbPct) && absMs >= minAbsMs;
-      var hasMeanImp = rel <= -dbPct && absMs <= -minAbsMs;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var dbPct = th.runtimeRelativePercentage;
+      var minAbsMs = th.runtimeMinAbsMs;
+      var forceAbsMs = th.runtimeForceAbsMs;
+      var errMin = th.errorsMinAbs;
+      var errPct = th.errorsRelativePercentage;
+      var forcedReg = forceAbsMs > 0 && absMs >= forceAbsMs;
+      var forcedImp = forceAbsMs > 0 && absMs <= -forceAbsMs;
+      var hasMeanReg = absMs >= minAbsMs && absMs > 0 && (forcedReg || isInfReg || rel >= dbPct);
+      var hasMeanImp = absMs <= -minAbsMs && absMs < 0 && (forcedImp || rel <= -dbPct);
+      var errSig = dErr.status === "both" && Math.abs(absErr) >= errMin && (dErr.isInf || errPct <= 0 || Math.abs(dErr.rel) >= errPct);
+      var sigErrUp = errSig && absErr > 0;
+      var sigErrDown = errSig && absErr < 0;
 
-      if (absErr < 0 && !hasMeanImp && (!hasMeanReg || Math.abs(absErr) * 5 >= score)) {
+      if (sigErrDown && !hasMeanImp && (!hasMeanReg || Math.abs(absErr) * 5 >= score)) {
         improvements.push({
           type: b.type,
           href: b.href,
@@ -674,8 +686,8 @@
           pillText: CMP.formatAbsDelta(dErr, fmtInt, "err"),
           rank: score + Math.abs(absErr) * 5
         });
-      } else if (hasMeanReg || absErr > 0) {
-        var useErr = absErr > 0 && (!hasMeanReg || (!isInfReg && rel < 5.0));
+      } else if (hasMeanReg || sigErrUp) {
+        var useErr = sigErrUp && (!hasMeanReg || (!isInfReg && !forcedReg && rel < dbPct));
         regressions.push({
           type: b.type,
           href: b.href,
@@ -685,10 +697,10 @@
           valA: useErr ? fmtInt(rA.errors) : fmtInt(rA.mean),
           valB: useErr ? (fmtInt(rB.errors) + " err") : (fmtInt(rB.mean) + " ms"),
           pillText: useErr ? CMP.formatAbsDelta(dErr, fmtInt, "err") : CMP.formatPct(dMean),
-          rank: score + (absErr > 0 ? absErr * 5 : 0)
+          rank: score + (sigErrUp ? absErr * 5 : 0)
         });
-      } else if (hasMeanImp || absErr < 0) {
-        var useErrImp = absErr < 0 && rel > -5.0;
+      } else if (hasMeanImp || sigErrDown) {
+        var useErrImp = sigErrDown && !forcedImp && rel > -dbPct;
         improvements.push({
           type: b.type,
           href: b.href,
@@ -697,7 +709,7 @@
           valA: useErrImp ? fmtInt(rA.errors) : fmtInt(rA.mean),
           valB: useErrImp ? (fmtInt(rB.errors) + " err") : (fmtInt(rB.mean) + " ms"),
           pillText: useErrImp ? CMP.formatAbsDelta(dErr, fmtInt, "err") : CMP.formatPct(dMean),
-          rank: score + (absErr < 0 ? Math.abs(absErr) * 5 : 0)
+          rank: score + (sigErrDown ? Math.abs(absErr) * 5 : 0)
         });
       }
     });
@@ -783,7 +795,7 @@
     sync();
   }
 
-  function renderTelemetryBadge(elId, prefix, valA, valB, fmtFn, unit, polarity, deadband, minAbs) {
+  function renderTelemetryBadge(elId, prefix, valA, valB, fmtFn, unit, polarity, deadband, minAbs, forceAbs) {
     var el = document.getElementById(elId);
     if (!el) return;
     if (valA === null && valB === null) {
@@ -792,8 +804,10 @@
     }
     var u = unit ? " " + unit : "";
     var d = CMP.calcDelta(valA, valB);
-    var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-    var pCls = CMP.polarityClass(d, polarity, deadband !== undefined ? deadband : defaultDb, minAbs ? { minAbs: minAbs } : undefined);
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+    var defaultDb = polarity === "error" ? th.errorsRelativePercentage : th.runtimeRelativePercentage;
+    var pCls = CMP.polarityClass(d, polarity, deadband !== undefined ? deadband : defaultDb,
+      (minAbs || forceAbs) ? { minAbs: minAbs || 0, forceAbs: forceAbs || 0 } : undefined);
     var pill = d.status === "both"
       ? ' <span class="cmp-delta-pill ' + pCls + '">' + esc(polarity === "error" ? CMP.formatAbsDelta(d, fmtInt, "") : CMP.formatPct(d)) + "</span>"
       : "";
@@ -843,12 +857,11 @@
     var uLabel = bothHaveMaxUsers ? "Max" : "Configured";
     var uA = bothHaveMaxUsers ? baseRun.maxConcurrentUsers : (baseRun ? baseRun.configuredUsers : null);
     var uB = bothHaveMaxUsers ? targetRun.maxConcurrentUsers : (targetRun ? targetRun.configuredUsers : null);
-    var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-    var minAbsMs = CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5;
-    renderTelemetryBadge("badge-ov-users", uLabel, uA != null ? uA : null, uB != null ? uB : null, fmtInt, "Users", "neutral", dbPct);
-    renderTelemetryBadge("badge-ov-rps", "Avg", tierVal(baseRun, "requests", "rate"), tierVal(targetRun, "requests", "rate"), function (n) { return fmtDec(n, 1); }, "req/s", "higher", dbPct);
-    renderTelemetryBadge("badge-ov-runtime", "Mean", tierVal(baseRun, "requests", "mean"), tierVal(targetRun, "requests", "mean"), fmtInt, "ms", "lower", dbPct, minAbsMs);
-    renderTelemetryBadge("badge-ov-errors", "Total", tierVal(baseRun, "transactions", "errors"), tierVal(targetRun, "transactions", "errors"), fmtInt, "err", "error", 0);
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+    renderTelemetryBadge("badge-ov-users", uLabel, uA != null ? uA : null, uB != null ? uB : null, fmtInt, "Users", "neutral", th.runtimeRelativePercentage);
+    renderTelemetryBadge("badge-ov-rps", "Avg", tierVal(baseRun, "requests", "rate"), tierVal(targetRun, "requests", "rate"), function (n) { return fmtDec(n, 1); }, "req/s", "higher", th.runtimeRelativePercentage);
+    renderTelemetryBadge("badge-ov-runtime", "Mean", tierVal(baseRun, "requests", "mean"), tierVal(targetRun, "requests", "mean"), fmtInt, "ms", "lower", th.runtimeRelativePercentage, th.runtimeMinAbsMs, th.runtimeForceAbsMs);
+    renderTelemetryBadge("badge-ov-errors", "Total", tierVal(baseRun, "transactions", "errors"), tierVal(targetRun, "transactions", "errors"), fmtInt, "err", "error", th.errorsRelativePercentage, th.errorsMinAbs);
 
     window.XltComparisonDynamicChart.renderOverviewGrid({
       baseIdx: st.baseIdx,

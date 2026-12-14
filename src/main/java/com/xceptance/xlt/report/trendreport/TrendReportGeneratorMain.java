@@ -1027,7 +1027,8 @@ public class TrendReportGeneratorMain
                     System.exit(ProcessExitCodes.PARAMETER_ERROR);
                 }
                 new ModernComparisonReportGenerator().generateFromTestReports(
-                    "trend", projectName, orderedInputs, config.getConfigDirectory(), outputDir, linkToReports);
+                    "trend", projectName, orderedInputs, config.getConfigDirectory(), outputDir, linkToReports,
+                    config.getComparisonThresholds());
             }
             else
             {

@@ -183,17 +183,18 @@
       if (o.hasMethods) cols.push({ id: "method", label: "Method", cls: "col-cat", sortable: true, group: "Identity" });
       if (o.hasLabels) cols.push({ id: "labels", label: "Labels", cls: "col-labels", sortable: true, group: "Identity" });
 
-      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-      var minAbsMs = (config.valueUnit === undefined || config.valueUnit === "ms")
-        ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5)
-        : 0;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var dbPct = th.runtimeRelativePercentage;
+      var isMsMetric = config.valueUnit === undefined || config.valueUnit === "ms";
+      var minAbsMs = isMsMetric ? th.runtimeMinAbsMs : 0;
+      var forceAbsMs = isMsMetric ? th.runtimeForceAbsMs : 0;
 
       if (o.showCounts) cols.push({ id: "count", label: "Count", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: dbPct });
       cols.push({ id: "rate", label: "1/s", cls: "col-num" + (o.showCounts ? " cg-alt" : " cg-alt"), sortable: true, group: "Counts", fmt: function (n) { return fmtDec(n, 2); }, unit: "", polarity: "higher", deadband: dbPct });
       cols.push({ id: "cph", label: "1/h", cls: "col-num cg-alt", sortable: true, group: "Counts", fmt: fmtInt, unit: "", polarity: "higher", deadband: dbPct });
 
       if (o.showErrors) {
-        cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "error", deadband: 0, isError: true, absPill: true });
+        cols.push({ id: "errors", label: "Errors", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "error", deadband: th.errorsRelativePercentage, minAbs: th.errorsMinAbs, isError: true, absPill: true });
       }
       if (o.hasEvents) {
         cols.push({ id: "events", label: "Events", cls: "col-num", sortable: true, group: "Reliability", fmt: fmtInt, unit: "", polarity: "warn", deadband: 0, isEvent: true, absPill: true });
@@ -204,11 +205,11 @@
 
       var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var msFmt = config.valueFmt || fmtInt;
-      cols.push({ id: "mean", label: "Mean", cls: "col-num cg-alt", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
-      cols.push({ id: "min", label: "Min", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
-      cols.push({ id: "max", label: "Max", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
+      cols.push({ id: "mean", label: "Mean", cls: "col-num cg-alt", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs, forceAbs: forceAbsMs });
+      cols.push({ id: "min", label: "Min", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs, forceAbs: forceAbsMs });
+      cols.push({ id: "max", label: "Max", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs, forceAbs: forceAbsMs });
       if (o.hasMedian) {
-        cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs });
+        cols.push({ id: "median", label: "Median", cls: "col-num cg-alt col-extra", sortable: true, group: msUnit ? "Runtime [" + msUnit + "]" : "Values", fmt: msFmt, unit: "", polarity: o.polarity, deadband: dbPct, minAbs: minAbsMs, forceAbs: forceAbsMs });
       }
 
       o.pcts.forEach(function (p) {
@@ -223,7 +224,8 @@
           unit: "",
           polarity: o.polarity,
           deadband: dbPct,
-          minAbs: minAbsMs
+          minAbs: minAbsMs,
+          forceAbs: forceAbsMs
         });
       });
 
@@ -447,19 +449,25 @@
       if (rA && !rB) return "removed";
       if (!rA && !rB) return "empty";
 
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
       var dMean = CMP.calcDelta(rA.mean, rB.mean);
       var dErr = CMP.calcDelta(rA.errors, rB.errors);
-      var errUp = dErr.status === "both" && dErr.abs > 0;
-      var errDown = dErr.status === "both" && dErr.abs < 0;
+      var errMin = th.errorsMinAbs;
+      var errPct = th.errorsRelativePercentage;
+      var errSig = dErr.status === "both" && Math.abs(dErr.abs) >= errMin && (dErr.isInf || errPct <= 0 || Math.abs(dErr.rel) >= errPct);
+      var errUp = errSig && dErr.abs > 0;
+      var errDown = errSig && dErr.abs < 0;
 
       if (polarity === "neutral") return "flat";
-      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-      var minAbsMs = (config.valueUnit === undefined || config.valueUnit === "ms")
-        ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5)
-        : 0;
-      var absOk = dMean.status === "both" && Math.abs(dMean.abs) >= minAbsMs;
-      var meanUp = absOk && ((dMean.isInf && dMean.abs > 0) || (!dMean.isInf && dMean.rel >= dbPct));
-      var meanDown = absOk && ((dMean.isInf && dMean.abs < 0) || (!dMean.isInf && dMean.rel <= -dbPct));
+      var dbPct = th.runtimeRelativePercentage;
+      var isMsMetric = config.valueUnit === undefined || config.valueUnit === "ms";
+      var minAbsMs = isMsMetric ? th.runtimeMinAbsMs : 0;
+      var forceAbsMs = isMsMetric ? th.runtimeForceAbsMs : 0;
+      var absDelta = dMean.status === "both" ? Math.abs(dMean.abs) : 0;
+      var absOk = dMean.status === "both" && absDelta >= minAbsMs;
+      var forced = absOk && forceAbsMs > 0 && absDelta >= forceAbsMs;
+      var meanUp = absOk && dMean.abs > 0 && (forced || dMean.isInf || dMean.rel >= dbPct);
+      var meanDown = absOk && dMean.abs < 0 && (forced || dMean.isInf || dMean.rel <= -dbPct);
       if (errUp || meanUp) return "regressed";
       if (meanDown || errDown) return "improved";
       return "flat";
@@ -543,6 +551,7 @@
         var cData = CMP.buildComparisonCellData(d, col.fmt, col.unit, col.polarity, st.viewMode, {
           deadband: col.deadband,
           minAbs: col.minAbs,
+          forceAbs: col.forceAbs,
           isEvent: col.isEvent,
           isError: col.isError,
           absPill: col.absPill
@@ -893,7 +902,7 @@
           var vB = readItemMetric(aggItem, st.targetIdx, col.id);
           var d = CMP.calcDelta(vA, vB);
           var cd = CMP.buildComparisonCellData(d, col.fmt, col.unit, col.polarity, st.viewMode, {
-            deadband: col.deadband, minAbs: col.minAbs, isEvent: col.isEvent, isError: col.isError, absPill: col.absPill
+            deadband: col.deadband, minAbs: col.minAbs, forceAbs: col.forceAbs, isEvent: col.isEvent, isError: col.isError, absPill: col.absPill
           });
           totalRowHtml += '<td class="' + col.cls + '" data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
         });
@@ -963,40 +972,42 @@
       var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var msFmt = config.valueFmt || fmtInt;
 
-      var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-      var minAbsMs = msUnit === "ms" ? (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5) : 0;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var dbPct = th.runtimeRelativePercentage;
+      var minAbsMs = msUnit === "ms" ? th.runtimeMinAbsMs : 0;
+      var forceAbsMs = msUnit === "ms" ? th.runtimeForceAbsMs : 0;
       var specRows = [];
-      if (showCounts) specRows.push(["Count", rA.count, rB.count, fmtInt, "", "higher", dbPct, 0]);
-      specRows.push(["Rate (1/s)", rA.rate, rB.rate, function (n) { return fmtDec(n, 2); }, "/s", "higher", dbPct, 0]);
-      specRows.push(["Hourly Rate (1/h)", rA.cph, rB.cph, fmtInt, "/h", "higher", dbPct, 0]);
-      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "error", 0, 0]);
-      if (hasEvents) specRows.push(["Events", rA.events, rB.events, fmtInt, "", "warn", 0, 0]);
-      if (hasApdex && (rA.apdex != null || rB.apdex != null)) specRows.push(["Apdex", rA.apdex, rB.apdex, function (n) { return fmtDec(n, 2); }, "", "higher", dbPct, 0]);
-      specRows.push(["Mean", rA.mean, rB.mean, msFmt, msUnit, polarity, dbPct, minAbsMs]);
-      specRows.push(["Min", rA.min, rB.min, msFmt, msUnit, polarity, dbPct, minAbsMs]);
+      if (showCounts) specRows.push(["Count", rA.count, rB.count, fmtInt, "", "higher", dbPct, 0, 0]);
+      specRows.push(["Rate (1/s)", rA.rate, rB.rate, function (n) { return fmtDec(n, 2); }, "/s", "higher", dbPct, 0, 0]);
+      specRows.push(["Hourly Rate (1/h)", rA.cph, rB.cph, fmtInt, "/h", "higher", dbPct, 0, 0]);
+      if (showErrors) specRows.push(["Errors", rA.errors, rB.errors, fmtInt, "", "error", th.errorsRelativePercentage, th.errorsMinAbs, 0]);
+      if (hasEvents) specRows.push(["Events", rA.events, rB.events, fmtInt, "", "warn", 0, 0, 0]);
+      if (hasApdex && (rA.apdex != null || rB.apdex != null)) specRows.push(["Apdex", rA.apdex, rB.apdex, function (n) { return fmtDec(n, 2); }, "", "higher", dbPct, 0, 0]);
+      specRows.push(["Mean", rA.mean, rB.mean, msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
+      specRows.push(["Min", rA.min, rB.min, msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
       if (hasMedian || rA.median != null || rB.median != null) {
-        specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, dbPct, minAbsMs]);
+        specRows.push(["Median", rA.median, rB.median, msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
       }
-      specRows.push(["Max", rA.max, rB.max, msFmt, msUnit, polarity, dbPct, minAbsMs]);
-      if (rA.dev != null || rB.dev != null) specRows.push(["Std Dev", rA.dev, rB.dev, msFmt, msUnit, polarity, dbPct, minAbsMs]);
+      specRows.push(["Max", rA.max, rB.max, msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
+      if (rA.dev != null || rB.dev != null) specRows.push(["Std Dev", rA.dev, rB.dev, msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
       pcts.forEach(function (p) {
-        specRows.push(["P" + p, UI.getPercentile(rA, p), UI.getPercentile(rB, p), msFmt, msUnit, polarity, dbPct, minAbsMs]);
+        specRows.push(["P" + p, UI.getPercentile(rA, p), UI.getPercentile(rB, p), msFmt, msUnit, polarity, dbPct, minAbsMs, forceAbsMs]);
       });
 
       // Request-specific sub-metrics
       if (config.showMethod && (rA.distinctUrls != null || rB.distinctUrls != null)) {
-        specRows.push(["Distinct URLs", rA.distinctUrls, rB.distinctUrls, fmtInt, "", "neutral", 0, 0]);
+        specRows.push(["Distinct URLs", rA.distinctUrls, rB.distinctUrls, fmtInt, "", "neutral", 0, 0, 0]);
       }
       if (rA.recvMean != null || rB.recvMean != null) {
-        specRows.push(["Bytes Received (Mean)", rA.recvMean, rB.recvMean, fmtBytes, "", "neutral", 0, 0]);
+        specRows.push(["Bytes Received (Mean)", rA.recvMean, rB.recvMean, fmtBytes, "", "neutral", 0, 0, 0]);
       }
       if (rA.sentMean != null || rB.sentMean != null) {
-        specRows.push(["Bytes Sent (Mean)", rA.sentMean, rB.sentMean, fmtBytes, "", "neutral", 0, 0]);
+        specRows.push(["Bytes Sent (Mean)", rA.sentMean, rB.sentMean, fmtBytes, "", "neutral", 0, 0, 0]);
       }
       [["dns", "DNS Mean"], ["conn", "Connect Mean"], ["send", "Send Mean"], ["busy", "Server Busy Mean"],
        ["recv", "Receive Mean"], ["ttfb", "TTFB Mean"], ["ttlb", "TTLB Mean"]].forEach(function (pair) {
         if (rA[pair[0]] != null || rB[pair[0]] != null) {
-          specRows.push([pair[1], rA[pair[0]], rB[pair[0]], function (n) { return fmtDec(n, 1); }, "ms", "lower", dbPct, CMP.DEFAULT_MIN_ABS_MS || 5]);
+          specRows.push([pair[1], rA[pair[0]], rB[pair[0]], function (n) { return fmtDec(n, 1); }, "ms", "lower", dbPct, th.runtimeMinAbsMs, th.runtimeForceAbsMs]);
         }
       });
 
@@ -1004,7 +1015,7 @@
         '<table class="cmp-subtable"><thead><tr><th>Metric</th><th>Baseline (A)</th><th>Target (B)</th><th>Δ Abs</th><th>Δ%</th></tr></thead><tbody>' +
         specRows.map(function (r) {
           var d = CMP.calcDelta(r[1], r[2]);
-          var pc = CMP.polarityClass(d, r[5], r[6], r[7] ? { minAbs: r[7] } : undefined);
+          var pc = CMP.polarityClass(d, r[5], r[6], (r[7] || r[8]) ? { minAbs: r[7], forceAbs: r[8] } : undefined);
           var u = r[4] ? " " + r[4] : "";
           return (
             "<tr><td>" + esc(r[0]) + "</td>" +
@@ -1427,8 +1438,11 @@
     function renderWbKpi(label, delta, fmtFn, unit, pol) {
       var u = unit ? " " + unit : "";
       var valStr = delta.valB !== null ? (fmtFn(delta.valB) + u) : "—";
-      var dbPct = label === "Errors" ? 0 : (CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0);
-      var kpiOpts = unit === "ms" ? { minAbs: CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5 } : undefined;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var dbPct = label === "Errors" ? th.errorsRelativePercentage : th.runtimeRelativePercentage;
+      var kpiOpts = label === "Errors"
+        ? { minAbs: th.errorsMinAbs }
+        : (unit === "ms" ? { minAbs: th.runtimeMinAbsMs, forceAbs: th.runtimeForceAbsMs } : undefined);
       var pCls = CMP.polarityClass(delta, pol, dbPct, kpiOpts);
       return (
         '<div class="wb-kpi-item">' +
@@ -1606,13 +1620,13 @@
           animationDuration: 180,
           textStyle: { fontFamily: CMP.CHART_FONT_FAMILY || '"Roboto Condensed", Roboto, sans-serif' },
           tooltip: { trigger: "axis", backgroundColor: tipBg, borderColor: tipBorder, textStyle: { color: textDark, fontSize: 12 } },
-          legend: { bottom: 4, textStyle: { color: textDark, fontSize: 11 } },
-          grid: { left: 68, right: 24, top: 24, bottom: 58 },
+          legend: { type: "scroll", bottom: 4, textStyle: { color: textDark, fontSize: 11 } },
+          grid: { left: 68, right: 24, top: 30, bottom: 58 },
           xAxis: { type: "category", data: cats, axisLine: { lineStyle: { color: axisColor } }, axisLabel: { color: muted, fontSize: 11 } },
           yAxis: { type: "value", name: yLabel, nameTextStyle: { color: muted }, axisLabel: { color: muted }, splitLine: { lineStyle: { color: split } } },
           series: [
-            { name: "Baseline #" + (st.baseIdx + 1) + " (" + baseRun.name + ")", type: "bar", barMaxWidth: 26, data: valsA, itemStyle: { color: cBase, borderRadius: [3, 3, 0, 0] } },
-            { name: "Target #" + (st.targetIdx + 1) + " (" + targetRun.name + ")", type: "bar", barMaxWidth: 26, data: valsB, itemStyle: { color: cTarget, borderRadius: [3, 3, 0, 0] } }
+            { name: "Baseline (A)", type: "bar", barMaxWidth: 26, data: valsA, itemStyle: { color: cBase, borderRadius: [3, 3, 0, 0] } },
+            { name: "Target (B)", type: "bar", barMaxWidth: 26, data: valsB, itemStyle: { color: cTarget, borderRadius: [3, 3, 0, 0] } }
           ]
         }, true);
         return;

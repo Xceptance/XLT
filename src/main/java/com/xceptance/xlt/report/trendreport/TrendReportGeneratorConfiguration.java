@@ -49,6 +49,16 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
 
     public static final String PROP_LINK_TO_REPORTS = PROP_PREFIX + "linkToReports";
 
+    public static final String PROP_THRESHOLDS_RUNTIME_RELATIVE_PERCENTAGE = PROP_PREFIX + "thresholds.runtime.relativePercentage";
+
+    public static final String PROP_THRESHOLDS_RUNTIME_MIN_ABS_MS = PROP_PREFIX + "thresholds.runtime.minAbsMs";
+
+    public static final String PROP_THRESHOLDS_RUNTIME_FORCE_ABS_MS = PROP_PREFIX + "thresholds.runtime.forceAbsMs";
+
+    public static final String PROP_THRESHOLDS_ERRORS_RELATIVE_PERCENTAGE = PROP_PREFIX + "thresholds.errors.relativePercentage";
+
+    public static final String PROP_THRESHOLDS_ERRORS_MIN_ABS = PROP_PREFIX + "thresholds.errors.minAbs";
+
     private static final String PROP_THREAD_COUNT = PROP_PREFIX + "threads";
 
     private static final String PROP_TRANSFORMATIONS_PREFIX = PROP_PREFIX + "transformations.";
@@ -78,6 +88,8 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
     private final UiMode uiMode;
 
     private final boolean linkToReports;
+
+    private final ModernComparisonReportGenerator.ComparisonThresholds comparisonThresholds;
 
     public TrendReportGeneratorConfiguration() throws IOException
     {
@@ -119,6 +131,18 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
             p.setProperty(PROP_LINK_TO_REPORTS, sysLinkToReports);
             addProperties(p);
         }
+        for (final String key : new String[] { PROP_THRESHOLDS_RUNTIME_RELATIVE_PERCENTAGE, PROP_THRESHOLDS_RUNTIME_MIN_ABS_MS,
+                                               PROP_THRESHOLDS_RUNTIME_FORCE_ABS_MS, PROP_THRESHOLDS_ERRORS_RELATIVE_PERCENTAGE,
+                                               PROP_THRESHOLDS_ERRORS_MIN_ABS })
+        {
+            final String sysVal = System.getProperty(key);
+            if (sysVal != null)
+            {
+                final Properties p = new Properties();
+                p.setProperty(key, sysVal);
+                addProperties(p);
+            }
+        }
         if (overrideProperties != null)
         {
             addProperties(overrideProperties);
@@ -143,6 +167,13 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
         linkToReports = rawLinkToReports != null
                         ? ModernComparisonReportGenerator.parseLinkToReportsOptionValue(rawLinkToReports)
                         : false;
+
+        comparisonThresholds = new ModernComparisonReportGenerator.ComparisonThresholds(
+            getDoubleProperty(PROP_THRESHOLDS_RUNTIME_RELATIVE_PERCENTAGE, ModernComparisonReportGenerator.ComparisonThresholds.DEFAULT_RUNTIME_RELATIVE_PERCENTAGE),
+            getLongProperty(PROP_THRESHOLDS_RUNTIME_MIN_ABS_MS, ModernComparisonReportGenerator.ComparisonThresholds.DEFAULT_RUNTIME_MIN_ABS_MS),
+            getLongProperty(PROP_THRESHOLDS_RUNTIME_FORCE_ABS_MS, ModernComparisonReportGenerator.ComparisonThresholds.DEFAULT_RUNTIME_FORCE_ABS_MS),
+            getDoubleProperty(PROP_THRESHOLDS_ERRORS_RELATIVE_PERCENTAGE, ModernComparisonReportGenerator.ComparisonThresholds.DEFAULT_ERRORS_RELATIVE_PERCENTAGE),
+            getIntProperty(PROP_THRESHOLDS_ERRORS_MIN_ABS, ModernComparisonReportGenerator.ComparisonThresholds.DEFAULT_ERRORS_MIN_ABS));
 
         // load the transformation configuration
         outputFileNames = new ArrayList<String>();
@@ -270,6 +301,17 @@ public class TrendReportGeneratorConfiguration extends AbstractConfiguration
     public boolean isLinkToReports()
     {
         return linkToReports;
+    }
+
+    /**
+     * Returns the configured comparison thresholds for highlighting and classifying regressions/improvements in modern
+     * trend reports.
+     *
+     * @return the configured comparison thresholds
+     */
+    public ModernComparisonReportGenerator.ComparisonThresholds getComparisonThresholds()
+    {
+        return comparisonThresholds;
     }
 
     /**

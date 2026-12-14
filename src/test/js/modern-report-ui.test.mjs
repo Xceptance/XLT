@@ -469,13 +469,13 @@ test("comparison-nav.js: calcDelta, polarityClass, and Target Run B nav status b
   vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
 
   const CMP = window.XLT_CMP;
-  // 5% default deadband + 5 ms minAbs floor suppresses small latency jitter while keeping real shifts & errors active
+  // 5% default deadband + 10 ms minAbs floor suppresses small latency jitter while keeping real shifts & errors active
   assert.equal(CMP.DEFAULT_DEADBAND_PCT, 5.0);
-  assert.equal(CMP.DEFAULT_MIN_ABS_MS, 5);
-  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 103), "lower", undefined, { minAbs: 5 }), "delta-flat");
-  assert.equal(CMP.polarityClass(CMP.calcDelta(7, 9), "lower", undefined, { minAbs: 5 }), "delta-flat");
-  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 106), "lower", undefined, { minAbs: 5 }), "delta-bad");
-  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 94), "lower", undefined, { minAbs: 5 }), "delta-good");
+  assert.equal(CMP.DEFAULT_MIN_ABS_MS, 10);
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 103), "lower", undefined, { minAbs: 10 }), "delta-flat");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(7, 15), "lower", undefined, { minAbs: 10 }), "delta-flat");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 110), "lower", undefined, { minAbs: 10 }), "delta-bad");
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 90), "lower", undefined, { minAbs: 10 }), "delta-good");
   assert.equal(CMP.polarityClass(CMP.calcDelta(0, 1), "error"), "delta-bad");
 
   // 0 -> 500 regression produces +Infinity and delta-bad
@@ -1873,4 +1873,63 @@ test("comparison-nav.js: mountComparisonTableHelpTip attaches tailored (i) popov
   assert.match(tip.innerHTML, /Sort: Δ%/);
   assert.match(tip.innerHTML, /Regressed \/ Improved/);
   assert.match(tip.innerHTML, /dmean&gt;10/);
+});
+
+test("comparison-nav.js: honors custom XLT_META.thresholds (split runtime & errors percentages) and reflects them in (i) help tip", () => {
+  const badge = createMockElement("span", { id: "dir-visible-count", className: "badge-tag", textContent: "10 shown" });
+  const heading = createMockElement("span", { textContent: "Transactions Comparison" });
+  const cardTitle = createMockElement("div", { className: "card-title", children: [heading, badge] });
+  const cardHeader = createMockElement("div", { className: "card-header", children: [cardTitle] });
+  const toolbar = createMockElement("div", { id: "cmp-table-controls", className: "cmp-toolbar" });
+  const card = createMockElement("section", { id: "directory-section", className: "card", children: [cardHeader, toolbar] });
+  toolbar.closest = (sel) => (sel.includes("card") ? card : null);
+  card.querySelector = (sel) => (sel === ".card-header .card-title" ? cardTitle : null);
+  cardTitle.querySelector = (sel) => (sel === ".badge-tag" ? badge : null);
+
+  const { context, window } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "diff",
+      thresholds: {
+        runtimeRelativePercentage: 10.0,
+        runtimeMinAbsMs: 15,
+        runtimeForceAbsMs: 500,
+        errorsRelativePercentage: 12.0,
+        errorsMinAbs: 3
+      },
+      runs: [{ name: "A" }, { name: "B" }]
+    },
+    elementsById: { "cmp-table-controls": toolbar, "dir-visible-count": badge }
+  });
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+
+  const CMP = window.XLT_CMP;
+  assert.deepEqual({ ...CMP.getThresholds() }, {
+    runtimeRelativePercentage: 10.0,
+    runtimeMinAbsMs: 15,
+    runtimeForceAbsMs: 500,
+    errorsRelativePercentage: 12.0,
+    errorsMinAbs: 3
+  });
+
+  // Below runtimeMinAbsMs (10 ms -> 20 ms is +100% but only +10 ms < 15 ms) -> flat
+  assert.equal(CMP.polarityClass(CMP.calcDelta(10, 20), "lower", undefined, { minAbs: 15, forceAbs: 500 }), "delta-flat");
+  // Below runtimeRelativePercentage (1000 -> 1080 is +8% < 10% and +80 ms < 500 ms) -> flat
+  assert.equal(CMP.polarityClass(CMP.calcDelta(1000, 1080), "lower", undefined, { minAbs: 15, forceAbs: 500 }), "delta-flat");
+  // Above runtimeForceAbsMs (10000 -> 10600 is +6% < 10% BUT +600 ms >= 500 ms) -> regressed!
+  assert.equal(CMP.polarityClass(CMP.calcDelta(10000, 10600), "lower", undefined, { minAbs: 15, forceAbs: 500 }), "delta-bad");
+  // Errors below errorsMinAbs (10 -> 12 is +2 < 3) -> flat
+  assert.equal(CMP.polarityClass(CMP.calcDelta(10, 12), "error"), "delta-flat");
+  // Errors above errorsMinAbs (+5) BUT below errorsRelativePercentage (100 -> 105 is +5% < 12%) -> flat!
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 105), "error"), "delta-flat");
+  // Errors meeting both errorsMinAbs and errorsRelativePercentage (100 -> 115 is +15% >= 12%) -> bad!
+  assert.equal(CMP.polarityClass(CMP.calcDelta(100, 115), "error"), "delta-bad");
+  // Errors 0 -> 3 (+Inf, >= 3) -> bad!
+  assert.equal(CMP.polarityClass(CMP.calcDelta(0, 3), "error"), "delta-bad");
+  // Help tip reflects exact active split runtime & error thresholds
+  const tip = CMP.mountComparisonTableHelpTip(toolbar, { id: "tip-custom-th", sortMode: "full", statusMode: "perf" });
+  assert.match(tip.innerHTML, /≥ 10% \(and ≥ 15 ms\) or ≥ 500 ms/);
+  assert.match(tip.innerHTML, /≥ 12% \(and ≥ 3\) error count change/);
 });

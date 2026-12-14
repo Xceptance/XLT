@@ -156,6 +156,113 @@ public class ModernComparisonReportGenerator
     }
 
     /**
+     * Configurable comparison thresholds emitted into {@code window.XLT_META.thresholds} to govern highlighting and
+     * regression/improvement classification in modern difference and trend reports.
+     */
+    public static final class ComparisonThresholds
+    {
+        public static final double DEFAULT_RUNTIME_RELATIVE_PERCENTAGE = 5.0;
+
+        public static final long DEFAULT_RUNTIME_MIN_ABS_MS = 10L;
+
+        public static final long DEFAULT_RUNTIME_FORCE_ABS_MS = 0L;
+
+        public static final double DEFAULT_ERRORS_RELATIVE_PERCENTAGE = 0.0;
+
+        public static final int DEFAULT_ERRORS_MIN_ABS = 1;
+
+        private static final ComparisonThresholds DEFAULTS = new ComparisonThresholds(
+            DEFAULT_RUNTIME_RELATIVE_PERCENTAGE, DEFAULT_RUNTIME_MIN_ABS_MS, DEFAULT_RUNTIME_FORCE_ABS_MS,
+            DEFAULT_ERRORS_RELATIVE_PERCENTAGE, DEFAULT_ERRORS_MIN_ABS);
+
+        private final double runtimeRelativePercentage;
+
+        private final long runtimeMinAbsMs;
+
+        private final long runtimeForceAbsMs;
+
+        private final double errorsRelativePercentage;
+
+        private final int errorsMinAbs;
+
+        public ComparisonThresholds(final double runtimeRelativePercentage, final long runtimeMinAbsMs, final long runtimeForceAbsMs,
+                                    final double errorsRelativePercentage, final int errorsMinAbs)
+        {
+            if (!Double.isFinite(runtimeRelativePercentage) || runtimeRelativePercentage < 0.0)
+            {
+                throw new IllegalArgumentException("Comparison threshold 'runtime.relativePercentage' must be a finite number >= 0 (was "
+                                                   + runtimeRelativePercentage + ")");
+            }
+            if (runtimeMinAbsMs < 0L)
+            {
+                throw new IllegalArgumentException("Comparison threshold 'runtime.minAbsMs' must be >= 0 (was "
+                                                   + runtimeMinAbsMs + ")");
+            }
+            if (runtimeForceAbsMs < 0L)
+            {
+                throw new IllegalArgumentException("Comparison threshold 'runtime.forceAbsMs' must be >= 0 (was "
+                                                   + runtimeForceAbsMs + ")");
+            }
+            if (!Double.isFinite(errorsRelativePercentage) || errorsRelativePercentage < 0.0)
+            {
+                throw new IllegalArgumentException("Comparison threshold 'errors.relativePercentage' must be a finite number >= 0 (was "
+                                                   + errorsRelativePercentage + ")");
+            }
+            if (errorsMinAbs < 0)
+            {
+                throw new IllegalArgumentException("Comparison threshold 'errors.minAbs' must be >= 0 (was "
+                                                   + errorsMinAbs + ")");
+            }
+            this.runtimeRelativePercentage = runtimeRelativePercentage;
+            this.runtimeMinAbsMs = runtimeMinAbsMs;
+            this.runtimeForceAbsMs = runtimeForceAbsMs;
+            this.errorsRelativePercentage = errorsRelativePercentage;
+            this.errorsMinAbs = errorsMinAbs;
+        }
+
+        public static ComparisonThresholds defaults()
+        {
+            return DEFAULTS;
+        }
+
+        public double getRuntimeRelativePercentage()
+        {
+            return runtimeRelativePercentage;
+        }
+
+        public long getRuntimeMinAbsMs()
+        {
+            return runtimeMinAbsMs;
+        }
+
+        public long getRuntimeForceAbsMs()
+        {
+            return runtimeForceAbsMs;
+        }
+
+        public double getErrorsRelativePercentage()
+        {
+            return errorsRelativePercentage;
+        }
+
+        public int getErrorsMinAbs()
+        {
+            return errorsMinAbs;
+        }
+
+        public Map<String, Object> toMetaMap()
+        {
+            final Map<String, Object> map = new LinkedHashMap<>(5);
+            map.put("runtimeRelativePercentage", Double.valueOf(runtimeRelativePercentage));
+            map.put("runtimeMinAbsMs", Long.valueOf(runtimeMinAbsMs));
+            map.put("runtimeForceAbsMs", Long.valueOf(runtimeForceAbsMs));
+            map.put("errorsRelativePercentage", Double.valueOf(errorsRelativePercentage));
+            map.put("errorsMinAbs", Integer.valueOf(errorsMinAbs));
+            return map;
+        }
+    }
+
+    /**
      * Parses a CLI flag value for {@code -linkToReports} (accepting {@code yes}/{@code true} or {@code no}/{@code false},
      * case-insensitively).
      *
@@ -228,10 +335,40 @@ public class ModernComparisonReportGenerator
         final String reportKind, final String projectName, final List<RunInput> runInputs,
         final File configDir, final File outputDir, final boolean linkToReports) throws IOException
     {
+        generateFromTestReports(reportKind, projectName, runInputs, configDir, outputDir, linkToReports,
+                                ComparisonThresholds.defaults());
+    }
+
+    /**
+     * Generates a complete modern comparison or trend report from N parsed single-run {@code testreport.xml} documents,
+     * copies static templates, and emits all {@code js/*.js} bundles with explicit comparison thresholds.
+     *
+     * @param reportKind
+     *            {@code "diff"} or {@code "trend"}
+     * @param projectName
+     *            resolved project name (may be blank)
+     * @param runInputs
+     *            ordered run inputs (index {@code 0..N-1})
+     * @param configDir
+     *            XLT {@code config/} directory containing {@code testreport-modern/} and {@code comparison-modern/}
+     * @param outputDir
+     *            target comparison/trend report output directory
+     * @param linkToReports
+     *            whether to emit relative {@code reportHref} links to each source single-run report on disk
+     * @param thresholds
+     *            comparison thresholds emitted into {@code report-meta.js} (defaults used when {@code null})
+     * @throws IOException
+     *             if writing files or copying templates fails
+     */
+    public void generateFromTestReports(
+        final String reportKind, final String projectName, final List<RunInput> runInputs,
+        final File configDir, final File outputDir, final boolean linkToReports,
+        final ComparisonThresholds thresholds) throws IOException
+    {
         FileUtils.forceMkdir(outputDir);
         final ComparisonModel model = buildModelFromTestReports(reportKind, projectName, runInputs, outputDir);
         copyTemplateResources(configDir, outputDir);
-        writeBundlesFromModel(model, outputDir, linkToReports);
+        writeBundlesFromModel(model, outputDir, linkToReports, thresholds);
     }
 
     /**
@@ -1412,11 +1549,13 @@ public class ModernComparisonReportGenerator
         return model;
     }
 
-    private void writeBundlesFromModel(final ComparisonModel model, final File outputDir, final boolean linkToReports) throws IOException
+    private void writeBundlesFromModel(final ComparisonModel model, final File outputDir, final boolean linkToReports,
+                                       final ComparisonThresholds thresholds) throws IOException
     {
         final File jsDir = new File(outputDir, "js");
         FileUtils.forceMkdir(jsDir);
 
+        final ComparisonThresholds effectiveThresholds = thresholds != null ? thresholds : ComparisonThresholds.defaults();
         final int runCount = model.runs != null ? model.runs.size() : 0;
         final Map<String, Object> metaBundle = new LinkedHashMap<>();
         metaBundle.put("reportType", "comparison");
@@ -1430,6 +1569,7 @@ public class ModernComparisonReportGenerator
         metaBundle.put("runs", linkToReports ? model.runs : stripReportHrefs(model.runs));
         metaBundle.put("counts", model.counts);
         metaBundle.put("capabilities", model.capabilities);
+        metaBundle.put("thresholds", effectiveThresholds.toMetaMap());
 
         final Map<String, Object> testReportCfg = new LinkedHashMap<>(1);
         testReportCfg.put("runtimePercentiles", model.runtimePercentiles != null ? model.runtimePercentiles : Collections.emptyList());

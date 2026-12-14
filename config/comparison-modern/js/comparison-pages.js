@@ -204,9 +204,10 @@
         var rB = (it.runs && it.runs[st.targetIdx]) || {};
         var cells = metrics.map(function (m) {
           var d = CMP.calcDelta(rA[m.key], rB[m.key]);
-          var dbPct = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
-          var wvMinAbs = m.key === "cls" ? 0.01 : (CMP.DEFAULT_MIN_ABS_MS !== undefined ? CMP.DEFAULT_MIN_ABS_MS : 5);
-          var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: dbPct, minAbs: wvMinAbs });
+          var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+          var wvMinAbs = m.key === "cls" ? 0.01 : th.runtimeMinAbsMs;
+          var wvForceAbs = m.key === "cls" ? 0 : th.runtimeForceAbsMs;
+          var cd = CMP.buildComparisonCellData(d, m.fmt, m.unit, "lower", st.viewMode, { deadband: th.runtimeRelativePercentage, minAbs: wvMinAbs, forceAbs: wvForceAbs });
           var sortVal = st.viewMode === "pct"
             ? (Number.isFinite(d.rel) ? String(d.rel) : (d.isInf ? (d.abs > 0 ? "1e11" : "-1e11") : (d.status === "added" ? "1e12" : (d.status === "removed" ? "-1e12" : ""))))
             : (d.valB !== null ? String(d.valB) : "");
@@ -299,25 +300,31 @@
 
       var totalA = 0, totalB = 0, newSigs = 0, resolvedSigs = 0, activePairCount = 0;
 
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var errMin = th.errorsMinAbs;
+      var errPct = th.errorsRelativePercentage;
       var enriched = items.map(function (it) {
         var cA = Number((it.runs && it.runs[st.baseIdx]) || 0);
         var cB = Number((it.runs && it.runs[st.targetIdx]) || 0);
         totalA += cA;
         totalB += cB;
         if (cA > 0 || cB > 0) activePairCount++;
+        var diff = cB - cA;
+        var relErr = cA > 0 ? (Math.abs(diff) / cA) * 100 : Infinity;
+        var errSig = Math.abs(diff) >= errMin && (errPct <= 0 || relErr >= errPct);
         var stTag;
         if (cA === 0 && cB > 0) { stTag = "new"; newSigs++; }
         else if (cA > 0 && cB === 0) { stTag = "resolved"; resolvedSigs++; }
-        else if (cB > cA) stTag = "regressed";
-        else if (cB < cA) stTag = "improved";
+        else if (diff > 0 && errSig) stTag = "regressed";
+        else if (diff < 0 && errSig) stTag = "improved";
         else stTag = "unchanged";
-        return { item: it, cA: cA, cB: cB, delta: cB - cA, status: stTag };
+        return { item: it, cA: cA, cB: cB, delta: diff, status: stTag };
       });
 
       var kpis = document.getElementById("err-kpis");
       if (kpis) {
         var dTot = CMP.calcDelta(totalA, totalB);
-        var pc = CMP.polarityClass(dTot, "error", 0, { isError: true });
+        var pc = CMP.polarityClass(dTot, "error", errPct, { isError: true, minAbs: errMin });
         kpis.innerHTML =
           '<article class="kpi-card"><span class="kpi-label">Target Errors (B)</span><div class="kpi-val' + (totalB > 0 ? " cell-err" : "") + '">' + fmtInt(totalB) + '</div><div class="kpi-sub">Baseline (A): ' + fmtInt(totalA) + "</div></article>" +
           '<article class="kpi-card"><span class="kpi-label">Net Error Delta</span><div class="kpi-val">' + esc(CMP.formatAbsDelta(dTot, fmtInt, "")) + ' <span class="cmp-delta-pill ' + pc + '">' + esc(CMP.formatPct(dTot)) + '</span></div><div class="kpi-sub">Across matched signatures</div></article>' +
@@ -358,7 +365,7 @@
         var pillCls = row.status === "resolved" || row.status === "improved" ? "delta-good"
           : (row.status === "new" ? "delta-added" : (row.status === "regressed" ? "delta-bad" : "delta-flat"));
         var d = CMP.calcDelta(row.cA, row.cB);
-        var cd = CMP.buildComparisonCellData(d, fmtInt, "", "error", st.viewMode, { deadband: 0, isError: true, absPill: true });
+        var cd = CMP.buildComparisonCellData(d, fmtInt, "", "error", st.viewMode, { deadband: errPct, minAbs: errMin, isError: true, absPill: true });
         var sortVal = byTarget ? row.cB : row.delta;
 
         var tr = document.createElement("tr");
@@ -1326,7 +1333,8 @@
           var errPctA = (baseRun.hits > 0 && errA !== null) ? fmtDec((errA * 100) / baseRun.hits, 3) + "%" : "";
           var errPctB = (targetRun.hits > 0 && errB !== null) ? fmtDec((errB * 100) / targetRun.hits, 3) + "%" : "";
           var errSub = (errPctA && errPctB) ? (errPctA + " → " + errPctB + " of hits") : "4xx, 5xx & status 0 responses";
-          fourthCard = renderNetKpi("HTTP Errors (4xx/5xx)", dErr, fmtInt, "error", errSub, { deadband: 0, absPill: true, isError: true });
+          var thNetErr = CMP.getThresholds ? CMP.getThresholds() : { errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+          fourthCard = renderNetKpi("HTTP Errors (4xx/5xx)", dErr, fmtInt, "error", errSub, { deadband: thNetErr.errorsRelativePercentage, minAbs: thNetErr.errorsMinAbs, absPill: true, isError: true });
         } else if (durA > 0 && durB > 0 && dRx.valA !== null && dRx.valB !== null) {
           var dBw = CMP.calcDelta(dRx.valA / durA, dRx.valB / durB);
           fourthCard = renderNetKpi("Avg Download Rate", dBw, function (v) { return fmtBytes(v) + "/s"; }, "neutral", "");
@@ -1371,7 +1379,8 @@
 
     function renderNetKpi(label, delta, fmtFn, pol, subText, opts) {
       opts = opts || {};
-      var defaultDb = CMP.DEFAULT_DEADBAND_PCT !== undefined ? CMP.DEFAULT_DEADBAND_PCT : 5.0;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var defaultDb = (pol === "error" || opts.isError) ? th.errorsRelativePercentage : th.runtimeRelativePercentage;
       var pc = CMP.polarityClass(delta, pol, opts.deadband !== undefined ? opts.deadband : defaultDb, opts);
       var pillTxt = (opts.absPill && delta.status === "both") ? CMP.formatAbsDelta(delta, fmtFn, "") : CMP.formatPct(delta);
       return (
