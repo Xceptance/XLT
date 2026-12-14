@@ -49,12 +49,31 @@
     return "XLT_CMP_STATE:" + (idx >= 0 ? p.slice(0, idx + 1) : p);
   }
 
+  function isTrendReport() {
+    var meta = window.XLT_META || {};
+    var runs = Array.isArray(meta.runs) ? meta.runs : [];
+    return meta.reportKind === "trend" || runs.length > 2;
+  }
+
+  function isTrendPageSupported() {
+    if (typeof document === "undefined") return false;
+    return Boolean(
+      document.getElementById("sec-trend") ||
+      document.getElementById("dir-table") ||
+      document.getElementById("err-table") ||
+      document.getElementById("ev-table") ||
+      document.getElementById("net-kpis") ||
+      document.getElementById("wv-table")
+    );
+  }
+
   function loadInitialState() {
     var meta = window.XLT_META || {};
     var runs = Array.isArray(meta.runs) ? meta.runs : [];
     var maxIdx = Math.max(0, runs.length - 1);
     var defBase = Math.max(0, Math.min(maxIdx, Number(meta.defaultBaselineIdx) || 0));
     var defTarget = Math.max(0, Math.min(maxIdx, meta.defaultTargetIdx !== undefined ? Number(meta.defaultTargetIdx) : maxIdx));
+    var trendReport = isTrendReport();
 
     var stored = {};
     try {
@@ -67,13 +86,15 @@
     var pTarget = params.has("target") ? Number(params.get("target")) : stored.targetIdx;
     var pView = params.get("view") || stored.viewMode || "inline";
     var pBasis = params.get("sortBasis") || stored.sortBasis || "rel";
+    var pMode = params.get("mode") || stored.mode || (trendReport ? "trend" : "compare");
 
     var baseIdx = Number.isInteger(pBase) && pBase >= 0 && pBase <= maxIdx ? pBase : defBase;
     var targetIdx = Number.isInteger(pTarget) && pTarget >= 0 && pTarget <= maxIdx ? pTarget : defTarget;
     var viewMode = (pView === "pct" || pView === "values") ? pView : "inline";
     var sortBasis = (pBasis === "abs" || pBasis === "target" || pBasis === "rel") ? pBasis : "rel";
+    var mode = trendReport ? (pMode === "compare" ? "compare" : "trend") : "compare";
 
-    return { baseIdx: baseIdx, targetIdx: targetIdx, viewMode: viewMode, sortBasis: sortBasis };
+    return { baseIdx: baseIdx, targetIdx: targetIdx, viewMode: viewMode, sortBasis: sortBasis, mode: mode };
   }
 
   var state = loadInitialState();
@@ -89,6 +110,8 @@
         u.searchParams.set("target", String(state.targetIdx));
         u.searchParams.set("view", state.viewMode);
         u.searchParams.set("sortBasis", state.sortBasis);
+        if (isTrendReport()) u.searchParams.set("mode", state.mode);
+        else u.searchParams.delete("mode");
         window.history.replaceState(null, "", u.toString());
       }
     } catch (_) { /* ignore opaque origins */ }
@@ -96,6 +119,7 @@
 
   function syncNavQueryLinks() {
     var links = document.querySelectorAll(".top-header a.brand-link[href], .site-nav a.nav-btn[href], .site-nav a.nav-sublink[href]");
+    var trendReport = isTrendReport();
     Array.prototype.forEach.call(links, function (a) {
       var rawHref = a.getAttribute("data-base-href") || a.getAttribute("href");
       if (!rawHref || rawHref.charAt(0) === "#" || /^https?:/i.test(rawHref)) return;
@@ -110,6 +134,7 @@
       qs.set("target", String(state.targetIdx));
       qs.set("view", state.viewMode);
       qs.set("sortBasis", state.sortBasis);
+      if (trendReport) qs.set("mode", state.mode);
       a.setAttribute("href", pathPart + "?" + qs.toString() + hashPart);
     });
   }
@@ -134,6 +159,9 @@
     if (patch.sortBasis === "rel" || patch.sortBasis === "abs" || patch.sortBasis === "target") {
       if (patch.sortBasis !== state.sortBasis) { state.sortBasis = patch.sortBasis; changed = true; }
     }
+    if (isTrendReport() && (patch.mode === "trend" || patch.mode === "compare")) {
+      if (patch.mode !== state.mode) { state.mode = patch.mode; changed = true; }
+    }
 
     if (!changed) return;
     persistState();
@@ -150,7 +178,8 @@
       baseIdx: state.baseIdx,
       targetIdx: state.targetIdx,
       viewMode: state.viewMode,
-      sortBasis: state.sortBasis
+      sortBasis: state.sortBasis,
+      mode: isTrendReport() ? state.mode : "compare"
     };
   }
 
@@ -175,12 +204,41 @@
     return "#" + (idx + 1) + " " + (run.name || ("Run " + (idx + 1))) + head;
   }
 
+  function shortRunDate(run) {
+    if (!run || !run.startTime) return "";
+    var m = String(run.startTime).match(/\d{4}-\d{2}-\d{2}/);
+    return m ? m[0] : String(run.startTime).split(" ").slice(0, 3).join(" ");
+  }
+
   function syncSelectorControls() {
     var baseSel = document.getElementById("cmp-base-select");
     var targetSel = document.getElementById("cmp-target-select");
 
     if (baseSel) baseSel.value = String(state.baseIdx);
     if (targetSel) targetSel.value = String(state.targetIdx);
+
+    var modeSwitch = document.getElementById("cmp-mode-switch");
+    if (modeSwitch) {
+      Array.prototype.forEach.call(modeSwitch.querySelectorAll("[data-cmp-mode]"), function (btn) {
+        btn.setAttribute("aria-pressed", btn.getAttribute("data-cmp-mode") === state.mode ? "true" : "false");
+      });
+    }
+    var pairWrap = document.getElementById("cmp-pair-controls");
+    var trendWin = document.getElementById("cmp-trend-window");
+    if (pairWrap && trendWin && isTrendReport() && isTrendPageSupported()) {
+      var showTrend = state.mode === "trend";
+      pairWrap.hidden = showTrend;
+      trendWin.hidden = !showTrend;
+    }
+
+    var headingEl = document.getElementById("meta-kind-heading");
+    if (headingEl && !headingEl.hasAttribute("data-overview-heading") && isTrendReport() && isTrendPageSupported()) {
+      if (!headingEl.hasAttribute("data-compare-heading")) {
+        headingEl.setAttribute("data-compare-heading", headingEl.textContent || "");
+      }
+      var baseH = headingEl.getAttribute("data-compare-heading") || "";
+      headingEl.textContent = state.mode === "trend" ? baseH.replace(/\bComparison\b/i, "Trend") : baseH;
+    }
   }
 
   function renderSelectorBar() {
@@ -192,6 +250,29 @@
       return;
     }
     container.hidden = false;
+    var trendReport = isTrendReport();
+    var trendPage = trendReport && isTrendPageSupported();
+
+    var modeHtml = "";
+    var trendWinHtml = "";
+    if (trendPage) {
+      var firstRun = runs[0];
+      var lastRun = runs[runs.length - 1];
+      var dFirst = shortRunDate(firstRun);
+      var dLast = shortRunDate(lastRun);
+      var spanText = "#1" + (dFirst ? " (" + dFirst + ")" : "") + " » #" + runs.length + (dLast ? " (" + dLast + ")" : "");
+      modeHtml =
+        '<div role="group" id="cmp-mode-switch" class="cmp-mode-switch" aria-label="Trend report view mode">' +
+          '<button type="button" class="cmp-mode-btn" data-cmp-mode="trend" aria-pressed="' + (state.mode === "trend") + '" title="Longitudinal view across all ' + runs.length + ' runs">Trend (' + runs.length + " Runs)</button>" +
+          '<button type="button" class="cmp-mode-btn" data-cmp-mode="compare" aria-pressed="' + (state.mode === "compare") + '" title="Compare any two specific runs side by side">Compare A » B</button>' +
+        "</div>";
+      trendWinHtml =
+        '<div id="cmp-trend-window" class="cmp-trend-window"' + (state.mode === "trend" ? "" : " hidden") + ">" +
+          '<span class="cmp-run-badge is-trend">Series</span>' +
+          '<span class="cmp-trend-window-txt">' + esc(spanText) + "</span>" +
+        "</div>";
+    }
+
     var presetsHtml = runs.length >= 3
       ? '<div class="cmp-preset-group">' +
           '<button type="button" class="cmp-preset-btn" id="cmp-preset-span" title="Compare first indexed run against latest run">First » Latest</button>' +
@@ -199,19 +280,32 @@
         "</div>"
       : "";
 
-    container.innerHTML =
-      '<div class="cmp-run-chip">' +
-        '<span class="cmp-run-badge is-base">Baseline (A)</span>' +
-        '<select id="cmp-base-select" class="cmp-run-select" aria-label="Baseline run"></select>' +
-      "</div>" +
-      '<button type="button" id="cmp-swap-btn" class="cmp-swap-btn" aria-label="Swap Baseline and Target runs" title="Swap Baseline (A) and Target (B)">' +
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>' +
-      "</button>" +
-      '<div class="cmp-run-chip">' +
-        '<span class="cmp-run-badge is-target">Target (B)</span>' +
-        '<select id="cmp-target-select" class="cmp-run-select" aria-label="Comparison target run"></select>' +
-      "</div>" +
-      presetsHtml;
+    var pairHtml =
+      '<div id="cmp-pair-controls" class="cmp-pair-controls"' + (trendPage && state.mode === "trend" ? " hidden" : "") + ">" +
+        '<div class="cmp-run-chip">' +
+          '<span class="cmp-run-badge is-base">Baseline (A)</span>' +
+          '<select id="cmp-base-select" class="cmp-run-select" aria-label="Baseline run"></select>' +
+        "</div>" +
+        '<button type="button" id="cmp-swap-btn" class="cmp-swap-btn" aria-label="Swap Baseline and Target runs" title="Swap Baseline (A) and Target (B)">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>' +
+        "</button>" +
+        '<div class="cmp-run-chip">' +
+          '<span class="cmp-run-badge is-target">Target (B)</span>' +
+          '<select id="cmp-target-select" class="cmp-run-select" aria-label="Comparison target run"></select>' +
+        "</div>" +
+        presetsHtml +
+      "</div>";
+
+    container.innerHTML = modeHtml + trendWinHtml + pairHtml;
+
+    var modeSwitch = document.getElementById("cmp-mode-switch");
+    if (modeSwitch) {
+      modeSwitch.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-cmp-mode]");
+        if (!btn) return;
+        setState({ mode: btn.getAttribute("data-cmp-mode") });
+      });
+    }
 
     var baseSel = document.getElementById("cmp-base-select");
     var targetSel = document.getElementById("cmp-target-select");
@@ -853,6 +947,221 @@
       copyText: sA + u + " → " + sB + u + " (" + pillText + ")",
       tdClass: ""
     };
+  }
+
+  // =========================================================================
+  // Longitudinal Trend Series Analytics & Inline SVG Sparklines
+  // =========================================================================
+
+  function calcSeriesStats(values, opts) {
+    opts = opts || {};
+    var arr = Array.isArray(values) ? values : [];
+    var totalRuns = arr.length;
+    var polarity = opts.polarity || "lower";
+    var th = getThresholds();
+    var isErr = polarity === "error" || Boolean(opts.isError);
+    var isWarn = polarity === "warn" || Boolean(opts.isEvent);
+    var dbPct = opts.deadband !== undefined ? Number(opts.deadband)
+      : (isErr ? th.errorsRelativePercentage : th.runtimeRelativePercentage);
+    var minAbs = opts.minAbs !== undefined ? Number(opts.minAbs)
+      : (isErr ? th.errorsMinAbs : 0);
+    var forceAbs = opts.forceAbs !== undefined ? Number(opts.forceAbs) : 0;
+
+    var pts = [];
+    for (var i = 0; i < totalRuns; i++) {
+      var raw = arr[i];
+      if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) {
+        pts.push({ idx: i, val: Number(raw) });
+      }
+    }
+
+    var presentCount = pts.length;
+    var isPartial = totalRuns > 0 && presentCount < totalRuns;
+    if (!presentCount) {
+      return {
+        totalRuns: totalRuns,
+        presentCount: 0,
+        hasLatest: false,
+        latest: null,
+        latestIdx: -1,
+        firstPresent: null,
+        lastPresent: null,
+        min: null,
+        minIdx: -1,
+        max: null,
+        maxIdx: -1,
+        span: 0,
+        mean: null,
+        median: null,
+        vsMedian: calcDelta(null, null),
+        latestClass: "delta-flat",
+        isPartial: isPartial,
+        isDegrading: false,
+        isImproving: false
+      };
+    }
+
+    var sum = 0;
+    var minVal = pts[0].val;
+    var minIdx = pts[0].idx;
+    var maxVal = pts[0].val;
+    var maxIdx = pts[0].idx;
+    for (var j = 0; j < presentCount; j++) {
+      var p = pts[j];
+      sum += p.val;
+      if (p.val < minVal) { minVal = p.val; minIdx = p.idx; }
+      if (p.val > maxVal) { maxVal = p.val; maxIdx = p.idx; }
+    }
+    var mean = sum / presentCount;
+    var sortedVals = pts.map(function (x) { return x.val; }).sort(function (a, b) { return a - b; });
+    var mid = Math.floor(presentCount / 2);
+    var median = presentCount % 2 === 1 ? sortedVals[mid] : (sortedVals[mid - 1] + sortedVals[mid]) / 2;
+    var span = maxVal - minVal;
+
+    var lastPt = pts[presentCount - 1];
+    var hasLatest = totalRuns > 0 && lastPt.idx === totalRuns - 1;
+    var latest = hasLatest ? lastPt.val : null;
+    var latestIdx = hasLatest ? lastPt.idx : -1;
+    var vsMedian = calcDelta(median, latest);
+    var latestClass = polarityClass(vsMedian, polarity, dbPct, {
+      isError: isErr,
+      isEvent: isWarn,
+      minAbs: minAbs,
+      forceAbs: forceAbs
+    });
+
+    var isDegrading = polarity !== "neutral" && latestClass === "delta-bad";
+    var isImproving = polarity !== "neutral" && latestClass === "delta-good";
+
+    return {
+      totalRuns: totalRuns,
+      presentCount: presentCount,
+      hasLatest: hasLatest,
+      latest: latest,
+      latestIdx: latestIdx,
+      firstPresent: pts[0].val,
+      lastPresent: lastPt.val,
+      min: minVal,
+      minIdx: minIdx,
+      max: maxVal,
+      maxIdx: maxIdx,
+      span: span,
+      mean: mean,
+      median: median,
+      vsMedian: vsMedian,
+      latestClass: latestClass,
+      isPartial: isPartial,
+      isDegrading: isDegrading,
+      isImproving: isImproving
+    };
+  }
+
+  function renderSparklineSvg(values, opts) {
+    opts = opts || {};
+    var arr = Array.isArray(values) ? values : [];
+    var n = arr.length;
+    var w = opts.width || 112;
+    var h = opts.height || 26;
+    var padX = 4;
+    var padY = 4;
+    var plotW = w - padX * 2;
+    var plotH = h - padY * 2;
+
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var v = arr[i];
+      if (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) {
+        pts.push({ idx: i, val: Number(v) });
+      }
+    }
+    if (!pts.length) {
+      return '<span class="cell-muted">—</span>';
+    }
+
+    var stats = opts.stats || calcSeriesStats(arr, opts);
+    var minV = stats.min;
+    var maxV = stats.max;
+    var range = maxV - minV;
+    var xOf = function (idx) {
+      if (n <= 1) return padX + plotW / 2;
+      return padX + (idx / (n - 1)) * plotW;
+    };
+    var yOf = function (val) {
+      if (range <= 1e-9) return padY + plotH / 2;
+      return padY + (1 - (val - minV) / range) * plotH;
+    };
+
+    // Build gap-safe polyline segments and area polygons
+    var segments = [];
+    var curSeg = [];
+    for (var k = 0; k < n; k++) {
+      var raw = arr[k];
+      if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) {
+        curSeg.push({ idx: k, x: xOf(k), y: yOf(Number(raw)), val: Number(raw) });
+      } else if (curSeg.length) {
+        segments.push(curSeg);
+        curSeg = [];
+      }
+    }
+    if (curSeg.length) segments.push(curSeg);
+
+    var toneClass = "is-neutral";
+    if (opts.toneClass) {
+      toneClass = opts.toneClass;
+    } else if (opts.polarity !== "neutral") {
+      if (stats.latestClass === "delta-bad") {
+        toneClass = "is-bad";
+      } else if (stats.latestClass === "delta-good") {
+        toneClass = "is-good";
+      } else if (stats.latestClass === "delta-warn") {
+        toneClass = "is-warn";
+      }
+    }
+
+    var medY = stats.median !== null ? yOf(stats.median) : (padY + plotH / 2);
+    var baseLineY = padY + plotH;
+    var areaHtml = "";
+    var lineHtml = "";
+    segments.forEach(function (seg) {
+      if (seg.length === 1) {
+        lineHtml += '<circle class="cmp-spark-dot" cx="' + seg[0].x.toFixed(1) + '" cy="' + seg[0].y.toFixed(1) + '" r="2"/>';
+        return;
+      }
+      var poly = seg.map(function (p) { return p.x.toFixed(1) + "," + p.y.toFixed(1); }).join(" ");
+      lineHtml += '<polyline class="cmp-spark-line" points="' + poly + '"/>';
+      var areaPts = seg[0].x.toFixed(1) + "," + baseLineY.toFixed(1) + " " + poly + " " +
+        seg[seg.length - 1].x.toFixed(1) + "," + baseLineY.toFixed(1);
+      areaHtml += '<polygon class="cmp-spark-area" points="' + areaPts + '"/>';
+    });
+
+    // Peak marker if peak is distinct from latest and stands out above median
+    var peakHtml = "";
+    if (pts.length >= 3 && stats.maxIdx >= 0 && stats.maxIdx !== stats.latestIdx && range > 1e-9 && stats.max > stats.median * 1.15) {
+      peakHtml = '<circle class="cmp-spark-peak" cx="' + xOf(stats.maxIdx).toFixed(1) + '" cy="' + yOf(stats.max).toFixed(1) + '" r="2"/>';
+    }
+
+    // Latest run marker
+    var latestHtml = "";
+    if (stats.hasLatest) {
+      var lx = xOf(stats.latestIdx).toFixed(1);
+      var ly = yOf(stats.latest).toFixed(1);
+      latestHtml = '<circle class="cmp-spark-latest" cx="' + lx + '" cy="' + ly + '" r="2.6"/>';
+    }
+
+    var extraCls = opts.className ? " " + opts.className : "";
+    var titleAttr = opts.title ? ' aria-label="' + esc(opts.title) + '"' : ' aria-hidden="true"';
+    var titleTag = opts.title ? "<title>" + esc(opts.title) + "</title>" : "";
+
+    return (
+      '<svg class="cmp-sparkline ' + toneClass + extraCls + '" viewBox="0 0 ' + w + " " + h + '" width="' + w + '" height="' + h + '" preserveAspectRatio="none" role="img"' + titleAttr + ">" +
+        titleTag +
+        '<line class="cmp-spark-med" x1="' + padX + '" y1="' + medY.toFixed(1) + '" x2="' + (w - padX) + '" y2="' + medY.toFixed(1) + '"/>' +
+        areaHtml +
+        lineHtml +
+        peakHtml +
+        latestHtml +
+      "</svg>"
+    );
   }
 
   // =========================================================================
@@ -1766,20 +2075,89 @@
     });
   }
 
-  function mountComparisonTableHelpTip(toolbarEl, opts) {
-    if (!toolbarEl || typeof UI.renderInfoTip !== "function") return null;
+  function buildComparisonTableHelpHtml(opts) {
     opts = opts || {};
-    var tipId = opts.id || "tip-cmp-table-options";
-    if (document.getElementById(tipId)) return document.getElementById(tipId);
-
-    var card = typeof toolbarEl.closest === "function" ? toolbarEl.closest("section.card, .card") : null;
-    var titleEl = card ? card.querySelector(".card-header .card-title") : null;
-    if (!titleEl) return null;
-
     var neutral = Boolean(opts.neutralPolarity);
     var sortMode = opts.sortMode || "none";
     var statusMode = opts.statusMode || "none";
     var filterHint = opts.filterHint || "";
+    var th = getThresholds();
+
+    var rtRule = "≥ " + esc(String(th.runtimeRelativePercentage)) + "%" +
+      (th.runtimeMinAbsMs > 0 ? " (and ≥ " + esc(fmtInt(th.runtimeMinAbsMs)) + " ms)" : "") +
+      (th.runtimeForceAbsMs > 0 ? " or ≥ " + esc(fmtInt(th.runtimeForceAbsMs)) + " ms" : "");
+
+    if (opts.tableMode === "trend") {
+      if (statusMode === "errors") {
+        return (
+          '<div class="info-tip-title">Error Trend (All Runs)</div>' +
+          '<ul class="info-tip-list">' +
+            "<li><strong>Trend</strong> — Sparkline of error occurrences across every run in chronological order.</li>" +
+            "<li><strong>Active / New</strong> — Signatures occurring in the latest run (<code>New</code> appeared only in the latest run).</li>" +
+            "<li><strong>Recurring</strong> — Signatures present in at least half of all runs.</li>" +
+            "<li><strong>Cleared</strong> — Signatures seen in earlier runs with 0 occurrences in the latest run.</li>" +
+          "</ul>" +
+          '<div class="info-tip-title">Pairwise Drill-Down</div>' +
+          '<ul class="info-tip-list">' +
+            "<li>Switch to <strong>Compare A » B</strong> in the header to diff any two specific runs side by side.</li>" +
+          "</ul>"
+        );
+      }
+      if (statusMode === "events") {
+        return (
+          '<div class="info-tip-title">Event Trend (All Runs)</div>' +
+          '<ul class="info-tip-list">' +
+            "<li><strong>Trend</strong> — Sparkline of logged event counts across every run in chronological order.</li>" +
+            "<li><strong>Active / Recurring / Cleared</strong> — Filter by events present in the latest run, recurring in ≥ 50% of runs, or cleared in the latest run.</li>" +
+          "</ul>" +
+          '<div class="info-tip-title">Pairwise Drill-Down</div>' +
+          '<ul class="info-tip-list">' +
+            "<li>Switch to <strong>Compare A » B</strong> in the header to diff any two specific runs side by side.</li>" +
+          "</ul>"
+        );
+      }
+      if (statusMode === "network") {
+        return (
+          '<div class="info-tip-title">Network Trend (All Runs)</div>' +
+          '<ul class="info-tip-list">' +
+            "<li><strong>KPIs &amp; Breakdown Tables</strong> — Show each metric&apos;s sparkline, latest run value, series median, and cumulative total across all runs.</li>" +
+            "<li>Switch to <strong>Compare A » B</strong> in the header to inspect pairwise deltas between two specific runs.</li>" +
+          "</ul>"
+        );
+      }
+      var tHtml =
+        '<div class="info-tip-title">Trend View (All Runs)</div>' +
+        '<ul class="info-tip-list">' +
+          "<li><strong>Sparkline</strong> — Plots the selected metric across every run in chronological order. Dashed line marks the series median; filled dot marks the latest run.</li>" +
+          "<li><strong>vs Median</strong> — Compares the latest run against the historical median using configured thresholds (" + rtRule + ").</li>" +
+        "</ul>" +
+        (filterHint === "web-vitals"
+          ? ""
+          : '<div class="info-tip-title">Row Filter</div>' +
+            '<ul class="info-tip-list">' +
+              (neutral ? "" : "<li><strong>Degrading / Improving</strong> — Items whose latest run shifted worse or better vs the historical median.</li>") +
+              "<li><strong>Partial</strong> — Items missing from one or more runs (newly introduced, dropped, or intermittent).</li>" +
+            "</ul>") +
+        '<div class="info-tip-title">Pairwise Drill-Down</div>' +
+        '<ul class="info-tip-list">' +
+          "<li>Switch to <strong>Compare A » B</strong> in the header to diff any two specific runs side by side.</li>" +
+        "</ul>";
+      if (filterHint === "workbench") {
+        tHtml +=
+          '<div class="info-tip-title">Filter Syntax</div>' +
+          '<ul class="info-tip-list">' +
+            "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude.</li>" +
+            "<li>Numeric queries evaluate against the latest run: <code>mean&gt;500</code>, <code>p95&gt;1000</code>, <code>errors&gt;0</code>.</li>" +
+          "</ul>";
+      } else if (filterHint === "web-vitals") {
+        tHtml +=
+          '<div class="info-tip-title">Filter Syntax</div>' +
+          '<ul class="info-tip-list">' +
+            "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude; metric queries evaluate against the latest run (e.g. <code>lcp&gt;2500</code>, <code>cls&gt;0.1</code>, <code>inp&gt;200</code>).</li>" +
+          "</ul>";
+      }
+      return tHtml;
+    }
 
     var html =
       '<div class="info-tip-title">Display Mode</div>' +
@@ -1807,11 +2185,7 @@
         "</ul>";
     }
 
-    var th = getThresholds();
     if (statusMode === "perf") {
-      var rtRule = "≥ " + esc(String(th.runtimeRelativePercentage)) + "%" +
-        (th.runtimeMinAbsMs > 0 ? " (and ≥ " + esc(fmtInt(th.runtimeMinAbsMs)) + " ms)" : "") +
-        (th.runtimeForceAbsMs > 0 ? " or ≥ " + esc(fmtInt(th.runtimeForceAbsMs)) + " ms" : "");
       var errRule;
       if (th.errorsRelativePercentage > 0) {
         errRule = "≥ " + esc(String(th.errorsRelativePercentage)) + "%" +
@@ -1871,6 +2245,23 @@
           "<li><strong>Space</strong> = AND, <code>|</code> = OR, <code>-term</code> = exclude (plus <code>count&gt;10</code>).</li>" +
         "</ul>";
     }
+    return html;
+  }
+
+  function mountComparisonTableHelpTip(toolbarEl, opts) {
+    if (!toolbarEl || typeof UI.renderInfoTip !== "function") return null;
+    opts = opts || {};
+    var tipId = opts.id || "tip-cmp-table-options";
+    var html = buildComparisonTableHelpHtml(opts);
+    var existing = document.getElementById(tipId);
+    if (existing) {
+      existing.innerHTML = html;
+      return existing;
+    }
+
+    var card = typeof toolbarEl.closest === "function" ? toolbarEl.closest("section.card, .card") : null;
+    var titleEl = card ? card.querySelector(".card-header .card-title") : null;
+    if (!titleEl) return null;
 
     var holder = document.createElement("span");
     holder.innerHTML = UI.renderInfoTip(tipId, opts.ariaLabel || "About comparison table options", html);
@@ -1895,6 +2286,7 @@
     DEFAULT_FORCE_ABS_MS: DEFAULT_FORCE_ABS_MS,
     DEFAULT_ERRORS_RELATIVE_PCT: DEFAULT_ERRORS_RELATIVE_PCT,
     DEFAULT_ERRORS_MIN_ABS: DEFAULT_ERRORS_MIN_ABS,
+    isTrendReport: isTrendReport,
     getThresholds: getThresholds,
     getState: getState,
     setState: setState,
@@ -1902,6 +2294,8 @@
     getBaseRun: getBaseRun,
     getTargetRun: getTargetRun,
     calcDelta: calcDelta,
+    calcSeriesStats: calcSeriesStats,
+    renderSparklineSvg: renderSparklineSvg,
     polarityClass: polarityClass,
     formatPct: formatPct,
     formatAbsDelta: formatAbsDelta,

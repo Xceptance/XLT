@@ -1052,16 +1052,69 @@ test("comparison-workbench.js: empty filter shows 'No matching item', xlt-cmp-ch
     ]
   });
 
+  // Trend report defaults to Trend mode (neutralPolarity omits degrading/improving and volatile, keeps partial)
+  assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="degrading"/);
+  assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="improving"/);
+  assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="volatile"/);
+  assert.match(toolbar.innerHTML, /data-status-filter="partial"/);
+  assert.equal(wbName.textContent, "MetricA");
+
+  // Switching to Compare A » B mode restores pairwise toolbar (neutralPolarity omits regressed/improved, keeps Unmatched/changed)
+  window.XLT_CMP.setState({ mode: "compare" });
   assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="regressed"/);
   assert.doesNotMatch(toolbar.innerHTML, /data-status-filter="improved"/);
   assert.match(toolbar.innerHTML, /data-status-filter="changed"/);
-  assert.equal(wbName.textContent, "MetricA");
 
   // Filter that matches 0 rows must transition workbench to "No matching item" instead of keeping stale MetricA
   searchInput.value = "nonexistent_xyz";
   searchInput.dispatchEvent({ type: "input" });
   assert.equal(wbName.textContent, "No matching item");
   assert.equal(wbBadge.hidden, true);
+});
+
+test("comparison-nav.js: calcSeriesStats and renderSparklineSvg compute latest vs median, partial coverage, and SVG output", () => {
+  const { context, window } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "trend",
+      runs: [{ idx: 0, name: "R1" }, { idx: 1, name: "R2" }, { idx: 2, name: "R3" }, { idx: 3, name: "R4" }, { idx: 4, name: "R5" }]
+    }
+  });
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+  const CMP = window.XLT_CMP;
+
+  assert.equal(CMP.isTrendReport(), true);
+  assert.equal(CMP.getState().mode, "trend");
+
+  // Rising latency series -> latest worse than median
+  const rising = CMP.calcSeriesStats([100, 110, 120, 135, 160], { polarity: "lower", minAbs: 10 });
+  assert.equal(rising.presentCount, 5);
+  assert.equal(rising.median, 120);
+  assert.equal(rising.latest, 160);
+  assert.equal(rising.latestClass, "delta-bad");
+  assert.equal(rising.isDegrading, true);
+  assert.equal(rising.isImproving, false);
+  assert.equal(rising.isPartial, false);
+
+  // Improving latency series -> latest faster than median
+  const improving = CMP.calcSeriesStats([160, 150, 140, 130, 100], { polarity: "lower", minAbs: 10 });
+  assert.equal(improving.latestClass, "delta-good");
+  assert.equal(improving.isImproving, true);
+  assert.equal(improving.isDegrading, false);
+
+  // Partial coverage (null gap + missing latest)
+  const partial = CMP.calcSeriesStats([100, null, 105, 102, null], { polarity: "lower", minAbs: 10 });
+  assert.equal(partial.presentCount, 3);
+  assert.equal(partial.isPartial, true);
+  assert.equal(partial.hasLatest, false);
+
+  // Sparkline SVG renders median reference, polyline, and latest dot
+  const svg = CMP.renderSparklineSvg([100, 110, 120, 135, 160], { stats: rising, width: 112, height: 24, title: "Test spark" });
+  assert.match(svg, /<svg class="cmp-sparkline is-bad"/);
+  assert.match(svg, /class="cmp-spark-med"/);
+  assert.match(svg, /class="cmp-spark-line"/);
+  assert.match(svg, /class="cmp-spark-latest"/);
 });
 
 test("Phase 3 & 4 fixes: safeHref allowFile, sanitizeRichHtml DOM clobbering, zero-error HTTP KPI, +Inf sort, P50 dedup, negative Min-Max stack, regression classification", () => {
@@ -1932,4 +1985,71 @@ test("comparison-nav.js: honors custom XLT_META.thresholds (split runtime & erro
   const tip = CMP.mountComparisonTableHelpTip(toolbar, { id: "tip-custom-th", sortMode: "full", statusMode: "perf" });
   assert.match(tip.innerHTML, /≥ 10% \(and ≥ 15 ms\) or ≥ 500 ms/);
   assert.match(tip.innerHTML, /≥ 12% \(and ≥ 3\) error count change/);
+});
+
+test("comparison-pages.js: Errors and Web Vitals render Trend sparklines by default on trend reports and switch cleanly to Compare A » B", () => {
+  // 1. Web Vitals Trend + Compare switch
+  const wvTitleSpan = createMockElement("span", { textContent: "Web Vitals Comparison" });
+  const wvCardTitle = createMockElement("div", { className: "card-title", children: [wvTitleSpan] });
+  const wvCardHeader = createMockElement("div", { className: "card-header", children: [wvCardTitle] });
+  const wvToolbar = createMockElement("div", { id: "cmp-table-controls", innerHTML: '<button data-cmp-view="inline">A » B</button>' });
+  const wvThead = createMockElement("thead", { innerHTML: "<tr><th>#</th><th>Name</th><th>LCP [ms]</th></tr>" });
+  const wvTbody = createMockElement("tbody");
+  const wvTable = createMockElement("table", { id: "wv-table", children: [wvThead, wvTbody] });
+  wvTable.tHead = wvThead;
+  wvTable.tBodies = [wvTbody];
+  const wvBadge = createMockElement("span", { id: "dir-visible-count" });
+  const wvContent = createMockElement("section", { id: "wv-content", className: "card", children: [wvCardHeader, wvToolbar, wvTable] });
+  wvContent.querySelector = (sel) => (sel.includes("card-title") ? wvTitleSpan : null);
+  wvTable.querySelector = (sel) => (sel === "thead" ? wvThead : (sel === "tbody" ? wvTbody : null));
+  wvToolbar.closest = (sel) => (sel.includes("card") ? wvContent : null);
+
+  const { context, window } = createSandbox({
+    XLT_META: {
+      reportType: "comparison",
+      reportKind: "trend",
+      runs: [{ name: "R1" }, { name: "R2" }, { name: "R3" }, { name: "R4" }]
+    },
+    elementsById: {
+      "wv-content": wvContent,
+      "wv-table": wvTable,
+      "cmp-table-controls": wvToolbar,
+      "dir-visible-count": wvBadge
+    },
+    queryMap: {
+      "#wv-table thead": [wvThead],
+      "#wv-table tbody": [wvTbody]
+    }
+  });
+  window.XLT_WEB_VITALS = {
+    items: [
+      {
+        name: "Checkout",
+        runs: [
+          { lcp: 1200, cls: 0.02, inp: 80 },
+          { lcp: 1300, cls: 0.03, inp: 85 },
+          { lcp: 1450, cls: 0.04, inp: 90 },
+          { lcp: 1700, cls: 0.05, inp: 95 }
+        ]
+      }
+    ]
+  };
+
+  vm.runInContext(readScript("config/testreport-modern/js/report-utils.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-nav.js"), context);
+  vm.runInContext(readScript("config/comparison-modern/js/comparison-pages.js"), context);
+
+  window.XltComparisonPages.init("web-vitals");
+  context.document.dispatchEvent({ type: "DOMContentLoaded" });
+  assert.equal(wvTitleSpan.textContent, "Web Vitals Trend");
+  assert.match(wvToolbar.innerHTML, /data-wv-metric="lcp"/);
+  assert.match(wvThead.innerHTML, /LCP Trend/);
+  assert.match(wvTbody.innerHTML, /cmp-sparkline/);
+  assert.match(wvTbody.innerHTML, /4\/4/);
+
+  // Switching to Compare A » B restores pairwise header and cells
+  window.XLT_CMP.setState({ mode: "compare" });
+  assert.equal(wvTitleSpan.textContent, "Web Vitals Comparison");
+  assert.match(wvToolbar.innerHTML, /data-cmp-view="inline"/);
+  assert.match(wvTbody.innerHTML, /cmp-cell/);
 });

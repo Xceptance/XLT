@@ -140,7 +140,7 @@
       <div class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>Latency Distribution (A vs B)</span>
+            <span id="cmp-profile-title">Latency Distribution (A vs B)</span>
           </div>
           <div class="wb-tabs" id="cmp-profile-tier-tabs" role="tablist" aria-label="Latency profile section">
             <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" tabindex="0" data-tier="transactions">Transactions</button>
@@ -156,7 +156,7 @@
       <div class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>Top Scenario Mean Runtime (A vs B)</span>
+            <span id="cmp-scenario-title">Top Scenario Mean Runtime (A vs B)</span>
             <span class="info-tip-wrap"><button type="button" class="btn-info-tip" interestfor="tip-cmp-top-scenarios" popovertarget="tip-cmp-top-scenarios" popovertargetaction="show" aria-label="About Top Scenario Mean Runtime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><div id="tip-cmp-top-scenarios" class="info-tip-popover" popover="hint">Compares the slowest key scenarios side-by-side between Baseline (A) and Target (B).</div></span>
           </div>
         </div>
@@ -169,7 +169,7 @@
     <section class="card" id="sec-movers">
       <div class="card-header">
         <div class="card-title">
-          <span>Notable Shifts Between Baseline (A) and Target (B)</span>
+          <span id="cmp-movers-title">Notable Shifts Between Baseline (A) and Target (B)</span>
         </div>
         <div class="wb-tabs" id="cmp-movers-scope-tabs" role="tablist" aria-label="Movers scope">
           <button type="button" class="wb-tab-btn" role="tab" aria-selected="true" tabindex="0" data-scope="all">All</button>
@@ -182,14 +182,14 @@
         <div class="charts-grid-2">
           <div class="card">
             <div class="card-header">
-              <span class="card-title" style="color:var(--status-fail-text)">Largest Latency Increases &amp; Error Spikes</span>
+              <span class="card-title" id="cmp-regressions-title" style="color:var(--status-fail-text)">Largest Latency Increases &amp; Error Spikes</span>
               <span class="badge-tag" id="cmp-regressions-count">0 shown</span>
             </div>
             <ul class="cmp-movers-list" id="cmp-regressions-list"></ul>
           </div>
           <div class="card">
             <div class="card-header">
-              <span class="card-title" style="color:var(--status-pass-text)">Largest Speedups &amp; Error Drops</span>
+              <span class="card-title" id="cmp-improvements-title" style="color:var(--status-pass-text)">Largest Speedups &amp; Error Drops</span>
               <span class="badge-tag" id="cmp-improvements-count">0 shown</span>
             </div>
             <ul class="cmp-movers-list" id="cmp-improvements-list"></ul>

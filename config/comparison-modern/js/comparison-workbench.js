@@ -100,7 +100,8 @@
     var requestedKey = urlParams.get("item") || "";
 
     var runs = CMP.getRuns();
-    var isDiffReport = meta.reportKind !== "trend" && runs.length <= 2;
+    var isTrendReport = Boolean(CMP.isTrendReport ? CMP.isTrendReport() : (meta.reportKind === "trend" || runs.length > 2));
+    var isDiffReport = !isTrendReport && runs.length <= 2;
     var hasDynamicTimeline = isDiffReport && typeof window.XltComparisonDynamicChart !== "undefined" && items.some(function (it) {
       return Boolean(it && it.seriesKey && Array.isArray(it.runs) && it.runs.some(function (r) {
         return Boolean(r && r.seriesShard);
@@ -108,9 +109,15 @@
     });
     var defaultTab = runs.length >= 3 ? "trajectory" : (hasDynamicTimeline ? "timeline" : "profile");
 
+    function isTrendMode() {
+      return isTrendReport && CMP.getState().mode === "trend";
+    }
+
     var uiState = {
       selectedKey: requestedKey || (items[0] ? (items[0].key || items[0].name) : ""),
       activeTab: defaultTab,
+      activeTableMode: isTrendMode() ? "trend" : "compare",
+      trendMetric: "mean",
       sortCol: "name",
       sortDir: "asc",
       filterQuery: "",
@@ -121,7 +128,7 @@
       pinned: false
     };
 
-    var colDefs = buildColumnDefs({
+    var colOpts = {
       hasLabels: hasLabels,
       hasMethods: hasMethods,
       showCounts: showCounts,
@@ -131,18 +138,25 @@
       hasMedian: hasMedian,
       pcts: pcts,
       polarity: polarity
-    });
+    };
+    var colDefs = buildActiveColumnDefs();
 
     var rowMap = new Map();       // key -> HTMLTableRowElement
     var openDrawers = new Map();  // key -> HTMLTableRowElement (.drawer-row)
+    var trendStatsCache = new WeakMap();
     var echartInst = null;
     var echartRo = null;
+    var theadBound = false;
+    var tbodyBound = false;
+    var toolbarBound = false;
 
     var dirTable = document.getElementById("dir-table");
     var tbody = dirTable ? dirTable.querySelector("tbody") : null;
     var thead = dirTable ? dirTable.querySelector("thead") : null;
     var tfoot = dirTable ? dirTable.querySelector("tfoot") : null;
 
+    syncDirectoryCardHeading();
+    if (dirTable) dirTable.classList.toggle("is-trend-mode", isTrendMode());
     buildTableHeader();
     buildToolbar();
     buildLabelChips();
@@ -159,6 +173,14 @@
     selectItem(uiState.selectedKey, false);
 
     window.addEventListener("xlt-cmp-change", function () {
+      var nextMode = isTrendMode() ? "trend" : "compare";
+      if (nextMode !== uiState.activeTableMode) {
+        uiState.activeTableMode = nextMode;
+        uiState.statusFilter = "all";
+        rebuildTableForSchema();
+        updateWorkbench();
+        return;
+      }
       syncToolbarPressedState();
       refreshAllRowCells();
       applyFilterAndSort(true);
@@ -170,6 +192,205 @@
         renderWorkbenchChart();
       }
     });
+
+    function syncDirectoryCardHeading() {
+      var sec = document.getElementById("directory-section");
+      if (!sec) return;
+      var titleSpan = sec.querySelector(".card-header .card-title > span:first-child");
+      if (!titleSpan) return;
+      if (!titleSpan.hasAttribute("data-compare-title")) {
+        titleSpan.setAttribute("data-compare-title", titleSpan.textContent || "");
+      }
+      var orig = titleSpan.getAttribute("data-compare-title") || "";
+      if (isTrendMode()) {
+        titleSpan.textContent = orig.replace(/\bComparison\b/i, "Trend");
+      } else {
+        titleSpan.textContent = orig;
+      }
+    }
+
+    function getTrendMetricSpec(metricKey) {
+      var key = metricKey || uiState.trendMetric || "mean";
+      var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
+      var msFmt = config.valueFmt || fmtInt;
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var isMsMetric = msUnit === "ms";
+      var minAbsMs = isMsMetric ? th.runtimeMinAbsMs : 0;
+      var forceAbsMs = isMsMetric ? th.runtimeForceAbsMs : 0;
+
+      if (key === "tail" && repPctKey) {
+        return {
+          key: "tail",
+          colId: "pct:" + repPctKey,
+          label: "P" + repPctKey,
+          group: "P" + repPctKey + (msUnit ? " [" + msUnit + "]" : ""),
+          unit: msUnit,
+          fmt: msFmt,
+          polarity: polarity,
+          deadband: th.runtimeRelativePercentage,
+          minAbs: minAbsMs,
+          forceAbs: forceAbsMs
+        };
+      }
+      if (key === "rate") {
+        return {
+          key: "rate",
+          colId: "rate",
+          label: "1/s",
+          group: "Throughput [1/s]",
+          unit: "",
+          fmt: function (n) { return fmtDec(n, 2); },
+          polarity: "higher",
+          deadband: th.runtimeRelativePercentage,
+          minAbs: 0,
+          forceAbs: 0
+        };
+      }
+      return {
+        key: "mean",
+        colId: "mean",
+        label: "Mean",
+        group: msUnit ? "Mean [" + msUnit + "]" : "Mean",
+        unit: msUnit,
+        fmt: msFmt,
+        polarity: polarity,
+        deadband: th.runtimeRelativePercentage,
+        minAbs: minAbsMs,
+        forceAbs: forceAbsMs
+      };
+    }
+
+    function getItemTrendBundle(item) {
+      var metricKey = uiState.trendMetric || "mean";
+      var cached = trendStatsCache.get(item);
+      if (cached && cached.metricKey === metricKey) return cached;
+
+      var spec = getTrendMetricSpec(metricKey);
+      var primaryVals = runs.map(function (_, i) { return readItemMetric(item, i, spec.colId); });
+      var primary = CMP.calcSeriesStats(primaryVals, {
+        polarity: spec.polarity,
+        deadband: spec.deadband,
+        minAbs: spec.minAbs,
+        forceAbs: spec.forceAbs
+      });
+
+      var meanSpec = getTrendMetricSpec("mean");
+      var meanStats = metricKey === "mean" ? primary : CMP.calcSeriesStats(
+        runs.map(function (_, i) { return readItemMetric(item, i, "mean"); }),
+        { polarity: meanSpec.polarity, deadband: meanSpec.deadband, minAbs: meanSpec.minAbs, forceAbs: meanSpec.forceAbs }
+      );
+
+      var tailStats = null;
+      if (repPctKey) {
+        var tailSpec = getTrendMetricSpec("tail");
+        tailStats = metricKey === "tail" ? primary : CMP.calcSeriesStats(
+          runs.map(function (_, i) { return readItemMetric(item, i, "pct:" + repPctKey); }),
+          { polarity: tailSpec.polarity, deadband: tailSpec.deadband, minAbs: tailSpec.minAbs, forceAbs: tailSpec.forceAbs }
+        );
+      }
+
+      var rateSpec = getTrendMetricSpec("rate");
+      var rateStats = metricKey === "rate" ? primary : CMP.calcSeriesStats(
+        runs.map(function (_, i) { return readItemMetric(item, i, "rate"); }),
+        { polarity: rateSpec.polarity, deadband: rateSpec.deadband, minAbs: 0, forceAbs: 0 }
+      );
+
+      var errTotal = 0;
+      var errRuns = 0;
+      var errLatest = null;
+      var errHasAny = false;
+      if (showErrors) {
+        for (var i = 0; i < runs.length; i++) {
+          var ev = readItemMetric(item, i, "errors");
+          if (ev !== null && Number.isFinite(Number(ev))) {
+            var n = Number(ev);
+            errHasAny = true;
+            errTotal += n;
+            if (n > 0) errRuns++;
+            if (i === runs.length - 1) errLatest = n;
+          }
+        }
+      }
+
+      var presentRuns = 0;
+      for (var r = 0; r < runs.length; r++) {
+        if (item.runs && item.runs[r]) presentRuns++;
+      }
+
+      var bundle = {
+        metricKey: metricKey,
+        spec: spec,
+        primaryVals: primaryVals,
+        primary: primary,
+        mean: meanStats,
+        tail: tailStats,
+        rate: rateStats,
+        errTotal: errHasAny ? errTotal : null,
+        errRuns: errRuns,
+        errLatest: errLatest,
+        presentRuns: presentRuns,
+        totalRuns: runs.length
+      };
+      trendStatsCache.set(item, bundle);
+      return bundle;
+    }
+
+    function buildActiveColumnDefs() {
+      return isTrendMode() ? buildTrendColumnDefs(colOpts) : buildColumnDefs(colOpts);
+    }
+
+    function buildTrendColumnDefs(o) {
+      var spec = getTrendMetricSpec();
+      var cols = [
+        { id: "idx", label: "#", cls: "col-idx", sortable: false },
+        { id: "name", label: config.nameLabel || "Name", cls: "col-text", sortable: true, group: "Identity" }
+      ];
+      if (o.hasMethods) cols.push({ id: "method", label: "Method", cls: "col-cat", sortable: true, group: "Identity" });
+      if (o.hasLabels) cols.push({ id: "labels", label: "Labels", cls: "col-labels", sortable: true, group: "Identity" });
+
+      cols.push({ id: "t_spark", label: spec.label + " Trend", cls: "col-spark", sortable: true, group: "Trend (" + runs.length + " Runs)" });
+      cols.push({ id: "t_latest", label: "Latest", cls: "col-num cg-alt", sortable: true, group: spec.group });
+      cols.push({ id: "t_median", label: "Median", cls: "col-num cg-alt", sortable: true, group: spec.group });
+      cols.push({ id: "t_range", label: "Min – Max", cls: "col-num cg-alt", sortable: true, group: spec.group });
+      cols.push({ id: "t_vs_med", label: "vs Median", cls: "col-num cg-alt", sortable: true, group: spec.group });
+
+      if (spec.key !== "tail" && repPctKey) {
+        cols.push({ id: "t_tail", label: "P" + repPctKey, cls: "col-num", sortable: true, group: "Latest Context" });
+      }
+      if (spec.key !== "mean") {
+        cols.push({ id: "t_mean_ctx", label: "Mean", cls: "col-num", sortable: true, group: "Latest Context" });
+      }
+      if (spec.key !== "rate") {
+        cols.push({ id: "t_rate_ctx", label: "1/s", cls: "col-num", sortable: true, group: "Latest Context" });
+      }
+      if (o.showErrors) {
+        cols.push({ id: "t_errors", label: "Errors", cls: "col-num cg-alt", sortable: true, group: "Reliability" });
+      }
+      cols.push({ id: "t_runs", label: "Runs", cls: "col-num cg-alt", sortable: true, group: "Reliability" });
+      return cols;
+    }
+
+    function rebuildTableForSchema() {
+      trendStatsCache = new WeakMap();
+      colDefs = buildActiveColumnDefs();
+      if (!colDefs.some(function (c) { return c.id === uiState.sortCol && c.sortable; })) {
+        uiState.sortCol = "name";
+        uiState.sortDir = "asc";
+      }
+      syncDirectoryCardHeading();
+      if (dirTable) dirTable.classList.toggle("is-trend-mode", isTrendMode());
+      buildTableHeader();
+      buildToolbar();
+      var openKeys = Array.from(openDrawers.keys());
+      openDrawers.clear();
+      rowMap.clear();
+      if (tbody) tbody.innerHTML = "";
+      buildAllRowElements();
+      applyFilterAndSort(true);
+      openKeys.forEach(function (k) {
+        if (rowMap.has(k)) toggleRowDrawer(k);
+      });
+    }
 
     // =====================================================================
     // Column Definitions
@@ -270,47 +491,56 @@
       cRow += "</tr>";
       thead.innerHTML = gRow + cRow;
 
-      thead.addEventListener("click", function (e) {
-        var btn = e.target.closest("th[data-sort-col] button.th-sort-btn");
-        if (!btn) return;
-        var th = btn.closest("th");
-        var colId = th.getAttribute("data-sort-col");
-        if (!colId) return;
+      if (!theadBound) {
+        theadBound = true;
+        thead.addEventListener("click", function (e) {
+          var btn = e.target.closest("th[data-sort-col] button.th-sort-btn");
+          if (!btn) return;
+          var th = btn.closest("th");
+          var colId = th.getAttribute("data-sort-col");
+          if (!colId) return;
 
-        if (uiState.sortCol === colId) {
-          uiState.sortDir = uiState.sortDir === "asc" ? "desc" : "asc";
-        } else {
-          uiState.sortCol = colId;
-          uiState.sortDir = (colId === "name" || colId === "method" || colId === "labels") ? "asc" : "desc";
-        }
-        Array.prototype.forEach.call(thead.querySelectorAll("th[aria-sort]"), function (h) {
-          h.removeAttribute("aria-sort");
+          if (uiState.sortCol === colId) {
+            uiState.sortDir = uiState.sortDir === "asc" ? "desc" : "asc";
+          } else {
+            uiState.sortCol = colId;
+            uiState.sortDir = (colId === "name" || colId === "method" || colId === "labels") ? "asc" : "desc";
+          }
+          Array.prototype.forEach.call(thead.querySelectorAll("th[aria-sort]"), function (h) {
+            h.removeAttribute("aria-sort");
+          });
+          th.setAttribute("aria-sort", uiState.sortDir === "asc" ? "ascending" : "descending");
+
+          applyFilterAndSort(false, true);
+          var statusEl = document.getElementById("table-sort-status");
+          if (statusEl) {
+            var sortedCount = uiState.activeList.filter(function (x) { return !x.isAggregate; }).length;
+            statusEl.textContent = "Sorted by " + (th.textContent || "").trim() + ", " +
+              (uiState.sortDir === "asc" ? "ascending" : "descending") + ", " + fmtInt(sortedCount) + " items";
+          }
         });
-        th.setAttribute("aria-sort", uiState.sortDir === "asc" ? "ascending" : "descending");
-
-        applyFilterAndSort(false, true);
-        var statusEl = document.getElementById("table-sort-status");
-        if (statusEl) {
-          var sortedCount = uiState.activeList.filter(function (x) { return !x.isAggregate; }).length;
-          statusEl.textContent = "Sorted by " + (th.textContent || "").trim() + ", " +
-            (uiState.sortDir === "asc" ? "ascending" : "descending") + ", " + fmtInt(sortedCount) + " items";
-        }
-      });
+      }
     }
 
     // =====================================================================
-    // Toolbar Controls (View Mode, Sort Basis, Status Filter)
+    // Toolbar Controls (Mode, Metric / View Mode, Sort Basis, Status Filter)
     // =====================================================================
 
     function syncToolbarPressedState() {
       var bar = document.getElementById("cmp-table-controls");
       if (!bar) return;
       var st = CMP.getState();
+      Array.prototype.forEach.call(bar.querySelectorAll("[data-trend-metric]"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-trend-metric") === uiState.trendMetric ? "true" : "false");
+      });
       Array.prototype.forEach.call(bar.querySelectorAll("[data-cmp-view]"), function (b) {
         b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === st.viewMode ? "true" : "false");
       });
       Array.prototype.forEach.call(bar.querySelectorAll("[data-sort-basis]"), function (b) {
         b.setAttribute("aria-pressed", b.getAttribute("data-sort-basis") === st.sortBasis ? "true" : "false");
+      });
+      Array.prototype.forEach.call(bar.querySelectorAll("[data-status-filter]"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-status-filter") === uiState.statusFilter ? "true" : "false");
       });
     }
 
@@ -318,74 +548,108 @@
       var bar = document.getElementById("cmp-table-controls");
       if (!bar) return;
       var st = CMP.getState();
+      var trendActive = isTrendMode();
 
-      bar.innerHTML =
-        '<div role="group" class="cmp-toggle-group" aria-label="Cell display mode">' +
-          '<button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="' + (st.viewMode === "inline") + '">A » B (Δ%)</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="' + (st.viewMode === "values") + '" title="Show Baseline » Target values only with color-coded direction">A » B</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="' + (st.viewMode === "pct") + '">Δ% Only</button>' +
-        "</div>" +
-        '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
-        '<div role="group" class="cmp-toggle-group" aria-label="Numeric sort basis">' +
-          '<button type="button" class="cmp-toggle-btn" data-sort-basis="rel" aria-pressed="' + (st.sortBasis === "rel") + '">Sort: Δ%</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-sort-basis="abs" aria-pressed="' + (st.sortBasis === "abs") + '">Δ Abs</button>' +
-          '<button type="button" class="cmp-toggle-btn" data-sort-basis="target" aria-pressed="' + (st.sortBasis === "target") + '">Target (B)</button>' +
-        "</div>" +
-        '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
-        '<div role="group" class="cmp-toggle-group" aria-label="Status filter">' +
-          '<button type="button" class="cmp-toggle-btn" data-status-filter="all" aria-pressed="true">All</button>' +
-          (config.neutralPolarity
-            ? ""
-            : '<button type="button" class="cmp-toggle-btn" data-status-filter="regressed" aria-pressed="false">Regressed</button>' +
-              '<button type="button" class="cmp-toggle-btn" data-status-filter="improved" aria-pressed="false">Improved</button>') +
-          '<button type="button" class="cmp-toggle-btn" data-status-filter="changed" aria-pressed="false" title="Items present in only Baseline (A) or only Target (B)">Unmatched</button>' +
-        "</div>";
+      if (trendActive) {
+        bar.innerHTML =
+          '<div role="group" class="cmp-toggle-group" aria-label="Trend sparkline metric">' +
+            '<button type="button" class="cmp-toggle-btn" data-trend-metric="mean" aria-pressed="' + (uiState.trendMetric === "mean") + '">Mean</button>' +
+            (repPctKey
+              ? '<button type="button" class="cmp-toggle-btn" data-trend-metric="tail" aria-pressed="' + (uiState.trendMetric === "tail") + '">P' + esc(repPctKey) + "</button>"
+              : "") +
+            '<button type="button" class="cmp-toggle-btn" data-trend-metric="rate" aria-pressed="' + (uiState.trendMetric === "rate") + '">1/s</button>' +
+          "</div>" +
+          '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
+          '<div role="group" class="cmp-toggle-group" aria-label="Trend status filter">' +
+            '<button type="button" class="cmp-toggle-btn" data-status-filter="all" aria-pressed="' + (uiState.statusFilter === "all") + '">All</button>' +
+            (config.neutralPolarity
+              ? ""
+              : '<button type="button" class="cmp-toggle-btn" data-status-filter="degrading" aria-pressed="' + (uiState.statusFilter === "degrading") + '" title="Latest run regressed vs median">Degrading</button>' +
+                '<button type="button" class="cmp-toggle-btn" data-status-filter="improving" aria-pressed="' + (uiState.statusFilter === "improving") + '" title="Latest run improved vs median">Improving</button>') +
+            '<button type="button" class="cmp-toggle-btn" data-status-filter="partial" aria-pressed="' + (uiState.statusFilter === "partial") + '" title="Missing from one or more runs in the series">Partial</button>' +
+          "</div>";
+      } else {
+        bar.innerHTML =
+          '<div role="group" class="cmp-toggle-group" aria-label="Cell display mode">' +
+            '<button type="button" class="cmp-toggle-btn" data-cmp-view="inline" aria-pressed="' + (st.viewMode === "inline") + '">A » B (Δ%)</button>' +
+            '<button type="button" class="cmp-toggle-btn" data-cmp-view="values" aria-pressed="' + (st.viewMode === "values") + '" title="Show Baseline » Target values only with color-coded direction">A » B</button>' +
+            '<button type="button" class="cmp-toggle-btn" data-cmp-view="pct" aria-pressed="' + (st.viewMode === "pct") + '">Δ% Only</button>' +
+          "</div>" +
+          '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
+          '<div role="group" class="cmp-toggle-group" aria-label="Numeric sort basis">' +
+            '<button type="button" class="cmp-toggle-btn" data-sort-basis="rel" aria-pressed="' + (st.sortBasis === "rel") + '">Sort: Δ%</button>' +
+            '<button type="button" class="cmp-toggle-btn" data-sort-basis="abs" aria-pressed="' + (st.sortBasis === "abs") + '">Δ Abs</button>' +
+            '<button type="button" class="cmp-toggle-btn" data-sort-basis="target" aria-pressed="' + (st.sortBasis === "target") + '">Target (B)</button>' +
+          "</div>" +
+          '<span class="cmp-toolbar-sep" role="separator" aria-orientation="vertical"></span>' +
+          '<div role="group" class="cmp-toggle-group" aria-label="Status filter">' +
+            '<button type="button" class="cmp-toggle-btn" data-status-filter="all" aria-pressed="' + (uiState.statusFilter === "all") + '">All</button>' +
+            (config.neutralPolarity
+              ? ""
+              : '<button type="button" class="cmp-toggle-btn" data-status-filter="regressed" aria-pressed="' + (uiState.statusFilter === "regressed") + '">Regressed</button>' +
+                '<button type="button" class="cmp-toggle-btn" data-status-filter="improved" aria-pressed="' + (uiState.statusFilter === "improved") + '">Improved</button>') +
+            '<button type="button" class="cmp-toggle-btn" data-status-filter="changed" aria-pressed="' + (uiState.statusFilter === "changed") + '" title="Items present in only Baseline (A) or only Target (B)">Unmatched</button>' +
+          "</div>";
+      }
 
-      bar.addEventListener("click", function (e) {
-        var viewBtn = e.target.closest("[data-cmp-view]");
-        if (viewBtn) {
-          var mode = viewBtn.getAttribute("data-cmp-view");
-          Array.prototype.forEach.call(bar.querySelectorAll("[data-cmp-view]"), function (b) {
-            b.setAttribute("aria-pressed", b === viewBtn ? "true" : "false");
+      if (!toolbarBound) {
+        toolbarBound = true;
+        bar.addEventListener("click", function (e) {
+          var metricBtn = e.target.closest("[data-trend-metric]");
+          if (metricBtn) {
+            var nextMetric = metricBtn.getAttribute("data-trend-metric") || "mean";
+            if (nextMetric !== uiState.trendMetric) {
+              uiState.trendMetric = nextMetric;
+              rebuildTableForSchema();
+            }
+            return;
+          }
+          var viewBtn = e.target.closest("[data-cmp-view]");
+          if (viewBtn) {
+            var mode = viewBtn.getAttribute("data-cmp-view");
+            Array.prototype.forEach.call(bar.querySelectorAll("[data-cmp-view]"), function (b) {
+              b.setAttribute("aria-pressed", b === viewBtn ? "true" : "false");
+            });
+            CMP.setState({ viewMode: mode });
+            return;
+          }
+          var basisBtn = e.target.closest("[data-sort-basis]");
+          if (basisBtn) {
+            var basis = basisBtn.getAttribute("data-sort-basis");
+            Array.prototype.forEach.call(bar.querySelectorAll("[data-sort-basis]"), function (b) {
+              b.setAttribute("aria-pressed", b === basisBtn ? "true" : "false");
+            });
+            CMP.setState({ sortBasis: basis });
+            return;
+          }
+          var statusBtn = e.target.closest("[data-status-filter]");
+          if (statusBtn) {
+            uiState.statusFilter = statusBtn.getAttribute("data-status-filter") || "all";
+            Array.prototype.forEach.call(bar.querySelectorAll("[data-status-filter]"), function (b) {
+              b.setAttribute("aria-pressed", b === statusBtn ? "true" : "false");
+            });
+            applyFilterAndSort(true);
+          }
+        });
+
+        var filterInput = document.getElementById("dir-filter-input");
+        if (filterInput) {
+          filterInput.addEventListener("input", function () {
+            uiState.filterQuery = filterInput.value || "";
+            applyFilterAndSort(true);
           });
-          CMP.setState({ viewMode: mode });
-          return;
         }
-        var basisBtn = e.target.closest("[data-sort-basis]");
-        if (basisBtn) {
-          var basis = basisBtn.getAttribute("data-sort-basis");
-          Array.prototype.forEach.call(bar.querySelectorAll("[data-sort-basis]"), function (b) {
-            b.setAttribute("aria-pressed", b === basisBtn ? "true" : "false");
-          });
-          CMP.setState({ sortBasis: basis });
-          return;
-        }
-        var statusBtn = e.target.closest("[data-status-filter]");
-        if (statusBtn) {
-          uiState.statusFilter = statusBtn.getAttribute("data-status-filter") || "all";
-          Array.prototype.forEach.call(bar.querySelectorAll("[data-status-filter]"), function (b) {
-            b.setAttribute("aria-pressed", b === statusBtn ? "true" : "false");
-          });
-          applyFilterAndSort(true);
-        }
-      });
+      }
 
       if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(bar);
       if (CMP.mountComparisonTableHelpTip) {
         CMP.mountComparisonTableHelpTip(bar, {
           id: "tip-cmp-dir-options",
+          tableMode: trendActive ? "trend" : "compare",
           neutralPolarity: Boolean(config.neutralPolarity),
           sortMode: "full",
           statusMode: config.neutralPolarity ? "changed" : "perf",
           filterHint: "workbench"
-        });
-      }
-
-      var filterInput = document.getElementById("dir-filter-input");
-      if (filterInput) {
-        filterInput.addEventListener("input", function () {
-          uiState.filterQuery = filterInput.value || "";
-          applyFilterAndSort(true);
         });
       }
     }
@@ -545,6 +809,11 @@
           return;
         }
 
+        if (isTrendMode()) {
+          renderTrendCellIntoTd(td, item, col);
+          return;
+        }
+
         var vA = readItemMetric(item, st.baseIdx, col.id);
         var vB = readItemMetric(item, st.targetIdx, col.id);
         var d = CMP.calcDelta(vA, vB);
@@ -563,6 +832,149 @@
       });
     }
 
+    function buildTrendCellData(item, col) {
+      var b = getItemTrendBundle(item);
+      var sp = b.spec;
+      var p = b.primary;
+      var fmt = sp.fmt;
+      var u = sp.unit ? " " + sp.unit : "";
+      var msFmt = config.valueFmt || fmtInt;
+
+      if (col.id === "t_spark") {
+        if (!p.presentCount) return { html: '<span class="cell-muted">—</span>', title: "No recorded values", copyText: "—" };
+        var tip = sp.label + " across " + p.presentCount + "/" + p.totalRuns + " runs · Latest: " +
+          (p.latest !== null ? fmt(p.latest) + u : "missing") +
+          " · Median: " + fmt(p.median) + u +
+          " · Range: " + fmt(p.min) + "–" + fmt(p.max) + u +
+          (p.maxIdx >= 0 ? " (peak #" + (p.maxIdx + 1) + ")" : "");
+        return {
+          html: CMP.renderSparklineSvg(b.primaryVals, {
+            stats: p,
+            width: 112,
+            height: 24,
+            title: tip
+          }),
+          title: tip,
+          copyText: p.latest !== null ? (fmt(p.latest) + " vs med " + fmt(p.median) + " (" + CMP.formatPct(p.vsMedian) + ")") : "—"
+        };
+      }
+      if (col.id === "t_latest") {
+        if (p.latest === null) {
+          return {
+            html: '<span class="cell-muted">—</span>',
+            title: p.presentCount ? ("Not present in latest run (#" + p.totalRuns + "); last seen " + fmt(p.lastPresent) + u) : "",
+            copyText: "—"
+          };
+        }
+        var cls = "cmp-trend-val";
+        if (p.latestClass === "delta-bad" || p.latestClass === "delta-good" || p.latestClass === "delta-warn") {
+          cls += " " + p.latestClass;
+        }
+        return {
+          html: '<span class="' + cls + '">' + esc(fmt(p.latest)) + "</span>",
+          title: "Latest (#" + p.totalRuns + "): " + fmt(p.latest) + u + " (Median: " + fmt(p.median) + u + ")",
+          copyText: fmt(p.latest) + u
+        };
+      }
+      if (col.id === "t_median") {
+        if (p.median === null) return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+        return {
+          html: '<span class="cmp-trend-med">' + esc(fmt(p.median)) + "</span>",
+          title: "Series median: " + fmt(p.median) + u + " · Series mean: " + fmt(p.mean) + u,
+          copyText: fmt(p.median) + u
+        };
+      }
+      if (col.id === "t_range") {
+        if (p.min === null || p.max === null) return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+        var rTxt = fmt(p.min) + " – " + fmt(p.max);
+        return {
+          html: '<span class="cmp-trend-range">' + esc(rTxt) + "</span>",
+          title: "Min " + fmt(p.min) + u + " (Run #" + (p.minIdx + 1) + ") · Max " + fmt(p.max) + u + " (Run #" + (p.maxIdx + 1) + ")",
+          copyText: rTxt + u
+        };
+      }
+      if (col.id === "t_vs_med") {
+        if (!p.presentCount) return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+        if (!p.hasLatest) {
+          return {
+            html: '<span class="cmp-delta-pill delta-removed">Missing</span>',
+            title: "Absent in latest run (#" + p.totalRuns + ")",
+            copyText: "Missing"
+          };
+        }
+        var pctStr = CMP.formatPct(p.vsMedian);
+        var absStr = CMP.formatAbsDelta(p.vsMedian, fmt, sp.unit);
+        return {
+          html: '<span class="cmp-delta-pill ' + p.latestClass + '">' + esc(pctStr) + "</span>",
+          title: "Latest vs Series Median: " + absStr + " (" + pctStr + ")",
+          copyText: pctStr
+        };
+      }
+      if (col.id === "t_tail" || col.id === "t_mean_ctx" || col.id === "t_rate_ctx") {
+        var subStats = col.id === "t_tail" ? b.tail : (col.id === "t_mean_ctx" ? b.mean : b.rate);
+        var subFmt = col.id === "t_rate_ctx" ? function (n) { return fmtDec(n, 2); } : msFmt;
+        var subUnit = col.id === "t_rate_ctx" ? "/s" : (config.valueUnit !== undefined ? (config.valueUnit ? " " + config.valueUnit : "") : " ms");
+        if (!subStats || !subStats.presentCount) return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+        var latestStr = subStats.latest !== null ? subFmt(subStats.latest) : "—";
+        var medStr = subStats.median !== null ? subFmt(subStats.median) : "—";
+        var valCls = "cmp-trend-ctx-val";
+        if (subStats.latestClass === "delta-bad" || subStats.latestClass === "delta-good") {
+          valCls += " " + subStats.latestClass;
+        }
+        return {
+          html:
+            '<span class="cmp-trend-ctx">' +
+              '<span class="' + valCls + '">' + esc(latestStr) + "</span>" +
+              '<span class="cmp-trend-ctx-sub">med ' + esc(medStr) + "</span>" +
+            "</span>",
+          title: "Latest: " + latestStr + subUnit + " · Series median: " + medStr + subUnit + " (" + CMP.formatPct(subStats.vsMedian) + ")",
+          copyText: latestStr + " (med " + medStr + ")"
+        };
+      }
+      if (col.id === "t_errors") {
+        if (b.errTotal === null) return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+        if (b.errTotal === 0) {
+          return { html: '<span class="cmp-trend-med">0</span>', title: "0 errors across all " + b.totalRuns + " runs", copyText: "0" };
+        }
+        var latestErrHtml = b.errLatest !== null && b.errLatest > 0
+          ? '<span class="cmp-delta-pill delta-bad">last ' + esc(fmtInt(b.errLatest)) + "</span>"
+          : '<span class="cmp-trend-ctx-sub">' + esc(b.errRuns + "/" + b.totalRuns + " runs") + "</span>";
+        var errTip = "Total " + fmtInt(b.errTotal) + " errors across " + b.errRuns + " of " + b.totalRuns + " runs" +
+          (b.errLatest !== null ? " · Latest run: " + fmtInt(b.errLatest) : "");
+        return {
+          html:
+            '<span class="cmp-trend-err">' +
+              '<span class="cmp-trend-err-total' + (b.errLatest > 0 ? " cell-err" : "") + '">' + esc(fmtInt(b.errTotal)) + "</span>" +
+              latestErrHtml +
+            "</span>",
+          title: errTip,
+          copyText: fmtInt(b.errTotal) + " (last " + (b.errLatest !== null ? fmtInt(b.errLatest) : "—") + ")"
+        };
+      }
+      if (col.id === "t_runs") {
+        var covText = b.presentRuns + "/" + b.totalRuns;
+        var isFull = b.presentRuns === b.totalRuns;
+        return {
+          html: isFull
+            ? '<span class="cmp-trend-cov">' + esc(covText) + "</span>"
+            : '<span class="cmp-delta-pill delta-added">' + esc(covText) + "</span>",
+          title: isFull
+            ? ("Present in all " + b.totalRuns + " runs")
+            : ("Present in " + b.presentRuns + " of " + b.totalRuns + " runs"),
+          copyText: covText
+        };
+      }
+      return { html: '<span class="cell-muted">—</span>', title: "", copyText: "—" };
+    }
+
+    function renderTrendCellIntoTd(td, item, col) {
+      var data = buildTrendCellData(item, col);
+      td.innerHTML = data.html;
+      if (data.title) td.title = data.title;
+      else td.removeAttribute("title");
+      td.setAttribute("data-copy", data.copyText);
+    }
+
     function buildAllRowElements() {
       if (!tbody) return;
       bodyItems.forEach(function (it) {
@@ -571,20 +983,23 @@
         tbody.appendChild(tr);
       });
 
-      // Delegated row click & drawer toggle
-      tbody.addEventListener("click", function (e) {
-        var dBtn = e.target.closest("button.drawer-btn");
-        var tr = e.target.closest("tr.wb-row");
-        if (!tr) return;
-        var key = tr.getAttribute("data-item-key");
-        if (!key) return;
-        if (dBtn) {
-          e.stopPropagation();
-          toggleRowDrawer(key);
-        } else if (!e.target.closest(".label-more-wrap")) {
-          selectItem(key, false);
-        }
-      });
+      // Delegated row click & drawer toggle (bound once)
+      if (!tbodyBound) {
+        tbodyBound = true;
+        tbody.addEventListener("click", function (e) {
+          var dBtn = e.target.closest("button.drawer-btn");
+          var tr = e.target.closest("tr.wb-row");
+          if (!tr) return;
+          var key = tr.getAttribute("data-item-key");
+          if (!key) return;
+          if (dBtn) {
+            e.stopPropagation();
+            toggleRowDrawer(key);
+          } else if (!e.target.closest(".label-more-wrap")) {
+            selectItem(key, false);
+          }
+        });
+      }
     }
 
     function refreshAllRowCells() {
@@ -604,9 +1019,11 @@
     }
 
     function buildRowSearchRecord(item, st) {
+      var latestIdx = Math.max(0, runs.length - 1);
+      var trendActive = isTrendMode();
       var rA = (item.runs && item.runs[st.baseIdx]) || {};
-      var rB = (item.runs && item.runs[st.targetIdx]) || {};
-      var dMean = CMP.calcDelta(rA.mean, rB.mean);
+      var rB = (item.runs && item.runs[trendActive ? latestIdx : st.targetIdx]) || {};
+      var dMean = trendActive ? getItemTrendBundle(item).mean.vsMedian : CMP.calcDelta(rA.mean, rB.mean);
       var cps = rB.cps != null ? Number(rB.cps) : (rB.rate != null ? Number(rB.rate) : null);
       var cph = rB.cph != null ? Number(rB.cph) : (cps != null && Number.isFinite(cps) ? cps * 3600 : null);
       var cpm = rB.cpm != null ? Number(rB.cpm) : (cps != null && Number.isFinite(cps) ? cps * 60 : (cph != null && Number.isFinite(cph) ? cph / 60 : null));
@@ -661,6 +1078,24 @@
       return x < y ? -1 : (x > y ? 1 : 0);
     }
 
+    function readTrendSortValue(item, colId) {
+      var b = getItemTrendBundle(item);
+      var p = b.primary;
+      if (colId === "t_spark" || colId === "t_vs_med") {
+        if (!p.hasLatest || p.vsMedian.status !== "both") return null;
+        return p.vsMedian.isInf ? (p.vsMedian.abs > 0 ? 1e12 : -1e12) : p.vsMedian.rel;
+      }
+      if (colId === "t_latest") return p.latest;
+      if (colId === "t_median") return p.median;
+      if (colId === "t_range") return p.presentCount ? p.span : null;
+      if (colId === "t_tail") return b.tail ? b.tail.latest : null;
+      if (colId === "t_mean_ctx") return b.mean ? b.mean.latest : null;
+      if (colId === "t_rate_ctx") return b.rate ? b.rate.latest : null;
+      if (colId === "t_errors") return b.errTotal;
+      if (colId === "t_runs") return b.presentRuns;
+      return null;
+    }
+
     function compareRows(a, b, col, factor, st) {
       var colId = col.id;
       if (colId === "name" || colId === "method" || colId === "labels") {
@@ -675,6 +1110,18 @@
         if (bEmpty) return -1;
         var tc = factor * UI.collator.compare(sa, sb);
         return tc !== 0 ? tc : UI.collator.compare(String(a.name || ""), String(b.name || ""));
+      }
+
+      if (isTrendMode()) {
+        var va = readTrendSortValue(a, colId);
+        var vb = readTrendSortValue(b, colId);
+        var aMiss = va === null || va === undefined || !Number.isFinite(va);
+        var bMiss = vb === null || vb === undefined || !Number.isFinite(vb);
+        if (aMiss && bMiss) return UI.collator.compare(String(a.name || ""), String(b.name || ""));
+        if (aMiss) return 1;
+        if (bMiss) return -1;
+        var diffT = factor * cmpFinite(va, vb);
+        return diffT !== 0 ? diffT : UI.collator.compare(String(a.name || ""), String(b.name || ""));
       }
 
       var dA = CMP.calcDelta(readItemMetric(a, st.baseIdx, colId), readItemMetric(a, st.targetIdx, colId));
@@ -744,6 +1191,7 @@
 
     function applyFilterAndSort(updatePager, skipAlign) {
       var st = CMP.getState();
+      var trendActive = isTrendMode();
       var q = uiState.filterQuery.trim();
       var hasQuery = Boolean(q);
       var hasLabel = hasLabels && uiState.labelFilter !== "ALL";
@@ -758,9 +1206,16 @@
         var okLabel = !hasLabel || (it.labels && it.labels.indexOf(uiState.labelFilter) !== -1);
         var okStatus = true;
         if (hasStatus) {
-          var status = computeRowStatus(it, st.baseIdx, st.targetIdx);
-          if (uiState.statusFilter === "changed") okStatus = status === "added" || status === "removed";
-          else okStatus = status === uiState.statusFilter;
+          if (trendActive) {
+            var tb = getItemTrendBundle(it);
+            if (uiState.statusFilter === "degrading") okStatus = tb.primary.isDegrading;
+            else if (uiState.statusFilter === "improving") okStatus = tb.primary.isImproving;
+            else if (uiState.statusFilter === "partial") okStatus = tb.presentRuns < tb.totalRuns;
+          } else {
+            var status = computeRowStatus(it, st.baseIdx, st.targetIdx);
+            if (uiState.statusFilter === "changed") okStatus = status === "added" || status === "removed";
+            else okStatus = status === uiState.statusFilter;
+          }
         }
         var okQuery = true;
         if (hasQuery) {
@@ -888,8 +1343,53 @@
       return trHtml;
     }
 
+    function buildTrendFooterRowFromItem(item, idxGlyph, label, trClass) {
+      var trHtml = trClass ? ('<tr class="' + trClass + '">') : "<tr>";
+      colDefs.forEach(function (col) {
+        if (col.id === "idx") { trHtml += '<td class="col-idx">' + esc(idxGlyph) + "</td>"; return; }
+        if (col.id === "name") { trHtml += '<td class="col-text">' + esc(label) + "</td>"; return; }
+        if (col.id === "method" || col.id === "labels") { trHtml += '<td class="' + (col.cls || "") + '">—</td>'; return; }
+        var cd = buildTrendCellData(item, col);
+        trHtml += '<td class="' + (col.cls || "") + '"' +
+          (cd.title ? ' title="' + esc(cd.title) + '"' : "") +
+          ' data-copy="' + esc(cd.copyText) + '">' + cd.html + "</td>";
+      });
+      trHtml += "</tr>";
+      return trHtml;
+    }
+
+    function buildSummedTrendFooterRow(rows, idxGlyph, label, trClass) {
+      var synthRuns = runs.map(function (_, rIdx) {
+        var rateSum = 0, hasRate = false, errSum = 0, hasErr = false;
+        rows.forEach(function (it) {
+          var rm = it.runs && it.runs[rIdx];
+          if (!rm) return;
+          if (rm.rate != null) { rateSum += Number(rm.rate); hasRate = true; }
+          if (rm.errors != null) { errSum += Number(rm.errors); hasErr = true; }
+        });
+        if (!hasRate && !hasErr) return null;
+        return {
+          rate: hasRate ? rateSum : null,
+          errors: hasErr ? errSum : null
+        };
+      });
+      var synthItem = { name: label, runs: synthRuns };
+      return buildTrendFooterRowFromItem(synthItem, idxGlyph, label, trClass);
+    }
+
     function renderTableFooter(matched, isFiltered, st) {
       if (!tfoot) return;
+
+      if (isTrendMode()) {
+        var totalTrendHtml = aggItem
+          ? buildTrendFooterRowFromItem(aggItem, "Σ", "Totals (" + fmtInt(bodyItems.length) + " items)", "")
+          : buildSummedTrendFooterRow(bodyItems, "Σ", "Totals (" + fmtInt(bodyItems.length) + " items)", "");
+        var filteredTrendHtml = isFiltered
+          ? buildSummedTrendFooterRow(matched, "ƒ", "Filtered Total (" + fmtInt(matched.length) + " of " + fmtInt(bodyItems.length) + ")", "filtered-totals-row")
+          : "";
+        tfoot.innerHTML = filteredTrendHtml + totalTrendHtml;
+        return;
+      }
 
       var totalRowHtml;
       if (aggItem) {
@@ -1059,6 +1559,83 @@
           item.sampleUrls.map(function (u) {
             return '<div class="cmp-drawer-url-item" title="' + esc(u) + '">' + esc(u) + "</div>";
           }).join("") + "</div>";
+      }
+
+      if (isTrendMode()) {
+        var seriesRows = [
+          ["Mean", "mean", msFmt, msUnit, polarity, minAbsMs, forceAbsMs],
+          ["Min", "min", msFmt, msUnit, polarity, minAbsMs, forceAbsMs],
+          ["Max", "max", msFmt, msUnit, polarity, minAbsMs, forceAbsMs]
+        ];
+        pcts.forEach(function (p) {
+          seriesRows.push(["P" + p, "pct:" + p, msFmt, msUnit, polarity, minAbsMs, forceAbsMs]);
+        });
+        seriesRows.push(["Rate (1/s)", "rate", function (n) { return fmtDec(n, 2); }, "/s", "higher", 0, 0]);
+        if (showErrors) {
+          seriesRows.push(["Errors", "errors", fmtInt, "", "error", th.errorsMinAbs, 0]);
+        }
+
+        var trendSummaryTable =
+          '<table class="cmp-subtable"><thead><tr><th>Metric</th><th>Latest</th><th>Median</th><th>Min–Max</th><th>vs Median</th></tr></thead><tbody>' +
+          seriesRows.map(function (rowSpec) {
+            var vals = runs.map(function (_, i) { return readItemMetric(item, i, rowSpec[1]); });
+            var stObj = CMP.calcSeriesStats(vals, {
+              polarity: rowSpec[4],
+              deadband: rowSpec[4] === "error" ? th.errorsRelativePercentage : dbPct,
+              minAbs: rowSpec[5],
+              forceAbs: rowSpec[6],
+              isError: rowSpec[4] === "error"
+            });
+            var unitTxt = rowSpec[3] ? " " + rowSpec[3] : "";
+            var fmtFn = rowSpec[2];
+            var latestTxt = stObj.latest !== null ? fmtFn(stObj.latest) + unitTxt : "—";
+            var medTxt = stObj.median !== null ? fmtFn(stObj.median) + unitTxt : "—";
+            var rngTxt = (stObj.min !== null && stObj.max !== null) ? (fmtFn(stObj.min) + "–" + fmtFn(stObj.max)) : "—";
+            var vsPill = stObj.hasLatest
+              ? '<span class="cmp-delta-pill ' + stObj.latestClass + '">' + esc(CMP.formatPct(stObj.vsMedian)) + "</span>"
+              : '<span class="cell-muted">—</span>';
+            return (
+              "<tr><td>" + esc(rowSpec[0]) + "</td>" +
+              "<td>" + esc(latestTxt) + "</td>" +
+              "<td>" + esc(medTxt) + "</td>" +
+              "<td>" + esc(rngTxt) + "</td>" +
+              "<td>" + vsPill + "</td></tr>"
+            );
+          }).join("") +
+          "</tbody></table>";
+
+        if (item.sampleUrls && item.sampleUrls.length) {
+          trendSummaryTable += '<div class="cmp-drawer-urls"><div class="cmp-drawer-urls-title">Example URLs</div>' +
+            item.sampleUrls.map(function (u) {
+              return '<div class="cmp-drawer-url-item" title="' + esc(u) + '">' + esc(u) + "</div>";
+            }).join("") + "</div>";
+        }
+
+        // Run history table on right (without duplicate URLs)
+        var pctHeadT = repPctKey ? "<th>P" + esc(repPctKey) + "</th>" : "";
+        var missSpanT = 3 + (pctHeadT ? 1 : 0) + (showErrors ? 1 : 0);
+        var histTable =
+          '<table class="cmp-subtable"><thead><tr><th>Run</th><th>1/s</th><th>Mean</th>' + pctHeadT + "<th>Min–Max</th>" + (showErrors ? "<th>Errors</th>" : "") + "</tr></thead><tbody>" +
+          runs.map(function (run, idx) {
+            var rm = item.runs && item.runs[idx];
+            var tag = idx === runs.length - 1 ? " [Latest]" : "";
+            if (!rm) {
+              return "<tr><td>#" + (idx + 1) + " " + esc(run.name) + tag + '</td><td colspan="' + missSpanT + '" class="cell-muted">Not present</td></tr>';
+            }
+            var pv = repPctKey ? UI.getPercentile(rm, repPctKey) : null;
+            return (
+              "<tr><td>#" + (idx + 1) + " " + esc(run.name) + tag + "</td>" +
+              "<td>" + (rm.rate != null ? esc(fmtDec(rm.rate, 2)) : "—") + "</td>" +
+              "<td>" + (rm.mean != null ? esc(msFmt(rm.mean)) : "—") + "</td>" +
+              (pctHeadT ? "<td>" + (pv != null ? esc(msFmt(pv)) : "—") + "</td>" : "") +
+              "<td>" + esc((rm.min != null ? msFmt(rm.min) : "—") + "–" + (rm.max != null ? msFmt(rm.max) : "—")) + "</td>" +
+              (showErrors ? "<td>" + (rm.errors != null ? esc(fmtInt(rm.errors)) : "—") + "</td>" : "") +
+              "</tr>"
+            );
+          }).join("") +
+          "</tbody></table>";
+
+        return '<div class="cmp-drawer-wrap"><div>' + trendSummaryTable + "</div><div>" + histTable + "</div></div>";
       }
 
       return '<div class="cmp-drawer-wrap"><div>' + leftTable + "</div><div>" + rightSide + "</div></div>";
@@ -1382,6 +1959,53 @@
       var msUnit = config.valueUnit !== undefined ? config.valueUnit : "ms";
       var msFmt = config.valueFmt || fmtInt;
 
+      if (isTrendMode()) {
+        var tb = getItemTrendBundle(item);
+        if (kpisEl) {
+          var tailLabelT = repPctKey ? ("P" + repPctKey) : "Max";
+          var tailStatsT = tb.tail;
+          var errKpiHtml = "";
+          if (showErrors) {
+            var errValStr = tb.errTotal !== null ? fmtInt(tb.errTotal) : "—";
+            var errPillCls = tb.errLatest > 0 ? "delta-bad" : (tb.errTotal > 0 ? "delta-warn" : "delta-flat");
+            var errPillTxt = tb.errLatest !== null ? ("last " + fmtInt(tb.errLatest)) : "total";
+            errKpiHtml =
+              '<div class="wb-kpi-item">' +
+                '<span class="wb-kpi-label">Total Errors</span>' +
+                '<span class="wb-kpi-val">' + esc(errValStr) + ' <span class="cmp-delta-pill ' + errPillCls + '">' + esc(errPillTxt) + "</span></span>" +
+              "</div>";
+          }
+          kpisEl.innerHTML =
+            renderWbTrendKpi("Latest 1/s", tb.rate, function (n) { return fmtDec(n, 2); }, "") +
+            renderWbTrendKpi("Latest Mean", tb.mean, msFmt, msUnit) +
+            (tailStatsT ? renderWbTrendKpi("Latest " + tailLabelT, tailStatsT, msFmt, msUnit) : "") +
+            errKpiHtml;
+        }
+        if (fnEl) {
+          var unitSuffix = msUnit ? " " + msUnit : "";
+          var meanFn = tb.mean.presentCount
+            ? ("Min " + msFmt(tb.mean.min) + " · Med " + msFmt(tb.mean.median) + " · Max " + msFmt(tb.mean.max) + unitSuffix)
+            : "—";
+          var tailFn = tb.tail && tb.tail.presentCount
+            ? ("P" + repPctKey + ": Min " + msFmt(tb.tail.min) + " · Med " + msFmt(tb.tail.median) + " · Max " + msFmt(tb.tail.max) + unitSuffix)
+            : "—";
+          var rateFn = tb.rate.presentCount
+            ? ("1/s: Min " + fmtDec(tb.rate.min, 2) + " · Med " + fmtDec(tb.rate.median, 2) + " · Max " + fmtDec(tb.rate.max, 2))
+            : "—";
+          var relFn = "Coverage: " + tb.presentRuns + "/" + tb.totalRuns + " runs";
+          if (showErrors && tb.errTotal !== null) {
+            relFn += " · Errors: " + fmtInt(tb.errTotal) + " total (" + tb.errRuns + "/" + tb.totalRuns + " runs)";
+          }
+          fnEl.innerHTML =
+            '<div class="fn-group"><span class="fn-label">Mean Across Runs</span><span class="fn-val">' + esc(meanFn) + "</span></div>" +
+            '<div class="fn-group"><span class="fn-label">Tail Latency Range</span><span class="fn-val">' + esc(tailFn) + "</span></div>" +
+            '<div class="fn-group"><span class="fn-label">Throughput Range</span><span class="fn-val">' + esc(rateFn) + "</span></div>" +
+            '<div class="fn-group"><span class="fn-label">Coverage &amp; Reliability</span><span class="fn-val">' + esc(relFn) + "</span></div>";
+        }
+        renderWorkbenchChart();
+        return;
+      }
+
       if (kpisEl) {
         var dRate = CMP.calcDelta(rA.rate, rB.rate);
         var dMean = CMP.calcDelta(rA.mean, rB.mean);
@@ -1433,6 +2057,19 @@
       }
 
       renderWorkbenchChart();
+    }
+
+    function renderWbTrendKpi(label, stats, fmtFn, unit) {
+      var u = unit ? " " + unit : "";
+      var valStr = stats && stats.latest !== null ? (fmtFn(stats.latest) + u) : "—";
+      var pillTxt = stats && stats.hasLatest ? (CMP.formatPct(stats.vsMedian) + " vs med") : "missing";
+      var pCls = stats ? stats.latestClass : "delta-flat";
+      return (
+        '<div class="wb-kpi-item">' +
+          '<span class="wb-kpi-label">' + esc(label) + "</span>" +
+          '<span class="wb-kpi-val">' + esc(valStr) + ' <span class="cmp-delta-pill ' + pCls + '">' + esc(pillTxt) + "</span></span>" +
+        "</div>"
+      );
     }
 
     function renderWbKpi(label, delta, fmtFn, unit, pol) {

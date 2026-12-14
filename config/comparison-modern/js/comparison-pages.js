@@ -47,6 +47,96 @@
     return err != null ? 0 : null;
   }
 
+  function isTrendPageMode(st) {
+    var s = st || (CMP.getState ? CMP.getState() : {});
+    return Boolean((CMP.isTrendReport && CMP.isTrendReport()) && s.mode === "trend");
+  }
+
+  function syncCardTitleForMode(containerEl, trendActive) {
+    if (!containerEl) return;
+    var span = containerEl.querySelector(".card-header .card-title > span:first-child");
+    if (!span) return;
+    if (!span.hasAttribute("data-compare-title")) {
+      span.setAttribute("data-compare-title", span.textContent || "");
+    }
+    var orig = span.getAttribute("data-compare-title") || "";
+    span.textContent = trendActive ? orig.replace(/\bComparison\b/i, "Trend") : orig;
+  }
+
+  function sortTh(label, dataType, cls, extraAttrs) {
+    return (
+      '<th scope="col" class="' + (cls || "") + '"' +
+      (dataType ? ' data-type="' + dataType + '"' : "") +
+      (extraAttrs ? " " + extraAttrs : "") + ">" +
+        '<button type="button" class="th-sort-btn"><span>' + label + '</span><span class="sort-icon" aria-hidden="true"></span></button>' +
+      "</th>"
+    );
+  }
+
+  function renderPageTrendKpiCard(label, values, fmtFn, unit, polarity, subHtml, opts) {
+    opts = opts || {};
+    var stats = CMP.calcSeriesStats(values, {
+      polarity: polarity,
+      deadband: opts.deadband,
+      minAbs: opts.minAbs,
+      forceAbs: opts.forceAbs,
+      isError: opts.isError,
+      isEvent: opts.isEvent
+    });
+    var u = unit ? " " + unit : "";
+    var currHtml;
+    if (stats.latest !== null) {
+      if (opts.mutedUnit && unit) {
+        currHtml = esc(fmtFn(stats.latest)) + ' <span class="cmp-kpi-unit-muted">' + esc(unit) + "</span>";
+      } else {
+        currHtml = esc(fmtFn(stats.latest) + u);
+      }
+    } else {
+      currHtml = "—";
+    }
+    var prevUnit = opts.prevUnit !== undefined ? (opts.prevUnit ? " " + opts.prevUnit : "") : u;
+    var medText = stats.median !== null ? ("med " + fmtFn(stats.median) + prevUnit) : "";
+    var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
+    var pillText = stats.hasLatest
+      ? ((opts.absPill && stats.vsMedian.status === "both")
+        ? (CMP.formatAbsDelta(stats.vsMedian, fmtFn, pillUnit) + " vs med")
+        : (CMP.formatPct(stats.vsMedian) + " vs med"))
+      : "—";
+    var currClass = "cmp-kpi-curr";
+    if (opts.statusErrorAccent && stats.latest !== null) {
+      currClass += stats.latest > 0 ? " is-fail" : " is-pass";
+    } else if (opts.warnAccent && stats.latest > 0) {
+      currClass += " cell-warn";
+    }
+    var sparkHtml = CMP.renderSparklineSvg(values, {
+      stats: stats,
+      polarity: polarity,
+      width: 220,
+      height: 26,
+      className: "cmp-kpi-spark",
+      toneClass: opts.sparkTone || undefined,
+      title: label + " across " + stats.presentCount + " runs · Min " +
+        (stats.min !== null ? fmtFn(stats.min) + u : "—") + " · Med " +
+        (stats.median !== null ? fmtFn(stats.median) + u : "—") + " · Max " +
+        (stats.max !== null ? fmtFn(stats.max) + u : "—")
+    });
+
+    return (
+      '<article class="kpi-card">' +
+        '<div class="cmp-kpi-head">' +
+          '<span class="kpi-label">' + esc(label) + "</span>" +
+          '<span class="cmp-delta-pill ' + stats.latestClass + '">' + esc(pillText) + "</span>" +
+        "</div>" +
+        '<div class="cmp-kpi-pair">' +
+          '<span class="' + currClass + '">' + currHtml + "</span>" +
+          (medText ? '<span class="cmp-kpi-prev">' + esc(medText) + "</span>" : "") +
+        "</div>" +
+        '<div class="cmp-kpi-spark-wrap">' + sparkHtml + "</div>" +
+        (subHtml ? '<div class="kpi-sub">' + subHtml + "</div>" : "") +
+      "</article>"
+    );
+  }
+
   function renderPageKpiCard(label, valA, valB, fmtFn, unit, polarity, subHtml, opts) {
     opts = opts || {};
     var delta = CMP.calcDelta(valA, valB);
@@ -205,32 +295,216 @@
       return;
     }
 
+    var runs = CMP.getRuns ? CMP.getRuns() : [];
     var toolbar = document.getElementById("cmp-table-controls");
+    var compareToolbarHtml = toolbar ? toolbar.innerHTML : "";
+    var wvTable = document.getElementById("wv-table");
+    var wvHead = wvTable ? wvTable.querySelector("thead") : null;
+    var compareTheadHtml = wvHead ? wvHead.innerHTML : "";
     wireViewToggleGroup(toolbar);
-    if (CMP.mountComparisonTableHelpTip) {
-      CMP.mountComparisonTableHelpTip(toolbar, {
-        id: "tip-cmp-wv-options",
-        sortMode: "none",
-        statusMode: "none",
-        filterHint: "web-vitals"
-      });
-    }
+
     var searchEl = document.getElementById("dir-filter-input");
     var q = "";
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
 
     var metrics = [
-      { key: "lcp", label: "LCP [ms]", fmt: fmtInt, unit: "" },
-      { key: "cls", label: "CLS", fmt: function (n) { return fmtDec(n, 3); }, unit: "" },
-      { key: "inp", label: "INP [ms]", fmt: fmtInt, unit: "" },
-      { key: "fcp", label: "FCP [ms]", fmt: fmtInt, unit: "" },
-      { key: "fid", label: "FID [ms]", fmt: fmtInt, unit: "" },
-      { key: "ttfb", label: "TTFB [ms]", fmt: fmtInt, unit: "" }
+      { key: "lcp", shortLabel: "LCP", label: "LCP [ms]", fmt: fmtInt, unit: "ms" },
+      { key: "cls", shortLabel: "CLS", label: "CLS", fmt: function (n) { return fmtDec(n, 3); }, unit: "" },
+      { key: "inp", shortLabel: "INP", label: "INP [ms]", fmt: fmtInt, unit: "ms" },
+      { key: "fcp", shortLabel: "FCP", label: "FCP [ms]", fmt: fmtInt, unit: "ms" },
+      { key: "fid", shortLabel: "FID", label: "FID [ms]", fmt: fmtInt, unit: "ms" },
+      { key: "ttfb", shortLabel: "TTFB", label: "TTFB [ms]", fmt: fmtInt, unit: "ms" }
     ];
+    var availableMetrics = metrics.filter(function (m) {
+      return items.some(function (it) {
+        return Array.isArray(it.runs) && it.runs.some(function (r) { return r && r[m.key] != null; });
+      });
+    });
+    if (!availableMetrics.length) availableMetrics = metrics.slice(0, 3);
+    var trendMetricKey = availableMetrics[0].key;
+    var activeRenderedKey = null;
+
+    if (toolbar) {
+      toolbar.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-wv-metric]");
+        if (!btn) return;
+        var nextKey = btn.getAttribute("data-wv-metric") || availableMetrics[0].key;
+        if (nextKey !== trendMetricKey) {
+          trendMetricKey = nextKey;
+          draw();
+        }
+      });
+    }
+
+    function syncWebVitalsControls(trendMode) {
+      var renderKey = trendMode ? ("trend:" + trendMetricKey) : "compare";
+      if (activeRenderedKey === renderKey) return;
+      activeRenderedKey = renderKey;
+      syncCardTitleForMode(content, trendMode);
+      if (wvTable) wvTable.classList.toggle("is-trend-mode", trendMode);
+
+      var primaryMetric = availableMetrics.find(function (m) { return m.key === trendMetricKey; }) || availableMetrics[0];
+      var ctxMetrics = availableMetrics.filter(function (m) {
+        return m.key !== primaryMetric.key && (m.key === "lcp" || m.key === "cls" || m.key === "inp");
+      });
+
+      if (toolbar) {
+        if (trendMode) {
+          toolbar.innerHTML =
+            '<div class="cmp-toggle-group" role="group" aria-label="Primary Web Vital trend metric">' +
+              availableMetrics.map(function (m) {
+                return '<button type="button" class="cmp-toggle-btn" data-wv-metric="' + esc(m.key) +
+                  '" aria-pressed="' + (m.key === primaryMetric.key) + '">' + esc(m.shortLabel) + "</button>";
+              }).join("") +
+            "</div>";
+        } else {
+          toolbar.innerHTML = compareToolbarHtml;
+          var curSt = CMP.getState();
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-cmp-view]"), function (b) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === curSt.viewMode ? "true" : "false");
+          });
+        }
+        if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(toolbar);
+      }
+
+      if (wvHead) {
+        if (trendMode) {
+          wvHead.innerHTML =
+            "<tr>" +
+              '<th scope="col" class="col-idx">#</th>' +
+              sortTh("Name", "text", "col-text") +
+              sortTh(esc(primaryMetric.shortLabel) + " Trend", "number", "col-spark") +
+              sortTh("Latest", "number", "col-num") +
+              sortTh("Median", "number", "col-num") +
+              sortTh("Min – Max", "number", "col-num") +
+              sortTh("vs Median", "number", "col-num") +
+              ctxMetrics.map(function (cm) { return sortTh(esc(cm.shortLabel), "number", "col-num"); }).join("") +
+              sortTh("Runs", "number", "col-num") +
+            "</tr>";
+        } else {
+          wvHead.innerHTML = compareTheadHtml;
+        }
+      }
+
+      if (CMP.mountComparisonTableHelpTip) {
+        CMP.mountComparisonTableHelpTip(toolbar, {
+          id: "tip-cmp-wv-options",
+          tableMode: trendMode ? "trend" : "compare",
+          sortMode: "none",
+          statusMode: "none",
+          filterHint: "web-vitals"
+        });
+      }
+    }
+
+    function drawWebVitalsTrend() {
+      var tbody = document.querySelector("#wv-table tbody");
+      var cntBadge = document.getElementById("dir-visible-count");
+      if (!tbody) return;
+      var nRuns = runs.length;
+      var lastIdx = Math.max(0, nRuns - 1);
+      var primaryMetric = availableMetrics.find(function (m) { return m.key === trendMetricKey; }) || availableMetrics[0];
+      var ctxMetrics = availableMetrics.filter(function (m) {
+        return m.key !== primaryMetric.key && (m.key === "lcp" || m.key === "cls" || m.key === "inp");
+      });
+      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0 };
+
+      var hasQuery = Boolean(q.trim());
+      var visible = items.filter(function (it) {
+        if (!hasQuery) return true;
+        var rL = (it.runs && it.runs[lastIdx]) || {};
+        var vL = function (k) { return rL[k] != null ? rL[k] : null; };
+        return matchesQuery(it.name || "", q, {
+          lcp: vL("lcp"), cls: vL("cls"), inp: vL("inp"), fcp: vL("fcp"), fid: vL("fid"), ttfb: vL("ttfb")
+        });
+      });
+
+      if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " of " + fmtInt(items.length) + " shown";
+      var colSpan = 8 + ctxMetrics.length;
+      if (!visible.length) {
+        tbody.innerHTML = '<tr><td colspan="' + colSpan + '" class="cmp-empty-panel">' +
+          esc(hasQuery ? "No actions match the active filter." : "No Web Vitals recorded across runs.") +
+          "</td></tr>";
+        return;
+      }
+
+      tbody.innerHTML = visible.map(function (it, idx) {
+        var vals = runs.map(function (_, i) {
+          var rm = it.runs && it.runs[i];
+          return rm && rm[primaryMetric.key] != null ? Number(rm[primaryMetric.key]) : null;
+        });
+        var minAbs = primaryMetric.key === "cls" ? 0.01 : th.runtimeMinAbsMs;
+        var forceAbs = primaryMetric.key === "cls" ? 0 : th.runtimeForceAbsMs;
+        var stats = CMP.calcSeriesStats(vals, {
+          polarity: "lower",
+          deadband: th.runtimeRelativePercentage,
+          minAbs: minAbs,
+          forceAbs: forceAbs
+        });
+        var u = primaryMetric.unit ? " " + primaryMetric.unit : "";
+        var fmt = primaryMetric.fmt;
+        var sparkTip = primaryMetric.shortLabel + " across " + stats.presentCount + "/" + nRuns + " runs · Latest: " +
+          (stats.latest !== null ? fmt(stats.latest) + u : "—") + " · Med: " +
+          (stats.median !== null ? fmt(stats.median) + u : "—");
+        var sparkHtml = CMP.renderSparklineSvg(vals, { stats: stats, width: 104, height: 22, title: sparkTip });
+        var latestCls = "cmp-trend-val" + (stats.latestClass === "delta-bad" || stats.latestClass === "delta-good" ? " " + stats.latestClass : "");
+        var rangeTxt = (stats.min !== null && stats.max !== null) ? (fmt(stats.min) + " – " + fmt(stats.max)) : "—";
+        var vsPill = stats.hasLatest
+          ? '<span class="cmp-delta-pill ' + stats.latestClass + '">' + esc(CMP.formatPct(stats.vsMedian)) + "</span>"
+          : '<span class="cell-muted">—</span>';
+
+        var ctxCells = ctxMetrics.map(function (cm) {
+          var cVals = runs.map(function (_, i) {
+            var rm = it.runs && it.runs[i];
+            return rm && rm[cm.key] != null ? Number(rm[cm.key]) : null;
+          });
+          var cSt = CMP.calcSeriesStats(cVals, {
+            polarity: "lower",
+            deadband: th.runtimeRelativePercentage,
+            minAbs: cm.key === "cls" ? 0.01 : th.runtimeMinAbsMs,
+            forceAbs: cm.key === "cls" ? 0 : th.runtimeForceAbsMs
+          });
+          if (!cSt.presentCount) return '<td class="col-num" data-val=""><span class="cell-muted">—</span></td>';
+          var lStr = cSt.latest !== null ? cm.fmt(cSt.latest) : "—";
+          var mStr = cSt.median !== null ? cm.fmt(cSt.median) : "—";
+          var cCls = "cmp-trend-ctx-val" + (cSt.latestClass === "delta-bad" || cSt.latestClass === "delta-good" ? " " + cSt.latestClass : "");
+          return '<td class="col-num" data-val="' + (cSt.latest !== null ? cSt.latest : "") + '" data-copy="' + esc(lStr + " (med " + mStr + ")") + '">' +
+            '<span class="cmp-trend-ctx"><span class="' + cCls + '">' + esc(lStr) + '</span><span class="cmp-trend-ctx-sub">med ' + esc(mStr) + "</span></span></td>";
+        }).join("");
+
+        var presentRuns = 0;
+        for (var r = 0; r < nRuns; r++) if (it.runs && it.runs[r]) presentRuns++;
+        var covHtml = presentRuns === nRuns
+          ? '<span class="cmp-trend-cov">' + presentRuns + "/" + nRuns + "</span>"
+          : '<span class="cmp-delta-pill delta-added">' + presentRuns + "/" + nRuns + "</span>";
+
+        var sparkSort = stats.hasLatest && Number.isFinite(stats.vsMedian.rel) ? stats.vsMedian.rel : "";
+        var pctCopy = stats.hasLatest ? CMP.formatPct(stats.vsMedian) : "—";
+        return (
+          "<tr>" +
+            '<td class="col-idx">' + (idx + 1) + "</td>" +
+            '<td class="col-text" data-copy="' + esc(it.name) + '"><strong>' + esc(it.name) + "</strong></td>" +
+            '<td class="col-spark" data-val="' + sparkSort + '" title="' + esc(sparkTip) + '" data-copy="' + esc(pctCopy) + '">' + sparkHtml + "</td>" +
+            '<td class="col-num" data-val="' + (stats.latest !== null ? stats.latest : "") + '" data-copy="' + esc(stats.latest !== null ? fmt(stats.latest) + u : "—") + '"><span class="' + latestCls + '">' + esc(stats.latest !== null ? fmt(stats.latest) : "—") + "</span></td>" +
+            '<td class="col-num" data-val="' + (stats.median !== null ? stats.median : "") + '" data-copy="' + esc(stats.median !== null ? fmt(stats.median) + u : "—") + '"><span class="cmp-trend-med">' + esc(stats.median !== null ? fmt(stats.median) : "—") + "</span></td>" +
+            '<td class="col-num" data-val="' + (stats.presentCount ? stats.span : "") + '" data-copy="' + esc(rangeTxt) + '"><span class="cmp-trend-range">' + esc(rangeTxt) + "</span></td>" +
+            '<td class="col-num" data-val="' + sparkSort + '" data-copy="' + esc(pctCopy) + '">' + vsPill + "</td>" +
+            ctxCells +
+            '<td class="col-num" data-val="' + presentRuns + '" data-copy="' + presentRuns + "/" + nRuns + '">' + covHtml + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
 
     function draw() {
       clearTableSortState("wv-table");
       var st = CMP.getState();
+      var trendMode = isTrendPageMode(st);
+      syncWebVitalsControls(trendMode);
+      if (trendMode) {
+        drawWebVitalsTrend();
+        return;
+      }
       var tbody = document.querySelector("#wv-table tbody");
       var cntBadge = document.getElementById("dir-visible-count");
       if (!tbody) return;
@@ -303,21 +577,94 @@
     }
 
     var items = Array.isArray(payload.items) ? payload.items : [];
+    var runs = CMP.getRuns ? CMP.getRuns() : [];
     var statusFilter = "all";
+    var trendFilter = "all";
     var q = "";
+    var activeRenderedMode = null;
 
     var toolbar = document.getElementById("cmp-table-controls");
+    var compareToolbarHtml = toolbar ? toolbar.innerHTML : "";
+    var errTable = document.getElementById("err-table");
+    var errHead = errTable ? errTable.querySelector("thead") : null;
+    var compareTheadHtml = errHead ? errHead.innerHTML : "";
     wireViewToggleGroup(toolbar);
-    if (CMP.mountComparisonTableHelpTip) {
-      CMP.mountComparisonTableHelpTip(toolbar, {
-        id: "tip-cmp-err-options",
-        sortMode: "count",
-        statusMode: "errors",
-        filterHint: "text"
-      });
+
+    function syncErrorsControls(trendMode) {
+      if (activeRenderedMode === (trendMode ? "trend" : "compare")) return;
+      activeRenderedMode = trendMode ? "trend" : "compare";
+      var card = wrap ? wrap.querySelector("section.card") : null;
+      syncCardTitleForMode(card, trendMode);
+      if (errTable) errTable.classList.toggle("is-trend-mode", trendMode);
+
+      if (toolbar) {
+        if (trendMode) {
+          toolbar.innerHTML =
+            '<div class="cmp-toggle-group" role="group" aria-label="Error trend filter">' +
+              '<button type="button" class="cmp-toggle-btn" data-err-trend-filter="all" aria-pressed="' + (trendFilter === "all") + '">All</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-err-trend-filter="active" aria-pressed="' + (trendFilter === "active") + '" title="Occurred in the latest run">Active</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-err-trend-filter="new" aria-pressed="' + (trendFilter === "new") + '" title="Appeared only in the latest run">New</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-err-trend-filter="recurring" aria-pressed="' + (trendFilter === "recurring") + '" title="Present in at least half of all runs">Recurring</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-err-trend-filter="cleared" aria-pressed="' + (trendFilter === "cleared") + '" title="Seen earlier, 0 in the latest run">Cleared</button>' +
+            "</div>";
+        } else {
+          toolbar.innerHTML = compareToolbarHtml;
+          var curSt = CMP.getState();
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-cmp-view]"), function (b) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === curSt.viewMode ? "true" : "false");
+          });
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-sort-basis]"), function (b) {
+            var basis = b.getAttribute("data-sort-basis");
+            b.setAttribute("aria-pressed", (basis === "target" ? curSt.sortBasis === "target" : curSt.sortBasis !== "target") ? "true" : "false");
+          });
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-status-filter]"), function (b) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-status-filter") === statusFilter ? "true" : "false");
+          });
+        }
+        if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(toolbar);
+      }
+
+      if (errHead) {
+        if (trendMode) {
+          errHead.innerHTML =
+            "<tr>" +
+              '<th scope="col" class="col-idx">#</th>' +
+              sortTh("Status", "text", "col-cat col-text") +
+              sortTh("Test Case &amp; Scope", "text", "col-text") +
+              sortTh("Error Message", "text", "col-text") +
+              sortTh("Trend (" + runs.length + ")", "number", "col-spark") +
+              sortTh("Latest", "number", "col-num") +
+              sortTh("Total", "number", "col-num") +
+              sortTh("Runs", "number", "col-num") +
+              '<th scope="col" class="col-idx" aria-label="Stack trace" data-no-copy></th>' +
+            "</tr>";
+        } else {
+          errHead.innerHTML = compareTheadHtml;
+        }
+      }
+
+      if (CMP.mountComparisonTableHelpTip) {
+        CMP.mountComparisonTableHelpTip(toolbar, {
+          id: "tip-cmp-err-options",
+          tableMode: trendMode ? "trend" : "compare",
+          sortMode: "count",
+          statusMode: "errors",
+          filterHint: "text"
+        });
+      }
     }
+
     if (toolbar) {
       toolbar.addEventListener("click", function (e) {
+        var tBtn = e.target.closest("[data-err-trend-filter]");
+        if (tBtn) {
+          trendFilter = tBtn.getAttribute("data-err-trend-filter") || "all";
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-err-trend-filter]"), function (b) {
+            b.setAttribute("aria-pressed", b === tBtn ? "true" : "false");
+          });
+          draw();
+          return;
+        }
         var btn = e.target.closest("[data-status-filter]");
         if (!btn) return;
         statusFilter = btn.getAttribute("data-status-filter") || "all";
@@ -329,7 +676,6 @@
     }
     var searchEl = document.getElementById("dir-filter-input");
     if (searchEl) searchEl.addEventListener("input", function () { q = searchEl.value || ""; draw(); });
-    var errHead = document.querySelector("#err-table thead");
     if (errHead) {
       errHead.addEventListener("click", function (e) {
         if (!e.target.closest("button.th-sort-btn")) return;
@@ -351,9 +697,175 @@
       });
     }
 
+    function drawErrorsTrend(st) {
+      var th = CMP.getThresholds ? CMP.getThresholds() : { errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+      var errMin = th.errorsMinAbs;
+      var errPct = th.errorsRelativePercentage;
+      var nRuns = runs.length;
+      var lastIdx = Math.max(0, nRuns - 1);
+      var recurMin = Math.max(2, Math.ceil(nRuns * 0.5));
+
+      var sigTotalsByRun = runs.map(function () { return 0; });
+      var sigActiveByRun = runs.map(function () { return 0; });
+      var newCount = 0, clearedCount = 0, recurringCount = 0;
+
+      var enriched = items.map(function (it) {
+        var vals = runs.map(function (_, i) { return Number((it.runs && it.runs[i]) || 0); });
+        var total = 0, runCount = 0;
+        for (var i = 0; i < nRuns; i++) {
+          var v = vals[i];
+          if (v > 0) {
+            total += v;
+            runCount++;
+            sigTotalsByRun[i] += v;
+            sigActiveByRun[i] += 1;
+          }
+        }
+        var latest = vals[lastIdx] || 0;
+        var stTag;
+        if (latest > 0 && runCount === 1) { stTag = "new"; newCount++; }
+        else if (latest === 0 && total > 0) { stTag = "cleared"; clearedCount++; }
+        else if (latest > 0 && runCount >= recurMin) { stTag = "recurring"; recurringCount++; }
+        else if (latest > 0) { stTag = "active"; }
+        else { stTag = "empty"; }
+        return { item: it, vals: vals, latest: latest, total: total, runCount: runCount, status: stTag };
+      });
+
+      var kpis = document.getElementById("err-kpis");
+      if (kpis) {
+        var txErrs = runs.map(function (r, i) {
+          var v = tierVal(r, "transactions", "errors");
+          return v != null ? Number(v) : sigTotalsByRun[i];
+        });
+        var actErrs = runs.map(function (r) { return tierVal(r, "actions", "errors"); });
+        var reqErrs = runs.map(function (r) { return tierVal(r, "requests", "errors"); });
+        var latestRun = runs[lastIdx];
+
+        var sumArr = function (arr) {
+          var s = 0, rc = 0;
+          arr.forEach(function (v) { if (v !== null && Number.isFinite(Number(v))) { s += Number(v); if (Number(v) > 0) rc++; } });
+          return { total: s, runs: rc };
+        };
+        var txSum = sumArr(txErrs);
+        var actSum = sumArr(actErrs);
+        var reqSum = sumArr(reqErrs);
+        var txPctL = tierErrPct(latestRun, "transactions");
+        var actPctL = tierErrPct(latestRun, "actions");
+        var reqPctL = tierErrPct(latestRun, "requests");
+
+        var errCardOpts = {
+          deadband: errPct,
+          minAbs: errMin,
+          absPill: true,
+          isError: true,
+          statusErrorAccent: true,
+          mutedUnit: true,
+          prevUnit: "",
+          pillUnit: "err"
+        };
+        kpis.innerHTML =
+          renderPageTrendKpiCard("Transaction Errors", txErrs, fmtInt, "Errors", "error",
+            "Total: " + fmtInt(txSum.total) + " across " + txSum.runs + "/" + nRuns + " runs" +
+              (txPctL != null ? " • Latest: " + fmtDec(txPctL, 3) + "% rate" : ""), errCardOpts) +
+          renderPageTrendKpiCard("Action Errors", actErrs, fmtInt, "Errors", "error",
+            "Total: " + fmtInt(actSum.total) + " across " + actSum.runs + "/" + nRuns + " runs" +
+              (actPctL != null ? " • Latest: " + fmtDec(actPctL, 3) + "% rate" : ""), errCardOpts) +
+          renderPageTrendKpiCard("Request Errors", reqErrs, fmtInt, "Errors", "error",
+            "Total: " + fmtInt(reqSum.total) + " across " + reqSum.runs + "/" + nRuns + " runs" +
+              (reqPctL != null ? " • Latest: " + fmtDec(reqPctL, 3) + "% rate" : ""), errCardOpts) +
+          renderPageTrendKpiCard("Error Signatures", sigActiveByRun, fmtInt, "groups", "error",
+            fmtInt(items.length) + " total • " + fmtInt(newCount) + " new • " + fmtInt(clearedCount) + " cleared",
+            { deadband: 0, minAbs: 1, absPill: true, isError: true, mutedUnit: true, prevUnit: "", pillUnit: "" });
+      }
+
+      var hasQuery = Boolean(q.trim());
+      var visible = enriched.filter(function (row) {
+        if (row.total === 0) return false;
+        if (trendFilter === "active" && row.latest === 0) return false;
+        if (trendFilter === "new" && row.status !== "new") return false;
+        if (trendFilter === "recurring" && row.runCount < recurMin) return false;
+        if (trendFilter === "cleared" && row.status !== "cleared") return false;
+        if (hasQuery) {
+          var txt = [row.item.testCaseName, row.item.actionName, row.item.requestName, row.item.exceptionClass, row.item.message, row.item.traceSample, row.status].join(" ");
+          if (!matchesQuery(txt, q, { count: row.latest, errors: row.latest })) return false;
+        }
+        return true;
+      }).sort(function (a, b) {
+        return (b.latest - a.latest) || (b.total - a.total) || (b.runCount - a.runCount);
+      });
+
+      var cntBadge = document.getElementById("dir-visible-count");
+      if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " shown";
+
+      var tbody = document.querySelector("#err-table tbody");
+      if (!tbody) return;
+      if (!visible.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="cmp-empty-panel">' +
+          esc(items.length === 0 ? "No errors were recorded across any run." : "No error signatures match the active filter.") +
+          "</td></tr>";
+        return;
+      }
+
+      tbody.innerHTML = "";
+      visible.forEach(function (row, idx) {
+        var it = row.item;
+        var pillCls = row.status === "cleared" ? "delta-good"
+          : (row.status === "new" ? "delta-added" : (row.status === "recurring" ? "delta-bad" : "delta-warn"));
+        var tone = row.status === "cleared" ? "is-good" : "is-bad";
+        var sparkTip = "Latest: " + fmtInt(row.latest) + " · Total: " + fmtInt(row.total) + " across " + row.runCount + "/" + nRuns + " runs";
+        var sparkHtml = CMP.renderSparklineSvg(row.vals, { width: 96, height: 22, toneClass: tone, title: sparkTip });
+        var scopeText = (it.actionName || "") + (it.requestName ? " / " + it.requestName : "");
+        var scopeCopy = (it.testCaseName || "—") + (scopeText ? " (" + scopeText + ")" : "");
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="col-idx">' + (idx + 1) + "</td>" +
+          '<td class="col-cat"><span class="cmp-delta-pill ' + pillCls + '">' + esc(row.status.toUpperCase()) + "</span></td>" +
+          '<td class="col-text" data-copy="' + esc(scopeCopy) + '"><strong>' + esc(it.testCaseName || "—") + '</strong><div class="name-cell-sub">' + esc(scopeText) + "</div></td>" +
+          '<td class="col-text" style="white-space:normal;max-width:420px">' + esc(it.message || "(no message)") + "</td>" +
+          '<td class="col-spark" data-val="' + row.latest + '" title="' + esc(sparkTip) + '" data-copy="' + esc(sparkTip) + '">' + sparkHtml + "</td>" +
+          '<td class="col-num" data-val="' + row.latest + '" data-copy="' + row.latest + '"><span class="' + (row.latest > 0 ? "cmp-trend-val delta-bad" : "cmp-trend-med") + '">' + esc(fmtInt(row.latest)) + "</span></td>" +
+          '<td class="col-num" data-val="' + row.total + '" data-copy="' + row.total + '"><span class="cmp-trend-med">' + esc(fmtInt(row.total)) + "</span></td>" +
+          '<td class="col-num" data-val="' + row.runCount + '" data-copy="' + row.runCount + "/" + nRuns + '"><span class="cmp-trend-cov">' + esc(row.runCount + "/" + nRuns) + "</span></td>" +
+          '<td class="col-idx"><button type="button" class="drawer-btn" aria-expanded="false" aria-label="Toggle trace and run counts">▸</button></td>';
+
+        var dBtn = tr.querySelector("button.drawer-btn");
+        if (dBtn) {
+          dBtn.addEventListener("click", function () {
+            var next = tr.nextElementSibling;
+            if (next && next.classList.contains("drawer-row")) {
+              next.remove();
+              dBtn.setAttribute("aria-expanded", "false");
+              dBtn.textContent = "▸";
+            } else {
+              var runChips = row.vals.map(function (v, rIdx) {
+                return '<span class="cmp-run-count-chip' + (v > 0 ? " has-val is-err" : "") + '">#' + (rIdx + 1) + ": " + fmtInt(v) + "</span>";
+              }).join("");
+              var dr = document.createElement("tr");
+              dr.className = "drawer-row";
+              dr.innerHTML =
+                '<td colspan="9">' +
+                  '<div class="cmp-run-count-strip">' + runChips + "</div>" +
+                  '<pre class="trace-box" style="margin:0;white-space:pre-wrap;font-size:11px">' + esc(it.traceSample || "No stack trace recorded.") + "</pre>" +
+                "</td>";
+              tr.insertAdjacentElement("afterend", dr);
+              dBtn.setAttribute("aria-expanded", "true");
+              dBtn.textContent = "▾";
+            }
+          });
+        }
+        tbody.appendChild(tr);
+      });
+    }
+
     function draw() {
       clearTableSortState("err-table");
       var st = CMP.getState();
+      var trendMode = isTrendPageMode(st);
+      syncErrorsControls(trendMode);
+      if (trendMode) {
+        drawErrorsTrend(st);
+        return;
+      }
       var byTarget = st.sortBasis === "target";
       var countColLbl = document.getElementById("err-count-col-label");
       if (countColLbl) countColLbl.textContent = byTarget ? "Count (B)" : "Count (Δ)";
@@ -550,15 +1062,85 @@
     }
 
     var items = Array.isArray(payload.items) ? payload.items : [];
+    var runs = CMP.getRuns ? CMP.getRuns() : [];
     var q = "";
+    var evTrendFilter = "all";
+    var activeRenderedMode = null;
     var toolbar = document.getElementById("cmp-table-controls");
+    var compareToolbarHtml = toolbar ? toolbar.innerHTML : "";
+    var evTable = document.getElementById("ev-table");
+    var evHead = evTable ? evTable.querySelector("thead") : null;
+    var compareTheadHtml = evHead ? evHead.innerHTML : "";
     wireViewToggleGroup(toolbar);
-    if (CMP.mountComparisonTableHelpTip) {
-      CMP.mountComparisonTableHelpTip(toolbar, {
-        id: "tip-cmp-ev-options",
-        sortMode: "count",
-        statusMode: "none",
-        filterHint: "text"
+
+    function syncEventsControls(trendMode) {
+      if (activeRenderedMode === (trendMode ? "trend" : "compare")) return;
+      activeRenderedMode = trendMode ? "trend" : "compare";
+      var card = wrap ? wrap.querySelector("section.card") : null;
+      syncCardTitleForMode(card, trendMode);
+      if (evTable) evTable.classList.toggle("is-trend-mode", trendMode);
+
+      if (toolbar) {
+        if (trendMode) {
+          toolbar.innerHTML =
+            '<div class="cmp-toggle-group" role="group" aria-label="Events trend filter">' +
+              '<button type="button" class="cmp-toggle-btn" data-ev-trend-filter="all" aria-pressed="' + (evTrendFilter === "all") + '">All</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-ev-trend-filter="active" aria-pressed="' + (evTrendFilter === "active") + '" title="Logged in the latest run">Active</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-ev-trend-filter="recurring" aria-pressed="' + (evTrendFilter === "recurring") + '" title="Logged in at least half of all runs">Recurring</button>' +
+              '<button type="button" class="cmp-toggle-btn" data-ev-trend-filter="cleared" aria-pressed="' + (evTrendFilter === "cleared") + '" title="Seen earlier, 0 in the latest run">Cleared</button>' +
+            "</div>";
+        } else {
+          toolbar.innerHTML = compareToolbarHtml;
+          var curSt = CMP.getState();
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-cmp-view]"), function (b) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-cmp-view") === curSt.viewMode ? "true" : "false");
+          });
+          Array.prototype.forEach.call(toolbar.querySelectorAll("[data-sort-basis]"), function (b) {
+            var basis = b.getAttribute("data-sort-basis");
+            b.setAttribute("aria-pressed", (basis === "target" ? curSt.sortBasis === "target" : curSt.sortBasis !== "target") ? "true" : "false");
+          });
+        }
+        if (CMP.installToolbarFocusgroupFallback) CMP.installToolbarFocusgroupFallback(toolbar);
+      }
+
+      if (evHead) {
+        if (trendMode) {
+          evHead.innerHTML =
+            "<tr>" +
+              '<th scope="col" class="col-idx">#</th>' +
+              sortTh("Test Case", "text", "col-text") +
+              sortTh("Event Name", "text", "col-text") +
+              sortTh("Sample Message", "text", "col-text") +
+              sortTh("Trend (" + runs.length + ")", "number", "col-spark") +
+              sortTh("Latest", "number", "col-num") +
+              sortTh("Total", "number", "col-num") +
+              sortTh("Runs", "number", "col-num") +
+            "</tr>";
+        } else {
+          evHead.innerHTML = compareTheadHtml;
+        }
+      }
+
+      if (CMP.mountComparisonTableHelpTip) {
+        CMP.mountComparisonTableHelpTip(toolbar, {
+          id: "tip-cmp-ev-options",
+          tableMode: trendMode ? "trend" : "compare",
+          sortMode: "count",
+          statusMode: trendMode ? "events" : "none",
+          filterHint: "text"
+        });
+      }
+    }
+
+    if (toolbar) {
+      toolbar.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-ev-trend-filter]");
+        if (!btn) return;
+        evTrendFilter = btn.getAttribute("data-ev-trend-filter") || "all";
+        Array.prototype.forEach.call(toolbar.querySelectorAll("[data-ev-trend-filter]"), function (b) {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        });
+        draw();
       });
     }
     var searchEl = document.getElementById("dir-filter-input");
@@ -574,9 +1156,121 @@
       });
     }
 
+    function drawEventsTrend() {
+      var nRuns = runs.length;
+      var lastIdx = Math.max(0, nRuns - 1);
+      var recurMin = Math.max(2, Math.ceil(nRuns * 0.5));
+
+      var totByRun = runs.map(function () { return 0; });
+      var grpByRun = runs.map(function () { return 0; });
+      var typesByRun = runs.map(function () { return Object.create(null); });
+      var scensByRun = runs.map(function () { return Object.create(null); });
+      var typeTotalsAll = Object.create(null);
+      var allScens = Object.create(null);
+      var grandTotal = 0;
+
+      var enriched = items.map(function (it) {
+        var vals = runs.map(function (_, i) { return Number((it.runs && it.runs[i]) || 0); });
+        var total = 0, runCount = 0;
+        var tName = it.name || "Event";
+        var sName = it.testCaseName || "";
+        for (var i = 0; i < nRuns; i++) {
+          var v = vals[i];
+          if (v > 0) {
+            total += v;
+            runCount++;
+            totByRun[i] += v;
+            grpByRun[i] += 1;
+            typesByRun[i][tName] = true;
+            if (sName) { scensByRun[i][sName] = true; allScens[sName] = true; }
+          }
+        }
+        grandTotal += total;
+        if (total > 0) typeTotalsAll[tName] = (typeTotalsAll[tName] || 0) + total;
+        return { item: it, vals: vals, latest: vals[lastIdx] || 0, total: total, runCount: runCount };
+      });
+
+      var kpis = document.getElementById("ev-kpis");
+      if (kpis) {
+        var typeCountByRun = typesByRun.map(function (m) { return Object.keys(m).length; });
+        var scenCountByRun = scensByRun.map(function (m) { return Object.keys(m).length; });
+        var activeRuns = totByRun.filter(function (v) { return v > 0; }).length;
+        var topType = Object.keys(typeTotalsAll).sort(function (a, b) { return typeTotalsAll[b] - typeTotalsAll[a]; })[0] || "";
+        var topTypeSub = topType
+          ? "Top: " + esc(topType) + " (" + fmtInt(typeTotalsAll[topType]) + " total)"
+          : "No events recorded";
+
+        kpis.innerHTML =
+          renderPageTrendKpiCard("Logged Events", totByRun, fmtInt, "events", "warn",
+            "Total: " + fmtInt(grandTotal) + " across " + activeRuns + "/" + nRuns + " runs",
+            { deadband: 0, absPill: true, isEvent: true, warnAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageTrendKpiCard("Event Groups", grpByRun, fmtInt, "groups", "warn",
+            fmtInt(items.length) + " distinct groups across series",
+            { deadband: 0, absPill: true, isEvent: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageTrendKpiCard("Distinct Event Types", typeCountByRun, fmtInt, "categories", "neutral", topTypeSub,
+            { deadband: 0, absPill: true, mutedUnit: true, prevUnit: "", pillUnit: "" }) +
+          renderPageTrendKpiCard("Affected Scenarios", scenCountByRun, fmtInt, "scenarios", "neutral",
+            fmtInt(Object.keys(allScens).length) + " scenarios across series",
+            { deadband: 0, absPill: true, mutedUnit: true, prevUnit: "", pillUnit: "" });
+      }
+
+      var hasQuery = Boolean(q.trim());
+      var visible = enriched.filter(function (row) {
+        if (row.total === 0) return false;
+        if (evTrendFilter === "active" && row.latest === 0) return false;
+        if (evTrendFilter === "recurring" && row.runCount < recurMin) return false;
+        if (evTrendFilter === "cleared" && row.latest > 0) return false;
+        if (hasQuery) {
+          var txt = [row.item.testCaseName, row.item.name].concat(row.item.sampleMessages || []).join(" ");
+          if (!matchesQuery(txt, q, { count: row.latest, events: row.latest })) return false;
+        }
+        return true;
+      }).sort(function (a, b) {
+        return (b.latest - a.latest) || (b.total - a.total) || (b.runCount - a.runCount);
+      });
+
+      var cntBadge = document.getElementById("dir-visible-count");
+      if (cntBadge) cntBadge.textContent = fmtInt(visible.length) + " shown";
+
+      var tbody = document.querySelector("#ev-table tbody");
+      if (!tbody) return;
+      if (!visible.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="cmp-empty-panel">' +
+          esc(items.length === 0 ? "No events were recorded across any run." : "No events match the active filter.") +
+          "</td></tr>";
+        return;
+      }
+
+      tbody.innerHTML = visible.map(function (row, idx) {
+        var it = row.item;
+        var sample = (it.sampleMessages && it.sampleMessages[0]) || "";
+        var tone = row.latest > 0 ? "is-warn" : "is-good";
+        var sparkTip = "Latest: " + fmtInt(row.latest) + " · Total: " + fmtInt(row.total) + " across " + row.runCount + "/" + nRuns + " runs";
+        var sparkHtml = CMP.renderSparklineSvg(row.vals, { width: 96, height: 22, toneClass: tone, title: sparkTip });
+        return (
+          "<tr>" +
+            '<td class="col-idx">' + (idx + 1) + "</td>" +
+            '<td class="col-text">' + esc(it.testCaseName || "—") + "</td>" +
+            '<td class="col-text"><strong class="cell-warn">' + esc(it.name || "—") + "</strong></td>" +
+            '<td class="col-text" style="white-space:normal;max-width:420px">' + esc(sample || "—") + "</td>" +
+            '<td class="col-spark" data-val="' + row.latest + '" title="' + esc(sparkTip) + '" data-copy="' + esc(sparkTip) + '">' + sparkHtml + "</td>" +
+            '<td class="col-num" data-val="' + row.latest + '" data-copy="' + row.latest + '"><span class="' + (row.latest > 0 ? "cmp-trend-val delta-warn" : "cmp-trend-med") + '">' + esc(fmtInt(row.latest)) + "</span></td>" +
+            '<td class="col-num" data-val="' + row.total + '" data-copy="' + row.total + '"><span class="cmp-trend-med">' + esc(fmtInt(row.total)) + "</span></td>" +
+            '<td class="col-num" data-val="' + row.runCount + '" data-copy="' + row.runCount + "/" + nRuns + '"><span class="cmp-trend-cov">' + esc(row.runCount + "/" + nRuns) + "</span></td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+
     function draw() {
       clearTableSortState("ev-table");
       var st = CMP.getState();
+      var trendMode = isTrendPageMode(st);
+      syncEventsControls(trendMode);
+      if (trendMode) {
+        drawEventsTrend();
+        return;
+      }
       var byTarget = st.sortBasis === "target";
       var countColLbl = document.getElementById("ev-count-col-label");
       if (countColLbl) countColLbl.textContent = byTarget ? "Count (B)" : "Count (Δ)";
@@ -697,13 +1391,62 @@
   function initNetwork() {
     var net = window.XLT_NETWORK || { available: false };
     var toolbar = document.getElementById("cmp-table-controls");
+    var netHeaderCard = toolbar && toolbar.closest ? toolbar.closest("section.card") : null;
     wireViewToggleGroup(toolbar);
-    if (CMP.mountComparisonTableHelpTip) {
-      CMP.mountComparisonTableHelpTip(toolbar, {
-        id: "tip-cmp-net-options",
-        neutralPolarity: true,
-        sortMode: "none",
-        statusMode: "none"
+    var activeNetMode = null;
+
+    var netTableMeta = {
+      "net-codes-table": "Response Code",
+      "net-methods-table": "Method",
+      "net-types-table": "Content Type",
+      "net-hosts-table": "Host"
+    };
+
+    function syncNetworkControls(trendMode) {
+      var modeKey = trendMode ? "trend" : "compare";
+      if (activeNetMode === modeKey) return;
+      activeNetMode = modeKey;
+      syncCardTitleForMode(netHeaderCard, trendMode);
+      if (toolbar) toolbar.hidden = trendMode;
+
+      var abTab = document.querySelector('#net-codes-mode-tabs [data-codes-mode="ab"]');
+      if (abTab) abTab.textContent = trendMode ? "Median vs Latest" : "A vs B";
+
+      if (CMP.mountComparisonTableHelpTip) {
+        CMP.mountComparisonTableHelpTip(toolbar, {
+          id: "tip-cmp-net-options",
+          tableMode: trendMode ? "trend" : "compare",
+          neutralPolarity: true,
+          sortMode: "none",
+          statusMode: trendMode ? "network" : "none"
+        });
+      }
+
+      Object.keys(netTableMeta).forEach(function (tblId) {
+        var tbl = document.getElementById(tblId);
+        if (!tbl) return;
+        tbl.classList.toggle("is-trend-mode", trendMode);
+        var thEl = tbl.querySelector("thead");
+        if (!thEl) return;
+        var nameLbl = netTableMeta[tblId];
+        if (trendMode) {
+          thEl.innerHTML =
+            "<tr>" +
+              '<th scope="col" class="col-idx">#</th>' +
+              sortTh(esc(nameLbl), "text", "col-text") +
+              sortTh("Trend", "number", "col-spark") +
+              sortTh("Latest", "number", "col-num") +
+              sortTh("Median", "number", "col-num") +
+              sortTh("Total", "number", "col-num") +
+            "</tr>";
+        } else {
+          thEl.innerHTML =
+            "<tr>" +
+              '<th scope="col" class="col-idx">#</th>' +
+              sortTh(esc(nameLbl), "text", "col-text") +
+              sortTh("Hits", "number", "col-num") +
+            "</tr>";
+        }
       });
     }
 
@@ -1187,16 +1930,32 @@
       var axisLabels = buildCompactRunLabels(st);
 
       if (codesMode === "ab") {
+        var trendModeCodes = isTrendPageMode(st);
+        var lastIdxC = Math.max(0, runs.length - 1);
         var activeRows = responseCodes.filter(function (rc) {
+          if (trendModeCodes) {
+            return Array.isArray(rc.runs) && rc.runs.some(function (v) { return Number(v) > 0; });
+          }
           return Number((rc.runs && rc.runs[st.baseIdx]) || 0) > 0 || Number((rc.runs && rc.runs[st.targetIdx]) || 0) > 0;
-        }).slice().sort(function (a, b) {
-          var va = Math.max(Number((a.runs && a.runs[st.baseIdx]) || 0), Number((a.runs && a.runs[st.targetIdx]) || 0));
-          var vb = Math.max(Number((b.runs && b.runs[st.baseIdx]) || 0), Number((b.runs && b.runs[st.targetIdx]) || 0));
-          return va - vb;
+        }).map(function (rc) {
+          if (trendModeCodes) {
+            var vals = runs.map(function (_, i) { return Number((rc.runs && rc.runs[i]) || 0); });
+            var stRc = CMP.calcSeriesStats(vals, { polarity: "neutral" });
+            return { rc: rc, vA: stRc.median || 0, vB: vals[lastIdxC] || 0 };
+          }
+          return {
+            rc: rc,
+            vA: Number((rc.runs && rc.runs[st.baseIdx]) || 0),
+            vB: Number((rc.runs && rc.runs[st.targetIdx]) || 0)
+          };
+        }).sort(function (a, b) {
+          return Math.max(a.vA, a.vB) - Math.max(b.vA, b.vB);
         });
-        var cats = activeRows.map(function (rc) { return "HTTP " + rc.code + (rc.statusText ? " " + rc.statusText : ""); });
-        var valsA = activeRows.map(function (rc) { return Number((rc.runs && rc.runs[st.baseIdx]) || 0); });
-        var valsB = activeRows.map(function (rc) { return Number((rc.runs && rc.runs[st.targetIdx]) || 0); });
+        var cats = activeRows.map(function (x) { return "HTTP " + x.rc.code + (x.rc.statusText ? " " + x.rc.statusText : ""); });
+        var valsA = activeRows.map(function (x) { return x.vA; });
+        var valsB = activeRows.map(function (x) { return x.vB; });
+        var nameA = trendModeCodes ? ("Series Median (" + runs.length + " Runs)") : "Baseline (A)";
+        var nameB = trendModeCodes ? ("Latest (#" + runs.length + ")") : "Target (B)";
 
         codesChart.setOption({
           animationDuration: 180,
@@ -1236,8 +1995,8 @@
             axisLabel: { color: pal.muted, fontSize: 11, width: 142, overflow: "truncate" }
           },
           series: [
-            { name: "Baseline (A)", type: "bar", barMaxWidth: 14, barMinHeight: 2, data: valsA.map(function (v) { return v > 0 ? v : null; }), itemStyle: { color: pal.baseColor, borderRadius: [0, 3, 3, 0] } },
-            { name: "Target (B)", type: "bar", barMaxWidth: 14, barMinHeight: 2, data: valsB.map(function (v) { return v > 0 ? v : null; }), itemStyle: { color: pal.targetColor, borderRadius: [0, 3, 3, 0] } }
+            { name: nameA, type: "bar", barMaxWidth: 14, barMinHeight: 2, data: valsA.map(function (v) { return v > 0 ? v : null; }), itemStyle: { color: pal.baseColor, borderRadius: [0, 3, 3, 0] } },
+            { name: nameB, type: "bar", barMaxWidth: 14, barMinHeight: 2, data: valsB.map(function (v) { return v > 0 ? v : null; }), itemStyle: { color: pal.targetColor, borderRadius: [0, 3, 3, 0] } }
           ]
         }, true);
         return;
@@ -1469,11 +2228,58 @@
 
     function draw() {
       var st = CMP.getState();
+      var trendMode = isTrendPageMode(st);
+      syncNetworkControls(trendMode);
       var baseRun = CMP.getBaseRun() || {};
       var targetRun = CMP.getTargetRun() || {};
 
       var kpis = document.getElementById("net-kpis");
-      if (kpis) {
+      if (kpis && trendMode) {
+        var lastIdxN = Math.max(0, runs.length - 1);
+        var latestRunN = runs[lastIdxN] || {};
+        var durL = Number(latestRunN.durationSec) || 0;
+        var rxSeries = runs.map(function (r) { return r && r.bytesReceived != null ? Number(r.bytesReceived) : null; });
+        var txSeries = runs.map(function (r) { return r && r.bytesSent != null ? Number(r.bytesSent) : null; });
+        var hitsSeries = runs.map(function (r) { return r && r.hits != null ? Number(r.hits) : null; });
+        var rxSt = CMP.calcSeriesStats(rxSeries, { polarity: "neutral" });
+        var txSt = CMP.calcSeriesStats(txSeries, { polarity: "neutral" });
+        var hitsSt = CMP.calcSeriesStats(hitsSeries, { polarity: "higher" });
+
+        var rxSubT = "Range: " + (rxSt.min !== null ? fmtBytes(rxSt.min) : "—") + " – " + (rxSt.max !== null ? fmtBytes(rxSt.max) : "—") +
+          (durL > 0 && rxSt.latest !== null ? " • Latest: " + fmtBytes(rxSt.latest / durL) + "/s" : "");
+        var txSubT = "Range: " + (txSt.min !== null ? fmtBytes(txSt.min) : "—") + " – " + (txSt.max !== null ? fmtBytes(txSt.max) : "—") +
+          (durL > 0 && txSt.latest !== null ? " • Latest: " + fmtBytes(txSt.latest / durL) + "/s" : "");
+        var hitsSubT = "Range: " + (hitsSt.min !== null ? fmtCompactCount(hitsSt.min) : "—") + " – " + (hitsSt.max !== null ? fmtCompactCount(hitsSt.max) : "—") +
+          (durL > 0 && hitsSt.latest !== null ? " • Latest: " + fmtDec(hitsSt.latest / durL, 1) + " hits/s" : "");
+
+        var fourthTrendCard = "";
+        if (net.available && responseCodes.length) {
+          var errSeriesN = runs.map(function (_, i) { return sumHttpErrorsForRun(i); });
+          var errTotN = 0, errRunsN = 0;
+          errSeriesN.forEach(function (v) { if (v != null && Number.isFinite(v)) { errTotN += v; if (v > 0) errRunsN++; } });
+          var latestErrN = errSeriesN[lastIdxN];
+          var errPctL = (latestRunN.hits > 0 && latestErrN != null) ? fmtDec((latestErrN * 100) / latestRunN.hits, 3) + "% of hits" : "";
+          var thNetErrT = CMP.getThresholds ? CMP.getThresholds() : { errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+          fourthTrendCard = renderPageTrendKpiCard("HTTP Errors (4xx/5xx)", errSeriesN, fmtInt, "", "error",
+            "Total: " + fmtInt(errTotN) + " across " + errRunsN + "/" + runs.length + " runs" + (errPctL ? " • Latest: " + errPctL : ""),
+            { deadband: thNetErrT.errorsRelativePercentage, minAbs: thNetErrT.errorsMinAbs, absPill: true, isError: true, statusErrorAccent: true });
+        } else if (hasDuration) {
+          var bwSeries = runs.map(function (r) {
+            var d = Number(r && r.durationSec) || 0;
+            return (d > 0 && r && r.bytesReceived != null) ? (Number(r.bytesReceived) / d) : null;
+          });
+          var bwSt = CMP.calcSeriesStats(bwSeries, { polarity: "neutral" });
+          fourthTrendCard = renderPageTrendKpiCard("Avg Download Rate", bwSeries, function (v) { return fmtBytes(v) + "/s"; }, "", "neutral",
+            "Range: " + (bwSt.min !== null ? fmtBytes(bwSt.min) + "/s" : "—") + " – " + (bwSt.max !== null ? fmtBytes(bwSt.max) + "/s" : "—"));
+        }
+
+        kpis.className = fourthTrendCard ? "kpi-grid-4" : "kpi-grid-3";
+        kpis.innerHTML =
+          renderPageTrendKpiCard("Bytes Received", rxSeries, fmtBytes, "", "neutral", rxSubT) +
+          renderPageTrendKpiCard("Bytes Sent", txSeries, fmtBytes, "", "neutral", txSubT) +
+          renderPageTrendKpiCard("Total Hits", hitsSeries, fmtInt, "", "higher", hitsSubT) +
+          fourthTrendCard;
+      } else if (kpis) {
         var dRx = CMP.calcDelta(baseRun.bytesReceived, targetRun.bytesReceived);
         var dTx = CMP.calcDelta(baseRun.bytesSent, targetRun.bytesSent);
         var dHits = CMP.calcDelta(baseRun.hits, targetRun.hits);
@@ -1560,6 +2366,46 @@
       clearTableSortState(tableId);
       var tbody = document.querySelector("#" + tableId + " tbody");
       if (!tbody) return;
+      var trendMode = isTrendPageMode(st);
+
+      if (trendMode) {
+        var nRuns = runs.length;
+        var lastIdx = Math.max(0, nRuns - 1);
+        var activeT = rows.map(function (r) {
+          var vals = runs.map(function (_, i) { return Number((r.runs && r.runs[i]) || 0); });
+          var total = 0;
+          for (var i = 0; i < nRuns; i++) total += vals[i];
+          if (total === 0) return null;
+          var stats = CMP.calcSeriesStats(vals, { polarity: "neutral" });
+          return { row: r, vals: vals, latest: vals[lastIdx] || 0, median: stats.median || 0, total: total, stats: stats };
+        }).filter(Boolean).sort(function (a, b) {
+          return (b.latest - a.latest) || (b.total - a.total);
+        });
+
+        if (!activeT.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="cell-muted" style="text-align:center">No data</td></tr>';
+          return;
+        }
+        tbody.innerHTML = activeT.map(function (x, idx) {
+          var lbl = labelFn(x.row);
+          var isErrCode = tableId === "net-codes-table" && (Number(x.row.code) === 0 || Number(x.row.code) >= 400);
+          var tone = isErrCode ? (x.latest > 0 ? "is-bad" : "is-good") : "is-neutral";
+          var tip = lbl + " · Latest: " + fmtInt(x.latest) + " · Med: " + fmtInt(x.median) + " · Total: " + fmtInt(x.total);
+          var sparkHtml = CMP.renderSparklineSvg(x.vals, { stats: x.stats, width: 76, height: 20, toneClass: tone, title: tip });
+          return (
+            "<tr>" +
+              '<td class="col-idx">' + (idx + 1) + "</td>" +
+              '<td class="col-text" data-copy="' + esc(lbl) + '">' + esc(lbl) + "</td>" +
+              '<td class="col-spark is-compact" data-val="' + x.latest + '" title="' + esc(tip) + '" data-copy="' + esc(fmtInt(x.latest) + " (med " + fmtInt(x.median) + ")") + '">' + sparkHtml + "</td>" +
+              '<td class="col-num" data-val="' + x.latest + '" data-copy="' + x.latest + '"><span class="cmp-trend-val' + (isErrCode && x.latest > 0 ? " delta-bad" : "") + '">' + esc(fmtInt(x.latest)) + "</span></td>" +
+              '<td class="col-num" data-val="' + x.median + '" data-copy="' + Math.round(x.median) + '"><span class="cmp-trend-med">' + esc(fmtInt(x.median)) + "</span></td>" +
+              '<td class="col-num" data-val="' + x.total + '" data-copy="' + x.total + '"><span class="cmp-trend-med">' + esc(fmtInt(x.total)) + "</span></td>" +
+            "</tr>"
+          );
+        }).join("");
+        return;
+      }
+
       var active = rows.filter(function (r) {
         var cA = Number((r.runs && r.runs[st.baseIdx]) || 0);
         var cB = Number((r.runs && r.runs[st.targetIdx]) || 0);

@@ -117,9 +117,31 @@
     );
   }
 
+  function isTrendOverviewMode(st) {
+    var s = st || CMP.getState();
+    return Boolean((CMP.isTrendReport && CMP.isTrendReport()) && s.mode === "trend");
+  }
+
+  function seriesMedian(vals) {
+    var nums = [];
+    for (var i = 0; i < vals.length; i++) {
+      var v = vals[i];
+      if (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) nums.push(Number(v));
+    }
+    if (!nums.length) return null;
+    nums.sort(function (a, b) { return a - b; });
+    var mid = Math.floor(nums.length / 2);
+    return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  }
+
   function renderSideBySideRuns(baseRun, targetRun, st) {
     var sec = document.getElementById("sec-runs-compare");
-    if (!sec || !baseRun || !targetRun) return;
+    if (!sec) return;
+    if (isTrendOverviewMode(st) || !baseRun || !targetRun) {
+      sec.hidden = true;
+      return;
+    }
+    sec.hidden = false;
     sec.innerHTML =
       '<div class="cmp-runs-card">' +
         renderRunPanel(baseRun, st.baseIdx, "is-base", "Baseline (A)") +
@@ -139,21 +161,42 @@
       return;
     }
     sec.hidden = false;
+    var trendMode = isTrendOverviewMode(st);
+    var lastIdx = runs.length - 1;
+
+    var tipEl = document.getElementById("tip-cmp-timeline");
+    if (tipEl) {
+      tipEl.innerHTML = trendMode
+        ? "Plots all " + runs.length + " runs chronologically. Click any run card to compare it against the latest run in <strong>Compare A » B</strong> mode."
+        : "Click a run to set <strong>Target (B)</strong>, or <kbd>Shift</kbd>+Click to set <strong>Baseline (A)</strong>.";
+    }
 
     var strip = document.getElementById("cmp-timeline-strip");
     if (strip) {
       strip.innerHTML = "";
       runs.forEach(function (run, idx) {
-        var isBase = idx === st.baseIdx;
-        var isTarget = idx === st.targetIdx;
+        var isLatest = idx === lastIdx;
+        var isBase = !trendMode && idx === st.baseIdx;
+        var isTarget = !trendMode && idx === st.targetIdx;
         var btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "cmp-timeline-node" + (isBase ? " is-base" : "") + (isTarget ? " is-target" : "");
-        btn.title = "Click to compare as Target (B) · Shift+Click to set Baseline (A)";
+        btn.className = "cmp-timeline-node" +
+          (trendMode && isLatest ? " is-target" : "") +
+          (isBase ? " is-base" : "") +
+          (isTarget ? " is-target" : "");
+        btn.title = trendMode
+          ? (isLatest
+            ? "Latest run (#" + runs.length + ") — click to compare Prev » Latest"
+            : "Click to compare Run #" + (idx + 1) + " against Latest (#" + runs.length + ")")
+          : "Click to compare as Target (B) · Shift+Click to set Baseline (A)";
 
         var rolesHtml = "";
-        if (isBase) rolesHtml += '<span class="cmp-node-role base">Base A</span>';
-        if (isTarget) rolesHtml += '<span class="cmp-node-role target">Target B</span>';
+        if (trendMode) {
+          if (isLatest) rolesHtml += '<span class="cmp-node-role target">Latest</span>';
+        } else {
+          if (isBase) rolesHtml += '<span class="cmp-node-role base">Base A</span>';
+          if (isTarget) rolesHtml += '<span class="cmp-node-role target">Target B</span>';
+        }
 
         var txRate = tierVal(run, "transactions", "rate");
         var txMean = tierVal(run, "transactions", "mean");
@@ -174,7 +217,10 @@
           '<div class="cmp-node-stats">' + esc(statParts.join(" · ")) + "</div>";
 
         btn.addEventListener("click", function (e) {
-          if (e.shiftKey) {
+          if (trendMode) {
+            var basePick = isLatest ? Math.max(0, lastIdx - 1) : idx;
+            CMP.setState({ mode: "compare", baseIdx: basePick, targetIdx: lastIdx });
+          } else if (e.shiftKey) {
             CMP.setState({ baseIdx: idx });
           } else {
             CMP.setState({ targetIdx: idx });
@@ -254,7 +300,138 @@
     return err != null ? 0 : null;
   }
 
-  function renderKpiCards(baseRun, targetRun) {
+  function renderTrendKpiCardHtml(label, values, fmtFn, unit, polarity, subHtml, opts) {
+    opts = opts || {};
+    var stats = CMP.calcSeriesStats(values, {
+      polarity: polarity,
+      deadband: opts.deadband,
+      minAbs: opts.minAbs,
+      forceAbs: opts.forceAbs,
+      isError: opts.isError
+    });
+    var u = unit ? " " + unit : "";
+    var currHtml;
+    if (stats.latest !== null) {
+      if (opts.mutedUnit && unit) {
+        currHtml = esc(fmtFn(stats.latest)) + ' <span class="cmp-kpi-unit-muted">' + esc(unit) + "</span>";
+      } else {
+        currHtml = esc(fmtFn(stats.latest) + u);
+      }
+    } else {
+      currHtml = "—";
+    }
+    var prevUnit = opts.prevUnit !== undefined ? (opts.prevUnit ? " " + opts.prevUnit : "") : u;
+    var medText = stats.median !== null ? ("med " + fmtFn(stats.median) + prevUnit) : "";
+    var pillUnit = opts.pillUnit !== undefined ? opts.pillUnit : unit;
+    var pillText = stats.hasLatest
+      ? ((opts.absPill && stats.vsMedian.status === "both")
+        ? (CMP.formatAbsDelta(stats.vsMedian, fmtFn, pillUnit) + " vs med")
+        : (CMP.formatPct(stats.vsMedian) + " vs med"))
+      : "—";
+    var currClass = "cmp-kpi-curr";
+    if (opts.statusErrorAccent && stats.latest !== null) {
+      currClass += stats.latest > 0 ? " is-fail" : " is-pass";
+    }
+    var sparkHtml = CMP.renderSparklineSvg(values, {
+      stats: stats,
+      polarity: polarity,
+      width: 220,
+      height: 26,
+      className: "cmp-kpi-spark",
+      title: label + " across " + stats.presentCount + " runs · Min " +
+        (stats.min !== null ? fmtFn(stats.min) + u : "—") + " · Med " +
+        (stats.median !== null ? fmtFn(stats.median) + u : "—") + " · Max " +
+        (stats.max !== null ? fmtFn(stats.max) + u : "—")
+    });
+
+    return (
+      '<article class="kpi-card">' +
+        '<div class="cmp-kpi-head">' +
+          '<span class="kpi-label">' + esc(label) + "</span>" +
+          '<span class="cmp-delta-pill ' + stats.latestClass + '">' + esc(pillText) + "</span>" +
+        "</div>" +
+        '<div class="cmp-kpi-pair">' +
+          '<span class="' + currClass + '">' + currHtml + "</span>" +
+          (medText ? '<span class="cmp-kpi-prev">' + esc(medText) + "</span>" : "") +
+        "</div>" +
+        '<div class="cmp-kpi-spark-wrap">' + sparkHtml + "</div>" +
+        '<div class="kpi-sub">' + subHtml + "</div>" +
+      "</article>"
+    );
+  }
+
+  function renderTrendKpiCards() {
+    var grid = document.getElementById("sec-kpis");
+    if (!grid) return;
+    var runs = CMP.getRuns();
+    if (!runs.length) return;
+    var meta = window.XLT_META || {};
+    var caps = meta.capabilities || {};
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+
+    // 1. Total Transactions across runs
+    var txCounts = runs.map(function (r) { return tierVal(r, "transactions", "count"); });
+    var txRates = runs.map(function (r) { return tierVal(r, "transactions", "rate"); });
+    var hasTxCount = caps.hasCounts !== false && txCounts.some(function (v) { return v !== null; });
+    var card1;
+    if (hasTxCount) {
+      var txSt = CMP.calcSeriesStats(txCounts, { polarity: "higher" });
+      var rateSt = CMP.calcSeriesStats(txRates, { polarity: "higher" });
+      var txSub = "Range: " + fmtInt(txSt.min, "—") + " – " + fmtInt(txSt.max, "—") + " tx" +
+        (rateSt.latest !== null ? (" • Latest: " + fmtDec(rateSt.latest, 2) + " tx/s") : "");
+      card1 = renderTrendKpiCardHtml("Total Transactions", txCounts, fmtInt, "tx", "higher", txSub);
+    } else {
+      var txRateSt = CMP.calcSeriesStats(txRates, { polarity: "higher" });
+      card1 = renderTrendKpiCardHtml("Total Transactions", txRates, function (n) { return fmtDec(n, 2); }, "tx/s", "higher",
+        "Range: " + fmtDec(txRateSt.min, 2, "—") + " – " + fmtDec(txRateSt.max, 2, "—") + " tx/s");
+    }
+
+    // 2. Request Runtime Mean across runs
+    var reqMeans = runs.map(function (r) { return tierVal(r, "requests", "mean"); });
+    var reqSt = CMP.calcSeriesStats(reqMeans, { polarity: "lower", minAbs: th.runtimeMinAbsMs, forceAbs: th.runtimeForceAbsMs });
+    var latestRun = runs[runs.length - 1];
+    var p50L = tierPct(latestRun, "requests", "50");
+    var reqPcts = UI.getConfiguredPercentiles(runs.map(function (r) { return r && r.summary && r.summary.requests; }).filter(Boolean));
+    var tailKey = UI.pickRepresentativePercentile(reqPcts.filter(function (p) { return String(p).trim() !== "50"; }));
+    var tailL = tailKey ? tierPct(latestRun, "requests", tailKey) : null;
+    var reqSubParts = ["Range: " + fmtInt(reqSt.min, "—") + " – " + fmtInt(reqSt.max, "—") + "\u00A0ms"];
+    if (p50L != null) reqSubParts.push("Latest P50: " + fmtInt(p50L));
+    if (tailKey && tailL != null) reqSubParts.push("P" + esc(tailKey) + ": " + fmtInt(tailL) + "\u00A0ms");
+    var card2 = renderTrendKpiCardHtml("Request Runtime Mean", reqMeans, fmtInt, "ms", "lower",
+      reqSubParts.join(" • "), { minAbs: th.runtimeMinAbsMs, forceAbs: th.runtimeForceAbsMs });
+
+    // 3. Reliability across runs
+    var txErrs = runs.map(function (r) { return tierVal(r, "transactions", "errors"); });
+    var totalErrSum = 0;
+    var errRunCount = 0;
+    txErrs.forEach(function (e) {
+      if (e !== null && Number.isFinite(Number(e))) {
+        totalErrSum += Number(e);
+        if (Number(e) > 0) errRunCount++;
+      }
+    });
+    var latestTxErrPct = tierErrPct(latestRun, "transactions");
+    var relSub = "Total: " + fmtInt(totalErrSum) + " err across " + errRunCount + "/" + runs.length + " runs" +
+      (latestTxErrPct != null ? (" • Latest: " + fmtDec(latestTxErrPct, 3) + "% tx") : "");
+    var card3 = renderTrendKpiCardHtml("Reliability", txErrs, fmtInt, "Errors", "error", relSub,
+      { deadband: th.errorsRelativePercentage, minAbs: th.errorsMinAbs, absPill: true, isError: true, statusErrorAccent: true, mutedUnit: true, prevUnit: "", pillUnit: "err" });
+
+    // 4. Data Transferred across runs
+    var bytesArr = runs.map(runTotalBytes);
+    var bSt = CMP.calcSeriesStats(bytesArr, { polarity: "neutral" });
+    var latestHits = latestRun && (latestRun.hits != null ? latestRun.hits : tierVal(latestRun, "requests", "count"));
+    var dataSub = "Range: " + (bSt.min !== null ? fmtBytes(bSt.min) : "—") + " – " + (bSt.max !== null ? fmtBytes(bSt.max) : "—") +
+      (latestHits != null ? (" • Latest: " + fmtCompact(latestHits) + "\u00A0reqs") : "");
+    var card4 = renderTrendKpiCardHtml("Data Transferred", bytesArr, fmtBytes, "", "neutral", dataSub);
+
+    grid.innerHTML = card1 + card2 + card3 + card4;
+  }
+
+  function renderKpiCards(baseRun, targetRun, st) {
+    if (isTrendOverviewMode(st)) {
+      renderTrendKpiCards();
+      return;
+    }
     var grid = document.getElementById("sec-kpis");
     if (!grid || !baseRun || !targetRun) return;
     var meta = window.XLT_META || {};
@@ -464,37 +641,72 @@
     profileChart = ensureChart("chart-profile-overlay", profileChart);
     if (!profileChart || !baseRun || !targetRun) return;
 
+    var trendMode = isTrendOverviewMode(st);
+    var runs = CMP.getRuns();
+    var latestRun = runs[runs.length - 1] || targetRun;
+    var profTitle = document.getElementById("cmp-profile-title");
+    if (profTitle) {
+      profTitle.textContent = trendMode ? "Latency Distribution (Median vs Latest)" : "Latency Distribution (A vs B)";
+    }
+
     var pal = themePalette();
     var pcts = UI.getConfiguredPercentiles();
     var cats = ["Mean"];
-    var valsA = [tierVal(baseRun, activeProfileTier, "mean")];
-    var valsB = [tierVal(targetRun, activeProfileTier, "mean")];
-    var profMedA = tierVal(baseRun, activeProfileTier, "median");
-    var profMedB = tierVal(targetRun, activeProfileTier, "median");
-    var hasConfiguredP50 = pcts.some(function (p) { return Number(p) === 50; });
-    if (!hasConfiguredP50 && (profMedA != null || profMedB != null)) {
-      cats.push("Median");
-      valsA.push(profMedA);
-      valsB.push(profMedB);
-    }
-
-    if (pcts.length) {
-      pcts.forEach(function (p) {
-        cats.push("P" + p);
-        valsA.push(tierPct(baseRun, activeProfileTier, p));
-        valsB.push(tierPct(targetRun, activeProfileTier, p));
-      });
+    var valsA, valsB;
+    if (trendMode) {
+      valsA = [seriesMedian(runs.map(function (r) { return tierVal(r, activeProfileTier, "mean"); }))];
+      valsB = [tierVal(latestRun, activeProfileTier, "mean")];
+      var medSeries = runs.map(function (r) { return tierVal(r, activeProfileTier, "median"); });
+      var hasConfiguredP50T = pcts.some(function (p) { return Number(p) === 50; });
+      if (!hasConfiguredP50T && medSeries.some(function (v) { return v != null; })) {
+        cats.push("Median");
+        valsA.push(seriesMedian(medSeries));
+        valsB.push(tierVal(latestRun, activeProfileTier, "median"));
+      }
+      if (pcts.length) {
+        pcts.forEach(function (p) {
+          cats.push("P" + p);
+          valsA.push(seriesMedian(runs.map(function (r) { return tierPct(r, activeProfileTier, p); })));
+          valsB.push(tierPct(latestRun, activeProfileTier, p));
+        });
+      } else {
+        cats.unshift("Min");
+        valsA.unshift(seriesMedian(runs.map(function (r) { return tierVal(r, activeProfileTier, "min"); })));
+        valsB.unshift(tierVal(latestRun, activeProfileTier, "min"));
+        cats.push("Max");
+        valsA.push(seriesMedian(runs.map(function (r) { return tierVal(r, activeProfileTier, "max"); })));
+        valsB.push(tierVal(latestRun, activeProfileTier, "max"));
+      }
     } else {
-      cats.unshift("Min");
-      valsA.unshift(tierVal(baseRun, activeProfileTier, "min"));
-      valsB.unshift(tierVal(targetRun, activeProfileTier, "min"));
-      cats.push("Max");
-      valsA.push(tierVal(baseRun, activeProfileTier, "max"));
-      valsB.push(tierVal(targetRun, activeProfileTier, "max"));
+      valsA = [tierVal(baseRun, activeProfileTier, "mean")];
+      valsB = [tierVal(targetRun, activeProfileTier, "mean")];
+      var profMedA = tierVal(baseRun, activeProfileTier, "median");
+      var profMedB = tierVal(targetRun, activeProfileTier, "median");
+      var hasConfiguredP50 = pcts.some(function (p) { return Number(p) === 50; });
+      if (!hasConfiguredP50 && (profMedA != null || profMedB != null)) {
+        cats.push("Median");
+        valsA.push(profMedA);
+        valsB.push(profMedB);
+      }
+
+      if (pcts.length) {
+        pcts.forEach(function (p) {
+          cats.push("P" + p);
+          valsA.push(tierPct(baseRun, activeProfileTier, p));
+          valsB.push(tierPct(targetRun, activeProfileTier, p));
+        });
+      } else {
+        cats.unshift("Min");
+        valsA.unshift(tierVal(baseRun, activeProfileTier, "min"));
+        valsB.unshift(tierVal(targetRun, activeProfileTier, "min"));
+        cats.push("Max");
+        valsA.push(tierVal(baseRun, activeProfileTier, "max"));
+        valsB.push(tierVal(targetRun, activeProfileTier, "max"));
+      }
     }
 
-    var nameA = "Baseline (A)";
-    var nameB = "Target (B)";
+    var nameA = trendMode ? ("Series Median (" + runs.length + " Runs)") : "Baseline (A)";
+    var nameB = trendMode ? ("Latest (#" + runs.length + ")") : "Target (B)";
 
     profileChart.setOption({
       animationDuration: 220,
@@ -561,21 +773,52 @@
     scenarioChart = ensureChart("chart-scenario-shift", scenarioChart);
     if (!scenarioChart || !baseRun || !targetRun) return;
 
+    var trendMode = isTrendOverviewMode(st);
+    var runs = CMP.getRuns();
+    var lastIdx = Math.max(0, runs.length - 1);
+    var scenTitle = document.getElementById("cmp-scenario-title");
+    if (scenTitle) {
+      scenTitle.textContent = trendMode ? "Top Scenario Mean Runtime (Median vs Latest)" : "Top Scenario Mean Runtime (A vs B)";
+    }
+    var scenTip = document.getElementById("tip-cmp-top-scenarios");
+    if (scenTip) {
+      scenTip.textContent = trendMode
+        ? "Compares the slowest key scenarios between their historical series median and the latest run."
+        : "Compares the slowest key scenarios side-by-side between Baseline (A) and Target (B).";
+    }
+
     var ov = window.XLT_OVERVIEW || {};
     var pool = (ov.transactions && ov.transactions.length) ? ov.transactions
       : ((ov.actions && ov.actions.length) ? ov.actions : (ov.requests || []));
 
-    var ranked = pool.filter(function (it) {
-      var rA = it.runs && it.runs[st.baseIdx];
-      var rB = it.runs && it.runs[st.targetIdx];
-      return (rA && rA.mean != null) || (rB && rB.mean != null);
-    }).map(function (it) {
-      var rA = it.runs && it.runs[st.baseIdx];
-      var rB = it.runs && it.runs[st.targetIdx];
-      var mA = rA && rA.mean != null ? Number(rA.mean) : 0;
-      var mB = rB && rB.mean != null ? Number(rB.mean) : 0;
-      return { name: it.name, mA: rA ? rA.mean : null, mB: rB ? rB.mean : null, rank: Math.max(mA, mB) };
-    }).sort(function (a, b) { return b.rank - a.rank; }).slice(0, 10).reverse();
+    var ranked;
+    if (trendMode) {
+      ranked = pool.map(function (it) {
+        var meanVals = runs.map(function (_, i) {
+          var rm = it.runs && it.runs[i];
+          return rm && rm.mean != null ? Number(rm.mean) : null;
+        });
+        var med = seriesMedian(meanVals);
+        var last = meanVals[lastIdx];
+        if (med === null && last === null) return null;
+        return { name: it.name, mA: med, mB: last, rank: Math.max(med || 0, last || 0) };
+      }).filter(Boolean).sort(function (a, b) { return b.rank - a.rank; }).slice(0, 10).reverse();
+    } else {
+      ranked = pool.filter(function (it) {
+        var rA = it.runs && it.runs[st.baseIdx];
+        var rB = it.runs && it.runs[st.targetIdx];
+        return (rA && rA.mean != null) || (rB && rB.mean != null);
+      }).map(function (it) {
+        var rA = it.runs && it.runs[st.baseIdx];
+        var rB = it.runs && it.runs[st.targetIdx];
+        var mA = rA && rA.mean != null ? Number(rA.mean) : 0;
+        var mB = rB && rB.mean != null ? Number(rB.mean) : 0;
+        return { name: it.name, mA: rA ? rA.mean : null, mB: rB ? rB.mean : null, rank: Math.max(mA, mB) };
+      }).sort(function (a, b) { return b.rank - a.rank; }).slice(0, 10).reverse();
+    }
+
+    var nameA = trendMode ? "Series Median" : "Baseline (A)";
+    var nameB = trendMode ? ("Latest (#" + runs.length + ")") : "Target (B)";
 
     var pal = themePalette();
     scenarioChart.setOption({
@@ -609,14 +852,14 @@
       },
       series: [
         {
-          name: "Baseline (A)",
+          name: nameA,
           type: "bar",
           data: ranked.map(function (x) { return x.mA; }),
           barMaxWidth: 12,
           itemStyle: { color: pal.baseColor, borderRadius: [0, 3, 3, 0] }
         },
         {
-          name: "Target (B)",
+          name: nameB,
           type: "bar",
           data: ranked.map(function (x) { return x.mB; }),
           barMaxWidth: 12,
@@ -631,6 +874,29 @@
   // =========================================================================
 
   function renderMovers(st) {
+    var trendMode = isTrendOverviewMode(st);
+    var runs = CMP.getRuns();
+    var lastIdx = Math.max(0, runs.length - 1);
+
+    var mTitle = document.getElementById("cmp-movers-title");
+    if (mTitle) {
+      mTitle.textContent = trendMode
+        ? "Notable Shifts (Latest Run vs Series Median)"
+        : "Notable Shifts Between Baseline (A) and Target (B)";
+    }
+    var regTitle = document.getElementById("cmp-regressions-title");
+    if (regTitle) {
+      regTitle.textContent = trendMode
+        ? "Slower Than Median & Error Spikes"
+        : "Largest Latency Increases & Error Spikes";
+    }
+    var impTitle = document.getElementById("cmp-improvements-title");
+    if (impTitle) {
+      impTitle.textContent = trendMode
+        ? "Faster Than Median & Error Drops"
+        : "Largest Speedups & Error Drops";
+    }
+
     var ov = window.XLT_OVERVIEW || {};
     var buckets = [];
     if (activeMoverScope === "all" || activeMoverScope === "transactions") {
@@ -645,14 +911,44 @@
 
     var regressions = [];
     var improvements = [];
+    var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
+    var dbPct = th.runtimeRelativePercentage;
+    var minAbsMs = th.runtimeMinAbsMs;
+    var forceAbsMs = th.runtimeForceAbsMs;
+    var errMin = th.errorsMinAbs;
+    var errPct = th.errorsRelativePercentage;
 
     buckets.forEach(function (b) {
-      var rA = b.item.runs && b.item.runs[st.baseIdx];
-      var rB = b.item.runs && b.item.runs[st.targetIdx];
-      if (!rA || !rB) return;
+      var valMeanA, valMeanB, valErrA, valErrB, sparkHtml = "";
+      if (trendMode) {
+        var meanSeries = runs.map(function (_, i) {
+          var rm = b.item.runs && b.item.runs[i];
+          return rm && rm.mean != null ? Number(rm.mean) : null;
+        });
+        var errSeries = runs.map(function (_, i) {
+          var rm = b.item.runs && b.item.runs[i];
+          return rm && rm.errors != null ? Number(rm.errors) : null;
+        });
+        var mStats = CMP.calcSeriesStats(meanSeries, { polarity: "lower", minAbs: minAbsMs, forceAbs: forceAbsMs });
+        var eStats = CMP.calcSeriesStats(errSeries, { polarity: "error", deadband: errPct, minAbs: errMin, isError: true });
+        if (!mStats.hasLatest && !eStats.hasLatest) return;
+        valMeanA = mStats.median;
+        valMeanB = mStats.latest;
+        valErrA = eStats.median;
+        valErrB = eStats.latest;
+        sparkHtml = CMP.renderSparklineSvg(meanSeries, { stats: mStats, width: 64, height: 18, className: "cmp-mover-spark" });
+      } else {
+        var rA = b.item.runs && b.item.runs[st.baseIdx];
+        var rB = b.item.runs && b.item.runs[st.targetIdx];
+        if (!rA || !rB) return;
+        valMeanA = rA.mean;
+        valMeanB = rB.mean;
+        valErrA = rA.errors;
+        valErrB = rB.errors;
+      }
 
-      var dMean = CMP.calcDelta(rA.mean, rB.mean);
-      var dErr = CMP.calcDelta(rA.errors, rB.errors);
+      var dMean = CMP.calcDelta(valMeanA, valMeanB);
+      var dErr = CMP.calcDelta(valErrA, valErrB);
       var isInfReg = dMean.status === "both" && dMean.isInf && dMean.abs > 0;
       var rel = dMean.status === "both" && Number.isFinite(dMean.rel) ? dMean.rel : 0;
       var absMs = dMean.status === "both" ? dMean.abs : 0;
@@ -661,12 +957,6 @@
       var effRelMag = isInfReg ? Math.max(100, absMs * 100) : (rel > 0 ? rel : -rel);
       var score = effRelMag + (Math.abs(absMs) > 25 ? Math.log10(Math.abs(absMs)) * 4 : 0);
 
-      var th = CMP.getThresholds ? CMP.getThresholds() : { runtimeRelativePercentage: 5.0, runtimeMinAbsMs: 10, runtimeForceAbsMs: 0, errorsRelativePercentage: 0.0, errorsMinAbs: 1 };
-      var dbPct = th.runtimeRelativePercentage;
-      var minAbsMs = th.runtimeMinAbsMs;
-      var forceAbsMs = th.runtimeForceAbsMs;
-      var errMin = th.errorsMinAbs;
-      var errPct = th.errorsRelativePercentage;
       var forcedReg = forceAbsMs > 0 && absMs >= forceAbsMs;
       var forcedImp = forceAbsMs > 0 && absMs <= -forceAbsMs;
       var hasMeanReg = absMs >= minAbsMs && absMs > 0 && (forcedReg || isInfReg || rel >= dbPct);
@@ -681,8 +971,9 @@
           href: b.href,
           name: b.item.name,
           key: b.item.key || b.item.name,
-          valA: fmtInt(rA.errors),
-          valB: fmtInt(rB.errors) + " err",
+          sparkHtml: sparkHtml,
+          valA: fmtInt(valErrA),
+          valB: fmtInt(valErrB) + " err",
           pillText: CMP.formatAbsDelta(dErr, fmtInt, "err"),
           rank: score + Math.abs(absErr) * 5
         });
@@ -693,9 +984,10 @@
           href: b.href,
           name: b.item.name,
           key: b.item.key || b.item.name,
+          sparkHtml: sparkHtml,
           isErrorMover: useErr,
-          valA: useErr ? fmtInt(rA.errors) : fmtInt(rA.mean),
-          valB: useErr ? (fmtInt(rB.errors) + " err") : (fmtInt(rB.mean) + " ms"),
+          valA: useErr ? fmtInt(valErrA) : fmtInt(valMeanA),
+          valB: useErr ? (fmtInt(valErrB) + " err") : (fmtInt(valMeanB) + " ms"),
           pillText: useErr ? CMP.formatAbsDelta(dErr, fmtInt, "err") : CMP.formatPct(dMean),
           rank: score + (sigErrUp ? absErr * 5 : 0)
         });
@@ -706,8 +998,9 @@
           href: b.href,
           name: b.item.name,
           key: b.item.key || b.item.name,
-          valA: useErrImp ? fmtInt(rA.errors) : fmtInt(rA.mean),
-          valB: useErrImp ? (fmtInt(rB.errors) + " err") : (fmtInt(rB.mean) + " ms"),
+          sparkHtml: sparkHtml,
+          valA: useErrImp ? fmtInt(valErrA) : fmtInt(valMeanA),
+          valB: useErrImp ? (fmtInt(valErrB) + " err") : (fmtInt(valMeanB) + " ms"),
           pillText: useErrImp ? CMP.formatAbsDelta(dErr, fmtInt, "err") : CMP.formatPct(dMean),
           rank: score + (sigErrDown ? Math.abs(absErr) * 5 : 0)
         });
@@ -718,9 +1011,13 @@
     improvements.sort(function (a, b) { return b.rank - a.rank; });
 
     renderMoversList("cmp-regressions-list", "cmp-regressions-count", regressions.slice(0, 8), "delta-bad", st,
-      "No notable regressions or error increases detected between these runs.");
+      trendMode
+        ? "No notable regressions or error spikes vs series median in the latest run."
+        : "No notable regressions or error increases detected between these runs.");
     renderMoversList("cmp-improvements-list", "cmp-improvements-count", improvements.slice(0, 8), "delta-good", st,
-      "No notable runtime speedups or error reductions detected between these runs.");
+      trendMode
+        ? "No notable speedups or error drops vs series median in the latest run."
+        : "No notable runtime speedups or error reductions detected between these runs.");
   }
 
   function renderMoversList(listId, countId, list, pillCls, st, emptyMsg) {
@@ -734,10 +1031,12 @@
       return;
     }
 
+    var trendMode = isTrendOverviewMode(st);
     ul.innerHTML = list.map(function (m) {
       var href = m.href + "?base=" + st.baseIdx + "&target=" + st.targetIdx +
         "&view=" + encodeURIComponent(st.viewMode) +
         "&sortBasis=" + encodeURIComponent(st.sortBasis) +
+        (CMP.isTrendReport && CMP.isTrendReport() ? "&mode=" + encodeURIComponent(st.mode) : "") +
         "&item=" + encodeURIComponent(m.key);
       return (
         '<li class="cmp-mover-row">' +
@@ -745,11 +1044,14 @@
             '<span class="cmp-mover-type">' + esc(m.type) + "</span>" +
             '<a class="cmp-mover-link" href="' + esc(href) + '" title="' + esc(m.name) + '">' + esc(m.name) + "</a>" +
           "</div>" +
-          '<div class="cmp-mover-right cmp-cell">' +
-            '<span class="cmp-cell-base">' + esc(m.valA) + "</span>" +
-            '<span class="cmp-cell-arrow">»</span>' +
-            '<span class="cmp-cell-target">' + esc(m.valB) + "</span>" +
-            '<span class="cmp-delta-pill ' + pillCls + '">' + esc(m.pillText) + "</span>" +
+          '<div class="cmp-mover-right-wrap">' +
+            (trendMode && m.sparkHtml ? m.sparkHtml : "") +
+            '<div class="cmp-mover-right cmp-cell">' +
+              '<span class="cmp-cell-base">' + esc(m.valA) + "</span>" +
+              '<span class="cmp-cell-arrow">»</span>' +
+              '<span class="cmp-cell-target">' + esc(m.valB) + "</span>" +
+              '<span class="cmp-delta-pill ' + pillCls + '">' + esc(m.pillText) + "</span>" +
+            "</div>" +
           "</div>" +
         "</li>"
       );
@@ -882,7 +1184,7 @@
     var targetRun = CMP.getTargetRun();
     renderSideBySideRuns(baseRun, targetRun, st);
     renderTimelineAndTrajectory(st);
-    renderKpiCards(baseRun, targetRun);
+    renderKpiCards(baseRun, targetRun, st);
     renderDiffTelemetryGrid(baseRun, targetRun, st);
     renderProfileChart(baseRun, targetRun, st);
     renderTopScenarioChart(baseRun, targetRun, st);

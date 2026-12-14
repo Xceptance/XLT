@@ -1166,6 +1166,259 @@ html.dark-theme {
   margin-block-start: 10px;
 }
 
+/* Trend vs Compare Mode Switcher (Context Strip) */
+.cmp-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.cmp-mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  min-block-size: 24px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cmp-mode-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+.cmp-mode-btn[aria-pressed="true"] {
+  background: #ffffff;
+  color: #7f1d1d;
+  font-weight: 700;
+}
+.cmp-mode-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.cmp-trend-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--radius-sm);
+  padding: 3px 10px;
+  min-block-size: 28px;
+}
+.cmp-trend-window[hidden],
+.cmp-pair-controls[hidden] {
+  display: none;
+}
+.cmp-run-badge.is-trend {
+  background: #e0f2fe;
+  color: #075985;
+}
+.cmp-trend-window-txt {
+  font-family: var(--font-table);
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cmp-pair-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Inline SVG Sparklines (Table Rows, KPI Cards & Movers) */
+.cmp-sparkline {
+  display: block;
+  overflow: visible;
+  --spark-stroke: var(--cmp-base-accent);
+  --spark-dot: var(--cmp-base-accent);
+}
+.cmp-sparkline.is-good {
+  --spark-stroke: var(--status-pass-text);
+  --spark-dot: var(--status-pass-text);
+}
+.cmp-sparkline.is-bad {
+  --spark-stroke: var(--status-fail-text);
+  --spark-dot: var(--status-fail-text);
+}
+.cmp-sparkline.is-warn {
+  --spark-stroke: var(--warning);
+  --spark-dot: var(--warning);
+}
+.cmp-spark-med {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+.cmp-spark-area {
+  fill: var(--spark-stroke);
+  opacity: 0.1;
+}
+.cmp-spark-line {
+  fill: none;
+  stroke: var(--spark-stroke);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.cmp-spark-peak {
+  fill: var(--warning);
+  stroke: var(--bg-surface);
+  stroke-width: 1;
+}
+.cmp-spark-latest,
+.cmp-spark-dot {
+  fill: var(--spark-dot);
+  stroke: var(--bg-surface);
+  stroke-width: 1;
+}
+
+/* Overview Trend KPI Sparkline */
+.cmp-kpi-spark-wrap {
+  margin-block: 4px 2px;
+}
+.cmp-kpi-spark {
+  inline-size: 100%;
+  block-size: 26px;
+}
+
+/* Overview Mover Row with Sparkline */
+.cmp-mover-right-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.cmp-mover-spark {
+  inline-size: 64px;
+  block-size: 18px;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .cmp-mover-spark {
+    display: none;
+  }
+}
+
+/* Trend-Native Directory & Secondary Table Cells */
+.data-table.is-trend-mode th.col-spark,
+.data-table.is-trend-mode td.col-spark {
+  text-align: center;
+  inline-size: 112px;
+  min-inline-size: 108px;
+  white-space: nowrap;
+}
+#dir-table.is-trend-mode th.col-spark,
+#dir-table.is-trend-mode td.col-spark {
+  inline-size: 124px;
+  min-inline-size: 124px;
+}
+.data-table.is-trend-mode td.col-spark.is-compact {
+  inline-size: 88px;
+  min-inline-size: 88px;
+}
+.data-table.is-trend-mode td.col-spark .cmp-sparkline {
+  margin-inline: auto;
+}
+
+/* Error Trend Drawer Per-Run Occurrence Strip */
+.cmp-run-count-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-block-end: 8px;
+}
+.cmp-run-count-chip {
+  font-family: var(--font-table);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+.cmp-run-count-chip.has-val.is-err {
+  background: var(--status-fail-bg);
+  border-color: var(--status-fail-border);
+  color: var(--status-fail-text);
+  font-weight: 700;
+}
+.cmp-trend-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.cmp-trend-val.delta-good {
+  color: var(--status-pass-text);
+}
+.cmp-trend-val.delta-bad {
+  color: var(--status-fail-text);
+}
+.cmp-trend-val.delta-warn {
+  color: var(--warning);
+}
+.cmp-trend-med,
+.cmp-trend-range,
+.cmp-trend-cov {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cmp-trend-ctx {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cmp-trend-ctx-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cmp-trend-ctx-val.delta-good {
+  color: var(--status-pass-text);
+}
+.cmp-trend-ctx-val.delta-bad {
+  color: var(--status-fail-text);
+}
+.cmp-trend-ctx-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.cmp-trend-err {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cmp-trend-err-total {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 /* High Contrast / Forced Colors Safety */
 @media (forced-colors: active) {
   .cmp-toggle-btn,
